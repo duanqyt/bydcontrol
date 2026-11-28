@@ -1,5 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">BYD 控车</string>
-    <string name="b0_status">BYD 控车 v1\nB0 scaffold OK\n14 modules</string>
+
+    <string name="action_settings">设置</string>
+    <string name="action_back">返回</string>
+
+    <string name="tab_vehicle">车辆</string>
+    <string name="tab_vehicle_short">车</string>
+    <string name="tab_ble">蓝牙</string>
+    <string name="tab_ble_short">蓝</string>
+    <string name="tab_trips">行程</string>
+    <string name="tab_trips_short">行</string>
+    <string name="tab_account">账户</string>
+    <string name="tab_account_short">账</string>
+
+    <string name="settings_title">设置</string>
+    <string name="settings_placeholder_subtitle">B2 AppShell OK</string>
+
+    <string name="vehicle_placeholder_subtitle">车辆页骨架已就位</string>
+    <string name="ble_placeholder_subtitle">蓝牙页骨架已就位</string>
+    <string name="trips_placeholder_subtitle">行程页骨架已就位</string>
+    <string name="account_placeholder_subtitle">账户页骨架已就位</string>
 </resources>

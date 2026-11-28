@@ -24,12 +24,12 @@
 | T003 | B1 | tokens + Compose 主题（深浅/字体/等宽数字） | Spark-B1 | `designsystem/theme`、`design/tokens.json` | T001 | token 全覆盖；切换无闪烁 | done |
 | T004 | B1 | 测试工具 + `scripts/verify.ps1`（构建/测试/lint/TODO） | Spark-F1 | `testing/`、`scripts/` | T001 | 一条命令全绿 | done |
 | T005 | B1 | fake BLE/Cloud/Key + fixture（成功/失败/超时/拒绝/未知） | Spark-D1 | `protocol/fake` | T002 | fake 可注入 5 种结果 | done |
-| T006 | B2 | CommandRouter：幂等/队列/ACK/CONFIRMED/重试 + 单测 | Spark-A3 | `core/` | T002,T005 | 策略矩阵单测全绿；ACK≠CONFIRMED | todo |
-| T007 | B2 | VehicleRepository：字段级合并/新鲜度/单写者 + 单测 | Spark-A4 | `data/` | T002,T005 | 旧值不覆盖新值；stale 正确 | todo |
-| T008 | B2 | Action/Settings/Section 三个注册表种子 + 单测 | Spark-A5 | `core/`、`designsystem/registry` | T002 | 注册表可枚举；visibleWhen 可测 | todo |
-| T009 | B2 | AppShell：4 tab + 设置 push + NavHost + 手动 DI + 注册表绑定 | Spark-C1 | `app/`、`features/shell` | T003,T008 | 5 个页面可导航；注册表渲染 | todo |
-| T010 | B2 | 组件 A：AppBar/Card/Pill/ValueTile/QuickActionGrid/PrimaryActionCard | Spark-B2 | `designsystem/components/actions` | T003 | 变体齐全；无写死颜色 | todo |
-| T011 | B2 | 组件 B：SwitchRow/SliderRow/Segmented/BottomSheet/Empty/Error/ResultRibbon/Skeleton | Spark-B3 | `designsystem/components/forms`、`feedback` | T003 | 状态/禁用/加载态齐全 | todo |
+| T006 | B2 | CommandRouter：幂等/队列/ACK/CONFIRMED/重试 + 单测 | Spark-A3 | `core/` | T002,T005 | 策略矩阵单测全绿；ACK≠CONFIRMED | done |
+| T007 | B2 | VehicleRepository：字段级合并/新鲜度/单写者 + 单测 | Spark-A4 | `data/` | T002,T005 | 旧值不覆盖新值；stale 正确 | done |
+| T008 | B2 | Action/Settings/Section 三个注册表种子 + 单测 | Spark-A5 | `core/`、`designsystem/registry` | T002 | 注册表可枚举；visibleWhen 可测 | done |
+| T009 | B2 | AppShell：4 tab + 设置 push + NavHost + 手动 DI + 注册表绑定 | Spark-C1 | `app/`、`features/shell` | T003,T008 | 5 个页面可导航；注册表渲染 | done |
+| T010 | B2 | 组件 A：AppBar/Card/Pill/ValueTile/QuickActionGrid/PrimaryActionCard | Spark-B2 | `designsystem/components/actions` | T003 | 变体齐全；无写死颜色 | done |
+| T011 | B2 | 组件 B：SwitchRow/SliderRow/Segmented/BottomSheet/Empty/Error/ResultRibbon/Skeleton | Spark-B3 | `designsystem/components/forms`、`feedback` | T003 | 状态/禁用/加载态齐全 | done |
 | T012 | B3 | Home 浅骨架：Hero/Primary/Quick/Climate/Details 入口；四态 | Spark-C2 | `features/home` | T009,T010,T011 | 首屏 ≤2.5 屏；四态可见 | todo |
 | T013 | B3 | BLE 浅骨架：Header/Presence/3 tab（走近/离开/暂停）/高级 sheet | Spark-C3 | `features/ble` | T009,T010,T011 | 3 tab 正确；高级可开 | todo |
 | T014 | B3 | Account 浅骨架：钥匙状态 + 登录入口（日志移设置） | Spark-C4 | `features/account` | T009 | 无重复通道开关 | todo |

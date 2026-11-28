@@ -58,7 +58,7 @@ byd-control-v1/
 ## 当前状态
 
 - 架构与 UI 规范：**v1.1 已定稿**（经 5 位 Agent 评审修订）。
-- 代码：**B0 scaffold 已完成**，14 模块可构建，空 App 已实机启动。
-- 并发：20 个 Agent 分 B0–B5 使用，**峰值 5–6 个同时活跃**。
-- 第一晚目标：**可运行骨架 + 5 页浅骨架 + fake 闭环 + 契约测试**；真车 BLE/钥匙在第二晚接入。
-- 下一道门：B1 契约冻结 + `verify.ps1` 绿 → 才允许 B2 并行。
+- 代码：**B2 已完成** — 契约、Roadbook 主题、CommandRouter、VehicleRepository、三注册表、Compose AppShell、动作/表单/反馈组件；5 个页面仍是占位（B3）。
+- 并发：20 个 Agent 分 B0–B5 使用，**峰值 5–6 个同时活跃**；B1/B2 已按批次合并。
+- 已实机验证：4 tab + 设置 push/返回；B2 单元测试 45 项（含 debug/release 重复计数）全绿；lint 0 error。
+- 下一道门：**B3 五页浅骨架 + Home 四态**；真车 BLE/钥匙在 P1 第二晚接入。
