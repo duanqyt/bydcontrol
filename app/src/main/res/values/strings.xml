@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BYD 控车</string>
+    <string name="b0_status">BYD 控车 v1\nB0 scaffold OK\n14 modules</string>
+</resources>
