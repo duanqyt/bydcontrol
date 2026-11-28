@@ -50,9 +50,10 @@ byd-control-v1/
 .\gradlew.bat test lintDebug
 ```
 
+- **Windows 构建必须从 `C:\dev\byd-control-v1` 跑**（它是指向本目录的 junction）。中文路径会让 Android 单测 worker 报 `ClassNotFoundException`；Desktop 路径只用于浏览/编辑。
 - 国内网络走腾讯 Gradle 镜像；依赖走阿里云 Maven 镜像。下载失败时可给 Gradle 挂 `127.0.0.1:7890` 代理。
 - 当前 `applicationId` 是 `com.dphonor.roadbook`，用于和旧版 `com.dphonor.bydcontrol` 并存；发布前再定最终包名。
-- 中文路径构建已加 `android.overridePathCheck=true`；如果工具链仍报路径问题，再把仓库迁到纯 ASCII 路径。
+- 中文路径已加 `android.overridePathCheck=true`，但测试仍必须走 ASCII junction。
 
 ## 当前状态
 

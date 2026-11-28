@@ -1,28 +1,77 @@
-# One-command verification. T022 will harden this.
+# One-command gate for BYD Control v1: build, unit tests, lint, marker scan.
+# Usage: .\scripts\verify.ps1 (works from any working directory; always uses the repo-root wrapper).
 $ErrorActionPreference = "Stop"
 
+$repoRoot = Split-Path -Parent $PSScriptRoot
+
+# Windows + non-ASCII workspace path breaks the Android unit-test worker classpath.
+# When the ASCII junction exists, always build from it.
+$asciiRoot = "C:\dev\byd-control-v1"
+if (Test-Path -LiteralPath (Join-Path $asciiRoot "gradlew.bat") -PathType Leaf) {
+    $repoRoot = $asciiRoot
+}
+
+$gradlew = Join-Path $repoRoot "gradlew.bat"
+
 Write-Host "== BYD Control v1 verify ==" -ForegroundColor Cyan
+Write-Host "repo root: $repoRoot"
 
-if (-not (Test-Path ".\gradlew.bat")) {
-    throw "gradlew.bat not found. Run this from the repo root after scaffold (T001)."
+if (-not (Test-Path -LiteralPath $gradlew -PathType Leaf)) {
+    Write-Host "gradlew.bat not found at $gradlew" -ForegroundColor Red
+    exit 1
 }
 
-Write-Host "-- assembleDebug --"
-.\gradlew.bat :app:assembleDebug
+$stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 
-Write-Host "-- unit tests --"
-.\gradlew.bat test
+function Invoke-GradleStep {
+    param(
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][string[]]$GradleArguments
+    )
 
-Write-Host "-- lint --"
-.\gradlew.bat lintDebug
-
-Write-Host "-- TODO/FIXME guard --"
-$bad = Get-ChildItem -Recurse -Include *.kt,*.kts -File |
-    Where-Object { $_.FullName -notmatch "\\build\\|\\.gradle\\" } |
-    Select-String -Pattern "TODO\(|FIXME\(" -SimpleMatch:$false
-if ($bad) {
-    $bad | ForEach-Object { Write-Host $_.Path":"$_.LineNumber" "$_.Line -ForegroundColor Yellow }
-    throw "TODO/FIXME found; remove or convert to tracked issue."
+    Write-Host "-- $Name --" -ForegroundColor Cyan
+    & $gradlew @GradleArguments --parallel --console=plain
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -ne 0) {
+        Write-Host "FAILED: $Name exited with code $exitCode" -ForegroundColor Red
+        exit $exitCode
+    }
 }
 
-Write-Host "== OK ==" -ForegroundColor Green
+Push-Location -LiteralPath $repoRoot
+try {
+    Invoke-GradleStep -Name ":app:assembleDebug" -GradleArguments @(":app:assembleDebug")
+    Invoke-GradleStep -Name "test" -GradleArguments @("test")
+    Invoke-GradleStep -Name "lintDebug" -GradleArguments @("lintDebug")
+
+    Write-Host "-- marker guard (TODO/FIXME) --" -ForegroundColor Cyan
+    $skipPathPattern = '[\\/](build|\.gradle)([\\/]|$)'
+    $sourceFiles = @(
+        Get-ChildItem -LiteralPath $repoRoot -Recurse -File -ErrorAction Stop |
+            Where-Object {
+                $_.Extension -in @(".kt", ".kts") -and
+                $_.FullName -notmatch $skipPathPattern
+            }
+    )
+
+    $markers = @(
+        $sourceFiles |
+            Select-String -Pattern '\b(TODO|FIXME)\b' -ErrorAction Stop |
+            Sort-Object Path, LineNumber
+    )
+
+    if ($markers.Count -gt 0) {
+        foreach ($hit in $markers) {
+            Write-Host ("{0}:{1}: {2}" -f $hit.Path, $hit.LineNumber, $hit.Line.Trim()) -ForegroundColor Yellow
+        }
+        Write-Host "FAILED: $($markers.Count) TODO/FIXME marker(s) found." -ForegroundColor Red
+        exit 1
+    }
+
+    Write-Host ("== OK ({0:n1}s) ==" -f $stopwatch.Elapsed.TotalSeconds) -ForegroundColor Green
+}
+finally {
+    Pop-Location
+}
+
+exit 0

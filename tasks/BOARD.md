@@ -21,9 +21,9 @@
 |---|---|---|---|---|---|---|---|
 | T001 | B0 | 工程 scaffold：14 模块、Gradle、git init、CI、空 App | Spark-A1 | 根目录、`settings.gradle.kts`、`app/` | — | `assembleDebug` 绿；空 App 可启动 | done |
 | T002 | B1 | **Contract pack**：model/domain、Field、Snapshot、ActionSpec、CommandRequest/Result、Error | Spark-A2 | `core/` | T001 | 编译通过；契约与 BLUEPRINT §3.4 一致；无实现 | done |
-| T003 | B1 | tokens + Compose 主题（深浅/字体/等宽数字） | Spark-B1 | `designsystem/theme`、`design/tokens.json` | T001 | token 全覆盖；切换无闪烁 | todo |
-| T004 | B1 | 测试工具 + `scripts/verify.ps1`（构建/测试/lint/TODO） | Spark-F1 | `testing/`、`scripts/` | T001 | 一条命令全绿 | todo |
-| T005 | B1 | fake BLE/Cloud/Key + fixture（成功/失败/超时/拒绝/未知） | Spark-D1 | `protocol/fake` | T002 | fake 可注入 5 种结果 | todo |
+| T003 | B1 | tokens + Compose 主题（深浅/字体/等宽数字） | Spark-B1 | `designsystem/theme`、`design/tokens.json` | T001 | token 全覆盖；切换无闪烁 | done |
+| T004 | B1 | 测试工具 + `scripts/verify.ps1`（构建/测试/lint/TODO） | Spark-F1 | `testing/`、`scripts/` | T001 | 一条命令全绿 | done |
+| T005 | B1 | fake BLE/Cloud/Key + fixture（成功/失败/超时/拒绝/未知） | Spark-D1 | `protocol/fake` | T002 | fake 可注入 5 种结果 | done |
 | T006 | B2 | CommandRouter：幂等/队列/ACK/CONFIRMED/重试 + 单测 | Spark-A3 | `core/` | T002,T005 | 策略矩阵单测全绿；ACK≠CONFIRMED | todo |
 | T007 | B2 | VehicleRepository：字段级合并/新鲜度/单写者 + 单测 | Spark-A4 | `data/` | T002,T005 | 旧值不覆盖新值；stale 正确 | todo |
 | T008 | B2 | Action/Settings/Section 三个注册表种子 + 单测 | Spark-A5 | `core/`、`designsystem/registry` | T002 | 注册表可枚举；visibleWhen 可测 | todo |
@@ -103,5 +103,6 @@
 ## Open questions
 ## Handoff
 ```
+
 
 

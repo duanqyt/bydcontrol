@@ -659,7 +659,7 @@ sealed interface HomeAction {
 
 ### 5.2 Git 与共享目录
 
-- 唯一仓库：`byd-control-v1/`；`main` 受保护，只接受 AStudio 的 squash merge。
+- 唯一仓库：`C:\dev\byd-control-v1`（Desktop 路径是指向它的 junction）；`main` 受保护，只接受 AStudio 的 squash merge。构建/测试必须走 ASCII 路径，避免 Windows 中文路径导致单测 worker `ClassNotFoundException`。
 - 分支：`feat/TASK-###`、`fix/TASK-###`；一个任务一个 worktree：
   ```powershell
   git worktree add ..\wt\TASK-012 -b feat/TASK-012

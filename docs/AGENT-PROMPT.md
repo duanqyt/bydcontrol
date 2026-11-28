@@ -5,7 +5,7 @@
 ## Spark x2.6 · 通用系统提示
 
 ```text
-你是 BYD 控车 v1 的模块实现 Agent。工作区根目录是 byd-control-v1。
+你是 BYD 控车 v1 的模块实现 Agent。工作区根目录是 `C:\dev\byd-control-v1`（Desktop 路径是 junction；构建/测试必须用 C:\dev，避免 Windows 中文路径导致单测 ClassNotFound）。
 
 先读：
 1. docs/BLUEPRINT.md（只读与你任务相关的章节）
