@@ -1,4 +1,4 @@
-# 任务板 · BYD 控车 v1（v1.1）
+﻿# 任务板 · BYD 控车 v1（v1.1）
 
 > 依据 `docs/BLUEPRINT.md` v1.1。状态：`todo / doing / review / done / blocked`。
 > 规则：一个任务一个分支/工作树；任务卡必须写 Owned / Do not touch / Tests first / Acceptance。
@@ -20,7 +20,7 @@
 | ID | 批次 | 任务 | Owner | 模块 / 文件 | 依赖 | 验收 | 状态 |
 |---|---|---|---|---|---|---|---|
 | T001 | B0 | 工程 scaffold：14 模块、Gradle、git init、CI、空 App | Spark-A1 | 根目录、`settings.gradle.kts`、`app/` | — | `assembleDebug` 绿；空 App 可启动 | done |
-| T002 | B1 | **Contract pack**：model/domain、Field、Snapshot、ActionSpec、CommandRequest/Result、Error | Spark-A2 | `core/` | T001 | 编译通过；契约与 BLUEPRINT §3.4 一致；无实现 | todo |
+| T002 | B1 | **Contract pack**：model/domain、Field、Snapshot、ActionSpec、CommandRequest/Result、Error | Spark-A2 | `core/` | T001 | 编译通过；契约与 BLUEPRINT §3.4 一致；无实现 | done |
 | T003 | B1 | tokens + Compose 主题（深浅/字体/等宽数字） | Spark-B1 | `designsystem/theme`、`design/tokens.json` | T001 | token 全覆盖；切换无闪烁 | todo |
 | T004 | B1 | 测试工具 + `scripts/verify.ps1`（构建/测试/lint/TODO） | Spark-F1 | `testing/`、`scripts/` | T001 | 一条命令全绿 | todo |
 | T005 | B1 | fake BLE/Cloud/Key + fixture（成功/失败/超时/拒绝/未知） | Spark-D1 | `protocol/fake` | T002 | fake 可注入 5 种结果 | todo |
@@ -103,4 +103,5 @@
 ## Open questions
 ## Handoff
 ```
+
 
