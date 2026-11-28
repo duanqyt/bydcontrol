@@ -1,0 +1,580 @@
+package com.dphonor.roadbook.feature.settings
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import com.dphonor.roadbook.designsystem.components.actions.SectionHeader
+import com.dphonor.roadbook.designsystem.components.actions.StatusPill
+import com.dphonor.roadbook.designsystem.components.actions.StatusTone
+import com.dphonor.roadbook.designsystem.components.feedback.EmptyState
+import com.dphonor.roadbook.designsystem.components.feedback.ResultRibbon
+import com.dphonor.roadbook.designsystem.components.feedback.ResultRibbonTone
+import com.dphonor.roadbook.designsystem.components.forms.SliderRow
+import com.dphonor.roadbook.designsystem.components.forms.SwitchRow
+import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
+import com.dphonor.roadbook.designsystem.theme.RoadbookTypeScale
+
+private const val INITIAL_HEALTH_MASK = 0b1100
+private const val DEFAULT_LOCK_VERIFY_SECONDS = 5f
+private val LOCK_VERIFY_RANGE = 1f..10f
+
+/**
+ * B3 settings skeleton with local-only demo state.
+ *
+ * The screen deliberately owns no repository: switches, the health check and
+ * the diagnostics export only change in-memory demo state. The "演示模式 ·
+ * 设置不落盘" banner tells the user that nothing is persisted. The host page
+ * (AppShell) supplies the top bar and window insets; this screen is only the
+ * page body and never owns app chrome.
+ */
+@Composable
+fun SettingsScreen() {
+    val colors = RoadbookTheme.colors
+    val focusManager = LocalFocusManager.current
+
+    var query by rememberSaveable { mutableStateOf("") }
+    var hint by rememberSaveable { mutableStateOf("") }
+    var healthMask by rememberSaveable { mutableStateOf(INITIAL_HEALTH_MASK) }
+
+    var followSystemTheme by rememberSaveable { mutableStateOf(true) }
+    var confirmActions by rememberSaveable { mutableStateOf(true) }
+    var soundEffects by rememberSaveable { mutableStateOf(true) }
+    var approachUnlock by rememberSaveable { mutableStateOf(false) }
+    var leaveLock by rememberSaveable { mutableStateOf(false) }
+    var lockVerifySeconds by rememberSaveable { mutableStateOf(DEFAULT_LOCK_VERIFY_SECONDS) }
+    var alwaysScan by rememberSaveable { mutableStateOf(false) }
+    var fastConnect by rememberSaveable { mutableStateOf(true) }
+
+    val healthTitles = listOf(
+        stringResource(R.string.settings_health_bluetooth),
+        stringResource(R.string.settings_health_notification),
+        stringResource(R.string.settings_health_battery),
+        stringResource(R.string.settings_health_key)
+    )
+
+    val dailyEntries = listOf(
+        SettingsEntry.Toggle(
+            title = stringResource(R.string.settings_daily_theme),
+            checked = followSystemTheme,
+            onCheckedChange = { followSystemTheme = it }
+        ),
+        SettingsEntry.Toggle(
+            title = stringResource(R.string.settings_daily_confirm),
+            checked = confirmActions,
+            onCheckedChange = { confirmActions = it }
+        ),
+        SettingsEntry.Toggle(
+            title = stringResource(R.string.settings_daily_sound),
+            checked = soundEffects,
+            onCheckedChange = { soundEffects = it }
+        )
+    )
+
+    val automationEntries = listOf(
+        SettingsEntry.Toggle(
+            title = stringResource(R.string.settings_automation_approach),
+            checked = approachUnlock,
+            onCheckedChange = { approachUnlock = it }
+        ),
+        SettingsEntry.Toggle(
+            title = stringResource(R.string.settings_automation_leave),
+            checked = leaveLock,
+            onCheckedChange = { leaveLock = it }
+        ),
+        SettingsEntry.Slider(
+            title = stringResource(R.string.settings_automation_lock_verify),
+            value = lockVerifySeconds,
+            range = LOCK_VERIFY_RANGE,
+            unit = stringResource(R.string.settings_automation_lock_verify_unit),
+            onChange = { lockVerifySeconds = it }
+        )
+    )
+
+    val exportHint = stringResource(R.string.settings_diagnostics_export_hint)
+    val diagnosticsEntries = listOf(
+        SettingsEntry.Toggle(
+            title = stringResource(R.string.settings_diagnostics_scan),
+            checked = alwaysScan,
+            onCheckedChange = { alwaysScan = it }
+        ),
+        SettingsEntry.Toggle(
+            title = stringResource(R.string.settings_diagnostics_fast_connect),
+            checked = fastConnect,
+            onCheckedChange = { fastConnect = it }
+        ),
+        SettingsEntry.Action(
+            title = stringResource(R.string.settings_diagnostics_export),
+            onClick = {
+                hint = exportHint
+                focusManager.clearFocus()
+            }
+        )
+    )
+
+    val aboutEntries = listOf(
+        SettingsEntry.ReadOnly(
+            title = stringResource(R.string.settings_about_version_label),
+            value = stringResource(R.string.settings_about_version_value)
+        ),
+        SettingsEntry.ReadOnly(
+            title = stringResource(R.string.settings_about_build_label),
+            value = stringResource(R.string.settings_about_build_value)
+        ),
+        SettingsEntry.ReadOnly(
+            title = stringResource(R.string.settings_about_doc),
+            value = stringResource(R.string.settings_about_doc_value)
+        )
+    )
+
+    val filteredDaily = dailyEntries.filterByQuery(query)
+    val filteredAutomation = automationEntries.filterByQuery(query)
+    val filteredDiagnostics = diagnosticsEntries.filterByQuery(query)
+    val filteredAbout = aboutEntries.filterByQuery(query)
+    val hasMatches = filteredDaily.isNotEmpty() ||
+        filteredAutomation.isNotEmpty() ||
+        filteredDiagnostics.isNotEmpty() ||
+        filteredAbout.isNotEmpty()
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = colors.bg,
+        contentColor = colors.text
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = RoadbookTheme.Size.contentMaxWidth)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(
+                        start = RoadbookTheme.Spacing.lg,
+                        top = RoadbookTheme.Spacing.lg,
+                        end = RoadbookTheme.Spacing.lg,
+                        bottom = if (hint.isEmpty()) {
+                            RoadbookTheme.Spacing.xxl
+                        } else {
+                            RoadbookTheme.Spacing.xxxl + RoadbookTheme.Spacing.lg
+                        }
+                    )
+            ) {
+                StatusPill(
+                    text = stringResource(R.string.settings_demo_notice),
+                    tone = StatusTone.Warning
+                )
+
+                Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.md))
+
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = RoadbookTheme.Size.touchMin),
+                    label = { Text(text = stringResource(R.string.settings_search_label)) },
+                    placeholder = {
+                        Text(text = stringResource(R.string.settings_search_placeholder))
+                    },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.small,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(
+                        onSearch = { focusManager.clearFocus() }
+                    ),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = colors.text,
+                        unfocusedTextColor = colors.text,
+                        focusedContainerColor = colors.surface,
+                        unfocusedContainerColor = colors.surface,
+                        cursorColor = colors.accent,
+                        focusedBorderColor = colors.accent,
+                        unfocusedBorderColor = colors.lineStrong,
+                        focusedLabelColor = colors.accent,
+                        unfocusedLabelColor = colors.textMuted,
+                        focusedPlaceholderColor = colors.textMuted,
+                        unfocusedPlaceholderColor = colors.textMuted
+                    )
+                )
+
+                Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.xl))
+
+                HealthCheckCard(
+                    titles = healthTitles,
+                    healthMask = healthMask,
+                    onAction = { index, wasHealthy, message ->
+                        if (!wasHealthy) {
+                            healthMask = healthMask or (1 shl index)
+                        }
+                        hint = message
+                        focusManager.clearFocus()
+                    }
+                )
+
+                Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.lg))
+
+                if (hasMatches) {
+                    SettingsGroupSection(
+                        title = stringResource(R.string.settings_section_daily),
+                        entries = filteredDaily
+                    )
+                    SettingsGroupSection(
+                        title = stringResource(R.string.settings_section_automation),
+                        entries = filteredAutomation
+                    )
+                    SettingsGroupSection(
+                        title = stringResource(R.string.settings_section_diagnostics),
+                        entries = filteredDiagnostics
+                    )
+                    SettingsGroupSection(
+                        title = stringResource(R.string.settings_section_about),
+                        entries = filteredAbout
+                    )
+                } else {
+                    EmptyState(
+                        title = stringResource(R.string.settings_search_empty_title),
+                        message = stringResource(R.string.settings_search_empty_message),
+                        actionLabel = stringResource(R.string.settings_search_clear),
+                        onAction = { query = "" },
+                        compact = true
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.xl))
+            }
+
+            ResultRibbon(
+                text = hint,
+                tone = ResultRibbonTone.Info,
+                visible = hint.isNotEmpty(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .widthIn(max = RoadbookTheme.Size.contentMaxWidth)
+                    .padding(horizontal = RoadbookTheme.Spacing.lg)
+                    .padding(bottom = RoadbookTheme.Spacing.lg)
+            )
+        }
+    }
+}
+
+/**
+ * One searchable row model. Search filters only on [title], so a query never
+ * matches helper copy or a value by accident.
+ */
+private sealed interface SettingsEntry {
+    val title: String
+
+    data class Toggle(
+        override val title: String,
+        val checked: Boolean,
+        val onCheckedChange: (Boolean) -> Unit
+    ) : SettingsEntry
+
+    data class Slider(
+        override val title: String,
+        val value: Float,
+        val range: ClosedFloatingPointRange<Float>,
+        val unit: String,
+        val onChange: (Float) -> Unit
+    ) : SettingsEntry
+
+    data class Action(
+        override val title: String,
+        val onClick: () -> Unit
+    ) : SettingsEntry
+
+    data class ReadOnly(
+        override val title: String,
+        val value: String
+    ) : SettingsEntry
+}
+
+private fun List<SettingsEntry>.filterByQuery(query: String): List<SettingsEntry> {
+    val trimmed = query.trim()
+    if (trimmed.isEmpty()) return this
+    return filter { entry -> entry.title.contains(trimmed, ignoreCase = true) }
+}
+
+@Composable
+private fun HealthCheckCard(
+    titles: List<String>,
+    healthMask: Int,
+    onAction: (index: Int, wasHealthy: Boolean, message: String) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SectionHeader(title = stringResource(R.string.settings_health_section))
+        Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.xs))
+        SettingsSurface {
+            Column {
+                titles.forEachIndexed { index, title ->
+                    if (index > 0) {
+                        HorizontalDivider(color = RoadbookTheme.colors.line)
+                    }
+                    HealthRow(
+                        title = title,
+                        healthy = healthMask and (1 shl index) != 0,
+                        onAction = { wasHealthy, message ->
+                            onAction(index, wasHealthy, message)
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HealthRow(
+    title: String,
+    healthy: Boolean,
+    onAction: (wasHealthy: Boolean, message: String) -> Unit
+) {
+    val colors = RoadbookTheme.colors
+    val statusColor = if (healthy) colors.success else colors.warning
+    val statusLabel = stringResource(
+        if (healthy) R.string.settings_health_ok else R.string.settings_health_pending
+    )
+    val resolvedHint = stringResource(R.string.settings_health_hint_resolved, title)
+    val healthyHint = stringResource(R.string.settings_health_hint_ok, title)
+    val actionDescription = stringResource(
+        R.string.settings_health_action_description,
+        title
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = RoadbookTheme.Size.touchMin)
+            .padding(
+                start = RoadbookTheme.Spacing.lg,
+                end = RoadbookTheme.Spacing.sm,
+                top = RoadbookTheme.Spacing.sm,
+                bottom = RoadbookTheme.Spacing.sm
+            ),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(RoadbookTheme.Spacing.sm)
+                .background(color = statusColor, shape = CircleShape)
+        )
+        Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.md))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = RoadbookTypeScale.bodyStrong,
+                color = colors.text
+            )
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.xs))
+            Text(
+                text = statusLabel,
+                style = RoadbookTypeScale.caption,
+                color = statusColor
+            )
+        }
+        Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.sm))
+        TextButton(
+            onClick = {
+                onAction(healthy, if (healthy) healthyHint else resolvedHint)
+            },
+            modifier = Modifier
+                .heightIn(min = RoadbookTheme.Size.touchMin)
+                .semantics { contentDescription = actionDescription },
+            contentPadding = PaddingValues(horizontal = RoadbookTheme.Spacing.sm)
+        ) {
+            Text(
+                text = stringResource(R.string.settings_health_action),
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.accent
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsGroupSection(
+    title: String,
+    entries: List<SettingsEntry>
+) {
+    if (entries.isEmpty()) return
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SectionHeader(title = title)
+        Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.xs))
+        SettingsSurface {
+            Column {
+                entries.forEachIndexed { index, entry ->
+                    if (index > 0) {
+                        HorizontalDivider(color = RoadbookTheme.colors.line)
+                    }
+                    SettingsEntryRow(entry = entry)
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.lg))
+    }
+}
+
+@Composable
+private fun SettingsEntryRow(entry: SettingsEntry) {
+    when (entry) {
+        is SettingsEntry.Toggle -> SwitchRow(
+            title = entry.title,
+            checked = entry.checked,
+            onCheckedChange = entry.onCheckedChange
+        )
+
+        is SettingsEntry.Slider -> SliderRow(
+            title = entry.title,
+            value = entry.value,
+            range = entry.range,
+            unit = entry.unit,
+            onChange = entry.onChange
+        )
+
+        is SettingsEntry.Action -> SettingsActionRow(entry = entry)
+        is SettingsEntry.ReadOnly -> SettingsReadOnlyRow(entry = entry)
+    }
+}
+
+@Composable
+private fun SettingsActionRow(entry: SettingsEntry.Action) {
+    val colors = RoadbookTheme.colors
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                horizontal = RoadbookTheme.Spacing.lg,
+                vertical = RoadbookTheme.Spacing.md
+            )
+    ) {
+        OutlinedButton(
+            onClick = entry.onClick,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = RoadbookTheme.Size.touchMin),
+            shape = MaterialTheme.shapes.small,
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.accent),
+            border = BorderStroke(1.dp, colors.lineStrong),
+            contentPadding = PaddingValues(horizontal = RoadbookTheme.Spacing.lg)
+        ) {
+            Text(
+                text = entry.title,
+                style = MaterialTheme.typography.labelLarge,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsReadOnlyRow(entry: SettingsEntry.ReadOnly) {
+    val colors = RoadbookTheme.colors
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = RoadbookTheme.Size.touchMin)
+            .padding(
+                horizontal = RoadbookTheme.Spacing.lg,
+                vertical = RoadbookTheme.Spacing.md
+            )
+            .semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = entry.title,
+            style = RoadbookTypeScale.bodyStrong,
+            color = colors.text,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.md))
+        Text(
+            text = entry.value,
+            style = RoadbookTypeScale.body,
+            color = colors.textMuted,
+            textAlign = TextAlign.End
+        )
+    }
+}
+
+@Composable
+private fun SettingsSurface(content: @Composable () -> Unit) {
+    val colors = RoadbookTheme.colors
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = colors.surface,
+        contentColor = colors.text,
+        border = BorderStroke(1.dp, colors.line),
+        content = content
+    )
+}
+
+@Preview(name = "Settings · full", widthDp = 390, heightDp = 1400, showBackground = true)
+@Composable
+private fun SettingsScreenFullPreview() {
+    RoadbookTheme(darkTheme = false) {
+        SettingsScreen()
+    }
+}
+
+@Preview(name = "Settings · light", widthDp = 390, heightDp = 900, showBackground = true)
+@Composable
+private fun SettingsScreenLightPreview() {
+    RoadbookTheme(darkTheme = false) {
+        SettingsScreen()
+    }
+}
+
+@Preview(name = "Settings · dark", widthDp = 390, heightDp = 900, showBackground = true)
+@Composable
+private fun SettingsScreenDarkPreview() {
+    RoadbookTheme(darkTheme = true) {
+        SettingsScreen()
+    }
+}

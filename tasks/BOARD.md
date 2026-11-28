@@ -30,14 +30,14 @@
 | T009 | B2 | AppShell：4 tab + 设置 push + NavHost + 手动 DI + 注册表绑定 | Spark-C1 | `app/`、`features/shell` | T003,T008 | 5 个页面可导航；注册表渲染 | done |
 | T010 | B2 | 组件 A：AppBar/Card/Pill/ValueTile/QuickActionGrid/PrimaryActionCard | Spark-B2 | `designsystem/components/actions` | T003 | 变体齐全；无写死颜色 | done |
 | T011 | B2 | 组件 B：SwitchRow/SliderRow/Segmented/BottomSheet/Empty/Error/ResultRibbon/Skeleton | Spark-B3 | `designsystem/components/forms`、`feedback` | T003 | 状态/禁用/加载态齐全 | done |
-| T012 | B3 | Home 浅骨架：Hero/Primary/Quick/Climate/Details 入口；四态 | Spark-C2 | `features/home` | T009,T010,T011 | 首屏 ≤2.5 屏；四态可见 | todo |
-| T013 | B3 | BLE 浅骨架：Header/Presence/3 tab（走近/离开/暂停）/高级 sheet | Spark-C3 | `features/ble` | T009,T010,T011 | 3 tab 正确；高级可开 | todo |
-| T014 | B3 | Account 浅骨架：钥匙状态 + 登录入口（日志移设置） | Spark-C4 | `features/account` | T009 | 无重复通道开关 | todo |
-| T015 | B3 | Settings 浅骨架：Health + 4 组 + 高级搜索 + 日志入口 | Spark-C5 | `features/settings` | T008,T009 | 设置项由 Registry 生成 | todo |
-| T016 | B3 | Trips 浅骨架：Summary + List；能耗二级入口 | Spark-C6 | `features/trips` | T009 | 空态/列表/错误 | todo |
-| T017 | B4 | integration 分支构建 + APK | AStudio | `integration/night-1` | T006–T016 | `assembleDebug` 绿；APK 可装 | todo |
-| T018 | B4 | GLM 视觉走查：Home+BLE / Account+Settings / Trips 三组 | GLM-1/2/3 | `design/review/` | T012–T016 | 输出 P0/P1/P2 + 截图 | todo |
-| T019 | B5 | 修 P0/P1、最终构建、handoff | Spark + AStudio | `integration` → `main` | T017,T018 | P0/P1 清零；APK 签字 | todo |
+| T012 | B3 | Home 浅骨架：Hero/Primary/Quick/Climate/Details 入口；四态 | Spark-C2 | `features/home` | T009,T010,T011 | 首屏 ≤2.5 屏；四态可见 | done |
+| T013 | B3 | BLE 浅骨架：Header/Presence/3 tab（走近/离开/暂停）/高级 sheet | Spark-C3 | `features/ble` | T009,T010,T011 | 3 tab 正确；高级可开 | done |
+| T014 | B3 | Account 浅骨架：钥匙状态 + 登录入口（日志移设置） | Spark-C4 | `features/account` | T009 | 无重复通道开关 | done |
+| T015 | B3 | Settings 浅骨架：Health + 4 组 + 高级搜索 + 日志入口 | Spark-C5 | `features/settings` | T008,T009 | 设置项由 Registry 生成 | done |
+| T016 | B3 | Trips 浅骨架：Summary + List；能耗二级入口 | Spark-C6 | `features/trips` | T009 | 空态/列表/错误 | done |
+| T017 | B4 | integration 分支构建 + APK | AStudio | `integration/night-1` | T006–T016 | `assembleDebug` 绿；APK 可装 | done |
+| T018 | B4 | GLM 视觉走查：Home+BLE / Account+Settings / Trips 三组 | GLM-1/2/3 | `design/review/` | T012–T016 | 输出 P0/P1/P2 + 截图 | done |
+| T019 | B5 | 修 P0/P1、最终构建、handoff | Spark + AStudio | `integration` → `main` | T017,T018 | P0/P1 清零；APK 签字 | done |
 
 ## P1 · 第二晚（真车闭环）
 

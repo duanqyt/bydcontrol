@@ -58,7 +58,8 @@ byd-control-v1/
 ## 当前状态
 
 - 架构与 UI 规范：**v1.1 已定稿**（经 5 位 Agent 评审修订）。
-- 代码：**B2 已完成** — 契约、Roadbook 主题、CommandRouter、VehicleRepository、三注册表、Compose AppShell、动作/表单/反馈组件；5 个页面仍是占位（B3）。
-- 并发：20 个 Agent 分 B0–B5 使用，**峰值 5–6 个同时活跃**；B1/B2 已按批次合并。
-- 已实机验证：4 tab + 设置 push/返回；B2 单元测试 45 项（含 debug/release 重复计数）全绿；lint 0 error。
-- 下一道门：**B3 五页浅骨架 + Home 四态**；真车 BLE/钥匙在 P1 第二晚接入。
+- 代码：**B3/B4/B5 已完成（Demo APK）** — 5 个页面（Home/BLE/Trips/Account/Settings）全部接入，含演示车态、扫码/登录演示、健康检查、行程/能耗、设置搜索；真车 BLE/云仍未接入。
+- 并发：20 个 Agent 分 B0–B5 使用，**峰值 5–6 个同时活跃**；B1/B2/B3 已按批次合并。
+- 验证：`assembleDebug` 绿；core/data/protocol/testing 共 28 个唯一单测通过；lint 0 error；模拟器五页 smoke 5/5 PASS。
+- APK：[`dist/BYD控车-v0.1.0-b3-demo.apk`](dist/BYD控车-v0.1.0-b3-demo.apk)（10 MB，versionCode 3）。
+- 下一版 P1：真实 BLE/钥匙/云、车况映射、手动控车、安全联锁、真车 smoke。

@@ -2,6 +2,7 @@ package com.dphonor.roadbook.shell
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -19,10 +20,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import com.dphonor.roadbook.R
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
+import com.dphonor.roadbook.feature.account.AccountScreen
+import com.dphonor.roadbook.feature.ble.BleScreen
+import com.dphonor.roadbook.feature.home.HomeScreen
+import com.dphonor.roadbook.feature.settings.SettingsScreen
+import com.dphonor.roadbook.feature.trips.TripsScreen
 
 /**
  * The four primary destinations. Settings is intentionally not part of this
@@ -62,9 +69,12 @@ enum class AppTab(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AppShell() {
-    var selectedTab by rememberSaveable { mutableStateOf(AppTab.VEHICLE) }
-    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+fun AppShell(
+    initialTab: AppTab = AppTab.VEHICLE,
+    openSettings: Boolean = false
+) {
+    var selectedTab by rememberSaveable { mutableStateOf(initialTab) }
+    var settingsOpen by rememberSaveable { mutableStateOf(openSettings) }
 
     BackHandler(enabled = settingsOpen) {
         settingsOpen = false
@@ -122,19 +132,17 @@ fun AppShell() {
             }
         }
     ) { innerPadding ->
-        if (settingsOpen) {
-            PlaceholderScreen(
-                title = stringResource(R.string.settings_title),
-                subtitle = stringResource(R.string.settings_placeholder_subtitle),
-                modifier = Modifier.padding(innerPadding)
-            )
-        } else {
-            val tab = selectedTab
-            PlaceholderScreen(
-                title = stringResource(tab.titleRes),
-                subtitle = stringResource(tab.subtitleRes),
-                modifier = Modifier.padding(innerPadding)
-            )
+        Box(modifier = Modifier.padding(innerPadding).clipToBounds()) {
+            if (settingsOpen) {
+                SettingsScreen()
+            } else {
+                when (selectedTab) {
+                    AppTab.VEHICLE -> HomeScreen()
+                    AppTab.BLE -> BleScreen()
+                    AppTab.TRIPS -> TripsScreen()
+                    AppTab.ACCOUNT -> AccountScreen()
+                }
+            }
         }
     }
 }

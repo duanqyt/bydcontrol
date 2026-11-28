@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="account_demo_notice">演示模式 · 不连接真实账号</string>
+    <string name="account_page_title">账户</string>
+
+    <string name="account_key_section">车辆钥匙</string>
+    <string name="account_key_status_authorized">已授权（演示）</string>
+    <string name="account_key_status_unauthorized">未授权</string>
+    <string name="account_key_family_label">钥匙家族</string>
+    <string name="account_key_family_value">DK</string>
+    <string name="account_key_vehicle_label">绑定车辆</string>
+    <string name="account_key_vehicle_value">汉 L EV 730</string>
+    <string name="account_key_note">演示钥匙仅保存在本机，不会连接真实账号或车辆。</string>
+    <string name="account_key_scan">扫码授权钥匙</string>
+    <string name="account_key_remove">移除授权</string>
+
+    <string name="account_remove_dialog_title">移除钥匙授权？</string>
+    <string name="account_remove_dialog_message">将清除本机演示钥匙状态。演示模式不会影响真实账号与车辆。</string>
+    <string name="account_remove_confirm">确认移除</string>
+    <string name="account_dialog_cancel">取消</string>
+
+    <string name="account_scan_sheet_title">扫码授权钥匙</string>
+    <string name="account_scan_intro">本面板只展示演示二维码，不会连接真实账号或提交钥匙数据。</string>
+    <string name="account_qr_description">演示二维码，仅供界面展示，不能用于真实授权</string>
+    <string name="account_qr_caption">演示二维码 · 不可用于真实授权</string>
+    <string name="account_scan_steps_title">授权步骤</string>
+    <string name="account_scan_step_1">打开官方 App，进入「数字钥匙」。</string>
+    <string name="account_scan_step_2">扫描演示二维码，核对车辆 VIN。</string>
+    <string name="account_scan_step_3">返回本页，演示结束，不会写入真实钥匙。</string>
+    <string name="account_close">关闭</string>
+
+    <string name="account_login_section">账号</string>
+    <string name="account_login_note">账号与 PIN 仅用于本机演示，不连接服务器。</string>
+    <string name="account_identifier_label">手机号/邮箱</string>
+    <string name="account_identifier_placeholder">输入手机号或邮箱</string>
+    <string name="account_password_label">密码</string>
+    <string name="account_password_placeholder">输入密码</string>
+    <string name="account_pin_label">6 位 PIN</string>
+    <string name="account_pin_placeholder">输入 6 位数字</string>
+    <string name="account_save_test">保存并测试</string>
+    <string name="account_test_running">演示校验中</string>
+    <string name="account_test_progress">本地进度 %1$d/%2$d</string>
+    <string name="account_test_step_account">账户校验</string>
+    <string name="account_test_step_identity">身份</string>
+    <string name="account_test_step_vin">VIN</string>
+    <string name="account_test_step_ble_key">蓝牙钥匙</string>
+    <string name="account_test_status_pending">待校验</string>
+    <string name="account_test_status_running">校验中</string>
+    <string name="account_test_status_passed">演示通过</string>
+    <string name="account_test_complete">%1$d 项演示校验全部通过</string>
+
+    <string name="account_log_section">操作日志</string>
+    <string name="account_log_note">最近 3 条 · 本机演示记录</string>
+    <string name="account_log_time_unlock">11:42</string>
+    <string name="account_log_action_unlock">解锁</string>
+    <string name="account_log_time_lock">11:38</string>
+    <string name="account_log_action_lock">锁车</string>
+    <string name="account_log_time_vehicle">09:20</string>
+    <string name="account_log_action_vehicle">车况</string>
+    <string name="account_log_channel_ble">蓝牙</string>
+    <string name="account_log_channel_cloud">云端</string>
+    <string name="account_log_result_success">成功</string>
+</resources>

@@ -1,0 +1,759 @@
+﻿package com.dphonor.roadbook.feature.home
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dphonor.roadbook.core.demo.DemoGarage
+import com.dphonor.roadbook.core.model.VehicleSnapshot
+import com.dphonor.roadbook.designsystem.components.actions.PrimaryActionCard
+import com.dphonor.roadbook.designsystem.components.actions.QuickAction
+import com.dphonor.roadbook.designsystem.components.actions.QuickActionGrid
+import com.dphonor.roadbook.designsystem.components.actions.SectionHeader
+import com.dphonor.roadbook.designsystem.components.actions.StatusPill
+import com.dphonor.roadbook.designsystem.components.actions.StatusTone
+import com.dphonor.roadbook.designsystem.components.actions.ValueTile
+import com.dphonor.roadbook.designsystem.components.feedback.ResultRibbon
+import com.dphonor.roadbook.designsystem.components.feedback.ResultRibbonTone
+import com.dphonor.roadbook.designsystem.components.forms.SwitchRow
+import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
+import kotlinx.coroutines.delay
+import kotlin.math.round
+
+private const val ACTION_LOCK = "lock"
+private const val ACTION_TRUNK = "trunk"
+private const val ACTION_FLASH = "flash"
+private const val ACTION_WINDOWS = "windows"
+private const val ACTION_AC = "ac"
+private const val ACTION_FIND = "find"
+private const val DEMO_NOTICE_MS = 3_000L
+
+/**
+ * Vehicle Home for the demo build.
+ *
+ * The page intentionally has no parameters: AppShell owns the window chrome and
+ * navigation. All data comes from [DemoGarage], so this surface stays entirely
+ * local to the demo.
+ */
+@Composable
+fun HomeScreen() {
+    val snapshot by DemoGarage.state.collectAsStateWithLifecycle()
+    HomeContent(snapshot = snapshot)
+}
+
+@Composable
+private fun HomeContent(snapshot: VehicleSnapshot) {
+    var localNotice by remember { mutableStateOf<String?>(null) }
+    val flashNotice = stringResource(R.string.home_demo_flash)
+    val windowsNotice = stringResource(R.string.home_demo_windows)
+    val findNotice = stringResource(R.string.home_demo_find)
+
+    LaunchedEffect(localNotice) {
+        if (localNotice == null) return@LaunchedEffect
+        delay(DEMO_NOTICE_MS)
+        localNotice = null
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxHeight()
+                .widthIn(max = RoadbookTheme.Size.contentMaxWidth)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(
+                start = RoadbookTheme.Spacing.lg,
+                top = RoadbookTheme.Spacing.lg,
+                end = RoadbookTheme.Spacing.lg,
+                bottom = RoadbookTheme.Spacing.xxl
+            ),
+            verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.xl)
+        ) {
+            item(key = "demo-notice") {
+                Column(verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)) {
+                    DemoNotice()
+                    ResultRibbon(
+                        text = localNotice.orEmpty(),
+                        tone = ResultRibbonTone.Info,
+                        visible = localNotice != null
+                    )
+                }
+            }
+            item(key = "hero") { VehicleHero(snapshot = snapshot) }
+            item(key = "primary") { PrimaryVehicleAction(snapshot = snapshot) }
+            item(key = "quick") {
+                QuickActions(
+                    locked = snapshot.locked.value,
+                    onFlash = { localNotice = flashNotice },
+                    onWindows = { localNotice = windowsNotice },
+                    onFind = { localNotice = findNotice }
+                )
+            }
+            item(key = "climate") { ClimateCard(snapshot = snapshot) }
+            item(key = "condition") { VehicleCondition(snapshot = snapshot) }
+        }
+    }
+}
+
+@Composable
+private fun DemoNotice() {
+    val colors = MaterialTheme.colorScheme
+    val roadbookColors = RoadbookTheme.colors
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.small,
+        color = roadbookColors.warningSoft,
+        contentColor = colors.onSurface,
+        border = BorderStroke(1.dp, roadbookColors.warning.copy(alpha = 0.35f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    horizontal = RoadbookTheme.Spacing.lg,
+                    vertical = RoadbookTheme.Spacing.md
+                ),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(RoadbookTheme.Spacing.sm)
+                    .background(roadbookColors.warning, CircleShape)
+            )
+            Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.sm))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.xs)
+            ) {
+                Text(
+                    text = stringResource(R.string.home_demo_mode),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.onSurface
+                )
+                Text(
+                    text = stringResource(R.string.home_demo_caption),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = roadbookColors.textSecondary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VehicleHero(snapshot: VehicleSnapshot) {
+    val colors = MaterialTheme.colorScheme
+    val roadbookColors = RoadbookTheme.colors
+    val missing = stringResource(R.string.home_value_missing)
+    val name = snapshot.name.value?.takeIf { it.isNotBlank() }
+        ?: stringResource(R.string.home_unknown_vehicle)
+    val plate = snapshot.plate.value?.takeIf { it.isNotBlank() }
+        ?: stringResource(R.string.home_unknown_plate)
+    val batteryPercent = snapshot.batteryPercent.value?.coerceIn(0, 100)
+    val rangeKm = snapshot.evRangeKm.value?.coerceAtLeast(0)
+    val locked = snapshot.locked.value
+    val charging = snapshot.charging.value
+    val trunkOpen = snapshot.trunkOpen.value
+    val windowsKnown = snapshot.windowsOpen.values.any { it.value != null }
+    val anyWindowOpen = snapshot.windowsOpen.values.any { it.value == true }
+
+    val lockText = when (locked) {
+        true -> stringResource(R.string.home_status_locked)
+        false -> stringResource(R.string.home_status_unlocked)
+        null -> stringResource(R.string.home_status_lock_unknown)
+    }
+    val lockTone = when (locked) {
+        true -> StatusTone.Success
+        false -> StatusTone.Info
+        null -> StatusTone.Neutral
+    }
+    val windowText = when {
+        !windowsKnown -> stringResource(R.string.home_status_windows_unknown)
+        anyWindowOpen -> stringResource(R.string.home_status_windows_open)
+        else -> stringResource(R.string.home_status_windows_closed)
+    }
+    val windowTone = when {
+        !windowsKnown -> StatusTone.Neutral
+        anyWindowOpen -> StatusTone.Warning
+        else -> StatusTone.Success
+    }
+    val trunkText = when (trunkOpen) {
+        true -> stringResource(R.string.home_status_trunk_open)
+        false -> stringResource(R.string.home_status_trunk_closed)
+        null -> stringResource(R.string.home_status_trunk_unknown)
+    }
+    val trunkTone = when (trunkOpen) {
+        true -> StatusTone.Warning
+        false -> StatusTone.Success
+        null -> StatusTone.Neutral
+    }
+    val chargingText = when (charging) {
+        true -> stringResource(R.string.home_status_charging)
+        false -> stringResource(R.string.home_status_not_charging)
+        null -> stringResource(R.string.home_status_charging_unknown)
+    }
+    val chargingTone = when (charging) {
+        true -> StatusTone.Info
+        else -> StatusTone.Neutral
+    }
+
+    val gridColor = colors.outlineVariant.copy(alpha = 0.22f)
+    val glowColor = colors.primary.copy(alpha = 0.06f)
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = RoadbookTheme.Elevation.card),
+        border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.28f))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.large)
+                .drawBehind {
+                    val step = RoadbookTheme.Spacing.xl.toPx()
+                    val hairline = 1.dp.toPx()
+
+                    var x = step
+                    while (x < size.width) {
+                        drawLine(
+                            color = gridColor,
+                            start = Offset(x, 0f),
+                            end = Offset(x, size.height),
+                            strokeWidth = hairline
+                        )
+                        x += step
+                    }
+
+                    var y = step
+                    while (y < size.height) {
+                        drawLine(
+                            color = gridColor,
+                            start = Offset(0f, y),
+                            end = Offset(size.width, y),
+                            strokeWidth = hairline
+                        )
+                        y += step
+                    }
+
+                    drawCircle(
+                        color = glowColor,
+                        radius = size.width * 0.55f,
+                        center = Offset(size.width * 1.02f, size.height * 0.02f)
+                    )
+                }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(RoadbookTheme.Spacing.xl),
+                verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.lg)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.xs)) {
+                    Text(
+                        text = stringResource(R.string.home_current_vehicle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = roadbookColors.textMuted
+                    )
+                    Text(
+                        text = name,
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = colors.onSurface
+                    )
+                    PlateChip(plate = plate)
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.lg),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    EnergyMetric(
+                        label = stringResource(R.string.home_battery),
+                        value = batteryPercent?.toString() ?: missing,
+                        unit = stringResource(R.string.home_unit_percent),
+                        modifier = Modifier.weight(1f)
+                    )
+                    EnergyMetric(
+                        label = stringResource(R.string.home_range),
+                        value = rangeKm?.toString() ?: missing,
+                        unit = stringResource(R.string.home_unit_kilometers),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                BatteryRouteBar(percent = batteryPercent)
+
+                Column(verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
+                    ) {
+                        StatusPill(
+                            text = lockText,
+                            tone = lockTone,
+                            modifier = Modifier.weight(1f)
+                        )
+                        StatusPill(
+                            text = windowText,
+                            tone = windowTone,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
+                    ) {
+                        StatusPill(
+                            text = trunkText,
+                            tone = trunkTone,
+                            modifier = Modifier.weight(1f)
+                        )
+                        StatusPill(
+                            text = chargingText,
+                            tone = chargingTone,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlateChip(plate: String) {
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Text(
+            text = plate,
+            modifier = Modifier.padding(
+                horizontal = RoadbookTheme.Spacing.sm,
+                vertical = RoadbookTheme.Spacing.xs
+            ),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun EnergyMetric(
+    label: String,
+    value: String,
+    unit: String,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    val enlargedText = LocalDensity.current.fontScale > 1.4f
+    val valueStyle = if (enlargedText) {
+        MaterialTheme.typography.titleLarge
+    } else {
+        MaterialTheme.typography.displayMedium
+    }
+
+    Column(modifier = modifier) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = RoadbookTheme.colors.textMuted
+        )
+        Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.xs))
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                text = value,
+                style = valueStyle,
+                color = colors.onSurface
+            )
+            Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.xs))
+            Text(
+                text = unit,
+                modifier = Modifier.padding(bottom = RoadbookTheme.Spacing.xs),
+                style = MaterialTheme.typography.labelLarge,
+                color = RoadbookTheme.colors.textSecondary
+            )
+        }
+    }
+}
+
+@Composable
+private fun BatteryRouteBar(percent: Int?) {
+    val trackColor = MaterialTheme.colorScheme.outlineVariant
+    val fillColor = MaterialTheme.colorScheme.primary
+    val safePercent = (percent ?: 0).coerceIn(0, 100)
+
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(RoadbookTheme.Spacing.lg)
+    ) {
+        val radius = size.height * 0.22f
+        val centerY = size.height / 2f
+        val startX = radius
+        val endX = size.width - radius
+        val stroke = radius * 2f
+
+        drawLine(
+            color = trackColor,
+            start = Offset(startX, centerY),
+            end = Offset(endX, centerY),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+
+        if (safePercent > 0 && endX > startX) {
+            val fillEnd = startX + (endX - startX) * (safePercent / 100f)
+            drawLine(
+                color = fillColor,
+                start = Offset(startX, centerY),
+                end = Offset(fillEnd, centerY),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round
+            )
+            drawCircle(
+                color = fillColor,
+                radius = radius * 0.8f,
+                center = Offset(fillEnd, centerY)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PrimaryVehicleAction(snapshot: VehicleSnapshot) {
+    val locked = snapshot.locked.value
+    val titleRes = when (locked) {
+        true -> R.string.home_primary_title_locked
+        false -> R.string.home_primary_title_unlocked
+        null -> R.string.home_primary_title_unknown
+    }
+    val subtitleRes = when (locked) {
+        true -> R.string.home_primary_subtitle_locked
+        false -> R.string.home_primary_subtitle_unlocked
+        null -> R.string.home_primary_subtitle_unknown
+    }
+    val actionRes = when (locked) {
+        true -> R.string.home_action_unlock
+        false -> R.string.home_action_lock
+        null -> R.string.home_action_unavailable
+    }
+
+    PrimaryActionCard(
+        title = stringResource(titleRes),
+        subtitle = stringResource(subtitleRes),
+        actionLabel = stringResource(actionRes),
+        enabled = locked != null,
+        onClick = DemoGarage::toggleLock
+    )
+}
+
+@Composable
+private fun QuickActions(
+    locked: Boolean?,
+    onFlash: () -> Unit,
+    onWindows: () -> Unit,
+    onFind: () -> Unit
+) {
+    val unlockLabel = stringResource(R.string.home_action_unlock)
+    val lockLabel = stringResource(R.string.home_action_lock)
+    val items = listOf(
+        QuickAction(
+            id = ACTION_LOCK,
+            label = if (locked == true) unlockLabel else lockLabel,
+            enabled = locked != null
+        ),
+        QuickAction(id = ACTION_TRUNK, label = stringResource(R.string.home_action_trunk)),
+        QuickAction(id = ACTION_FLASH, label = stringResource(R.string.home_action_flash)),
+        QuickAction(id = ACTION_WINDOWS, label = stringResource(R.string.home_action_windows)),
+        QuickAction(id = ACTION_AC, label = stringResource(R.string.home_action_ac)),
+        QuickAction(id = ACTION_FIND, label = stringResource(R.string.home_action_find))
+    )
+
+    Column(verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)) {
+        SectionHeader(title = stringResource(R.string.home_quick_section))
+        QuickActionGrid(
+            items = items,
+            onAction = { action ->
+                when (action.id) {
+                    ACTION_LOCK -> DemoGarage.toggleLock()
+                    ACTION_TRUNK -> DemoGarage.toggleTrunk()
+                    ACTION_AC -> DemoGarage.toggleAc()
+                    ACTION_FLASH -> onFlash()
+                    ACTION_WINDOWS -> onWindows()
+                    ACTION_FIND -> onFind()
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ClimateCard(snapshot: VehicleSnapshot) {
+    val colors = MaterialTheme.colorScheme
+    val acState = snapshot.ac.value
+    val target = acState?.targetC ?: 24.0
+    val inside = acState?.insideC ?: snapshot.insideTempC.value
+    val outside = acState?.outsideC ?: snapshot.outsideTempC.value
+    val isOn = acState?.on == true
+    val missing = stringResource(R.string.home_value_missing)
+    val targetText = formatTemperature(target).ifBlank { missing }
+    val subtitle = stringResource(
+        if (isOn) R.string.home_climate_running else R.string.home_climate_off,
+        targetText
+    )
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = colors.surface,
+        contentColor = colors.onSurface,
+        border = BorderStroke(1.dp, colors.outlineVariant)
+    ) {
+        Column {
+            SwitchRow(
+                title = stringResource(R.string.home_climate_title),
+                subtitle = subtitle,
+                checked = isOn,
+                enabled = acState?.on != null,
+                onCheckedChange = { DemoGarage.toggleAc() }
+            )
+            HorizontalDivider(color = colors.outlineVariant)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        horizontal = RoadbookTheme.Spacing.lg,
+                        vertical = RoadbookTheme.Spacing.md
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)
+            ) {
+                ClimateMetric(
+                    label = stringResource(R.string.home_climate_target),
+                    value = target,
+                    missing = missing,
+                    modifier = Modifier.weight(1f)
+                )
+                ClimateMetric(
+                    label = stringResource(R.string.home_climate_inside),
+                    value = inside,
+                    missing = missing,
+                    modifier = Modifier.weight(1f)
+                )
+                ClimateMetric(
+                    label = stringResource(R.string.home_climate_outside),
+                    value = outside,
+                    missing = missing,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClimateMetric(
+    label: String,
+    value: Double?,
+    missing: String,
+    modifier: Modifier = Modifier
+) {
+    val valueText = if (value == null) {
+        missing
+    } else {
+        stringResource(R.string.home_temperature_value, formatTemperature(value))
+    }
+    val valueStyle = if (LocalDensity.current.fontScale > 1.4f) {
+        MaterialTheme.typography.titleMedium
+    } else {
+        MaterialTheme.typography.titleLarge
+    }
+
+    Column(modifier = modifier) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = RoadbookTheme.colors.textMuted
+        )
+        Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.xs))
+        Text(
+            text = valueText,
+            style = valueStyle,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+@Composable
+private fun VehicleCondition(snapshot: VehicleSnapshot) {
+    val missing = stringResource(R.string.home_value_missing)
+    val tireUnit = stringResource(R.string.home_unit_kilopascals)
+    val temperatureUnit = stringResource(R.string.home_unit_celsius)
+    val metrics = listOf(
+        ConditionMetric(
+            label = stringResource(R.string.home_tire_front_left),
+            value = snapshot.tireKpa.getOrNull(0)?.value?.toString() ?: missing,
+            unit = tireUnit
+        ),
+        ConditionMetric(
+            label = stringResource(R.string.home_tire_front_right),
+            value = snapshot.tireKpa.getOrNull(1)?.value?.toString() ?: missing,
+            unit = tireUnit
+        ),
+        ConditionMetric(
+            label = stringResource(R.string.home_tire_rear_left),
+            value = snapshot.tireKpa.getOrNull(2)?.value?.toString() ?: missing,
+            unit = tireUnit
+        ),
+        ConditionMetric(
+            label = stringResource(R.string.home_tire_rear_right),
+            value = snapshot.tireKpa.getOrNull(3)?.value?.toString() ?: missing,
+            unit = tireUnit
+        ),
+        ConditionMetric(
+            label = stringResource(R.string.home_total_mileage),
+            value = snapshot.totalMileageKm.value?.toString() ?: missing,
+            unit = stringResource(R.string.home_unit_kilometers)
+        ),
+        ConditionMetric(
+            label = stringResource(R.string.home_inside_temperature),
+            value = temperatureText(snapshot.insideTempC.value, missing),
+            unit = temperatureUnit
+        ),
+        ConditionMetric(
+            label = stringResource(R.string.home_outside_temperature),
+            value = temperatureText(snapshot.outsideTempC.value, missing),
+            unit = temperatureUnit
+        )
+    )
+
+    Column(verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)) {
+        SectionHeader(title = stringResource(R.string.home_condition_section))
+        Column(verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)) {
+            metrics.chunked(2).forEach { rowMetrics ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
+                ) {
+                    rowMetrics.forEach { metric ->
+                        ValueTile(
+                            label = metric.label,
+                            value = metric.value,
+                            unit = metric.unit,
+                            stale = snapshot.stale,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+                    }
+                    if (rowMetrics.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+private data class ConditionMetric(
+    val label: String,
+    val value: String,
+    val unit: String
+)
+
+private fun temperatureText(value: Double?, missing: String): String {
+    val formatted = formatTemperature(value)
+    return formatted.ifBlank { missing }
+}
+
+private fun formatTemperature(value: Double?): String {
+    if (value == null || !value.isFinite()) return ""
+    val rounded = round(value * 10.0) / 10.0
+    return if (rounded % 1.0 == 0.0) {
+        rounded.toInt().toString()
+    } else {
+        rounded.toString()
+    }
+}
+
+@Preview(
+    name = "Home · 浅色",
+    group = "Home",
+    showBackground = true,
+    widthDp = 390,
+    heightDp = 844,
+    locale = "zh-rCN"
+)
+@Composable
+private fun HomeScreenLightPreview() {
+    RoadbookTheme(darkTheme = false) {
+        HomeContent(snapshot = DemoGarage.state.collectAsState().value)
+    }
+}
+
+@Preview(
+    name = "Home · 深色",
+    group = "Home",
+    showBackground = true,
+    widthDp = 390,
+    heightDp = 844,
+    locale = "zh-rCN"
+)
+@Composable
+private fun HomeScreenDarkPreview() {
+    RoadbookTheme(darkTheme = true) {
+        HomeContent(snapshot = DemoGarage.state.collectAsState().value)
+    }
+}
+

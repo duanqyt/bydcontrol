@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_demo_mode">演示模式 · 未连接车辆</string>
+    <string name="home_demo_caption">本地演示数据，不会控制实车</string>
+    <string name="home_demo_flash">演示模式 · 闪灯操作已记录</string>
+    <string name="home_demo_windows">演示模式 · 车窗操作已记录</string>
+    <string name="home_demo_find">演示模式 · 寻车操作已记录</string>
+
+    <string name="home_current_vehicle">当前车辆</string>
+    <string name="home_unknown_vehicle">未绑定车辆</string>
+    <string name="home_unknown_plate">暂无车牌</string>
+    <string name="home_battery">电量</string>
+    <string name="home_range">续航</string>
+    <string name="home_unit_percent" formatted="false">%</string>
+    <string name="home_unit_kilometers">km</string>
+    <string name="home_unit_kilopascals">kPa</string>
+    <string name="home_unit_celsius">℃</string>
+    <string name="home_value_missing">--</string>
+
+    <string name="home_status_locked">已锁车</string>
+    <string name="home_status_unlocked">已解锁</string>
+    <string name="home_status_lock_unknown">锁车状态未知</string>
+    <string name="home_status_windows_closed">车窗已关</string>
+    <string name="home_status_windows_open">车窗未关</string>
+    <string name="home_status_windows_unknown">车窗状态未知</string>
+    <string name="home_status_trunk_closed">尾门已关</string>
+    <string name="home_status_trunk_open">尾门开启</string>
+    <string name="home_status_trunk_unknown">尾门状态未知</string>
+    <string name="home_status_charging">充电中</string>
+    <string name="home_status_not_charging">未充电</string>
+    <string name="home_status_charging_unknown">充电状态未知</string>
+
+    <string name="home_primary_title_locked">车辆已锁定</string>
+    <string name="home_primary_subtitle_locked">车门已上锁，轻触解锁</string>
+    <string name="home_primary_title_unlocked">车辆已解锁</string>
+    <string name="home_primary_subtitle_unlocked">轻触锁车，保护车辆安全</string>
+    <string name="home_primary_title_unknown">锁车状态未知</string>
+    <string name="home_primary_subtitle_unknown">等待车辆状态同步</string>
+    <string name="home_action_unlock">解锁</string>
+    <string name="home_action_lock">锁车</string>
+    <string name="home_action_unavailable">暂不可用</string>
+
+    <string name="home_quick_section">常用操作</string>
+    <string name="home_action_trunk">后备箱</string>
+    <string name="home_action_flash">闪灯</string>
+    <string name="home_action_windows">车窗</string>
+    <string name="home_action_ac">空调</string>
+    <string name="home_action_find">寻车</string>
+
+    <string name="home_climate_title">空调</string>
+    <string name="home_climate_running">运行中 · 设定 %1$s℃</string>
+    <string name="home_climate_off">已关闭 · 设定 %1$s℃</string>
+    <string name="home_climate_target">设定</string>
+    <string name="home_climate_inside">车内</string>
+    <string name="home_climate_outside">车外</string>
+    <string name="home_temperature_value">%1$s℃</string>
+
+    <string name="home_condition_section">车况</string>
+    <string name="home_tire_front_left">左前胎压</string>
+    <string name="home_tire_front_right">右前胎压</string>
+    <string name="home_tire_rear_left">左后胎压</string>
+    <string name="home_tire_rear_right">右后胎压</string>
+    <string name="home_total_mileage">总里程</string>
+    <string name="home_inside_temperature">车内温度</string>
+    <string name="home_outside_temperature">车外温度</string>
+</resources>

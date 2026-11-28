@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="trips_demo_notice">演示模式 · 数据为示例</string>
+    <string name="trips_title">行程</string>
+    <string name="trips_subtitle">今日概览与近 50km 能耗</string>
+
+    <string name="trips_today_stats">今日统计</string>
+    <string name="trips_stat_total_distance">总里程</string>
+    <string name="trips_stat_hev_distance">HEV 里程</string>
+    <string name="trips_stat_ev_distance">EV 里程</string>
+    <string name="trips_stat_energy">百公里能耗</string>
+
+    <string name="trips_today_list">今日行程</string>
+    <string name="trips_clear">清空</string>
+    <string name="trips_empty_title">暂无行程</string>
+    <string name="trips_empty_message">清空后，今天的行程会显示在这里。</string>
+    <string name="trips_empty_action">恢复示例</string>
+
+    <string name="trips_metric_distance">里程</string>
+    <string name="trips_metric_duration">时长</string>
+    <string name="trips_metric_energy">能耗</string>
+
+    <string name="trips_energy_title">近 50km 能耗</string>
+    <string name="trips_energy_electric">电耗</string>
+    <string name="trips_energy_fuel">油耗</string>
+    <string name="trips_energy_average">平均</string>
+    <string name="trips_energy_chart_title">电耗趋势</string>
+    <string name="trips_energy_chart_caption">近 50km · 6 个采样点</string>
+    <string name="trips_energy_chart_description">近 50km 电耗趋势柱状图，共 6 个采样点；主色柱低于平均，强调色柱高于平均。</string>
+    <string name="trips_energy_below_average">低于平均</string>
+    <string name="trips_energy_above_average">高于平均</string>
+
+    <string name="trips_unit_km">km</string>
+    <string name="trips_unit_minutes">分钟</string>
+    <string name="trips_unit_kwh">kWh</string>
+    <string name="trips_unit_liters">L</string>
+    <string name="trips_unit_kwh_per_100km">kWh/100km</string>
+    <string name="trips_unit_l_per_100km">L/100km</string>
+    <string name="trips_unit_kwh_equivalent">kWh/100km 等效</string>
+
+    <string name="trips_date">%1$d月%2$d日</string>
+    <string name="trips_clock">%1$02d:%2$02d</string>
+    <string name="trips_time_range">%1$s–%2$s</string>
+    <string name="trips_integer">%1$d</string>
+    <string name="trips_value_one_decimal">%1$.1f</string>
+</resources>

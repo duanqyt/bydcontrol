@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ble_demo_banner">演示模式 · 自动动作未接入</string>
+
+    <string name="ble_status_title">蓝牙连接</string>
+    <string name="ble_status_demo_disconnected">演示模式 / 未连接</string>
+    <string name="ble_signal_label">信号</string>
+    <string name="ble_signal_unknown">--</string>
+    <string name="ble_decision_label">判定</string>
+    <string name="ble_decision_uncalibrated">未标定</string>
+    <string name="ble_diagnose_action">信号诊断</string>
+
+    <string name="ble_diagnose_title">信号诊断</string>
+    <string name="ble_diagnose_description">进入阈值应高于离开阈值，形成回差，避免在边界反复触发。演示中只调整本地数值，不会写入车辆。</string>
+    <string name="ble_threshold_enter">进入阈值</string>
+    <string name="ble_threshold_leave">离开阈值</string>
+    <string name="ble_unit_dbm">dBm</string>
+    <string name="ble_sheet_close">关闭</string>
+
+    <string name="ble_scene_section">存在感场景</string>
+    <string name="ble_scene_approach">走近</string>
+    <string name="ble_scene_leave">离开</string>
+    <string name="ble_scene_pause">暂停</string>
+    <string name="ble_scene_approach_description">手机靠近车辆时自动解锁；演示中开关仅保存在本地。</string>
+    <string name="ble_scene_leave_description">离开车辆后自动锁车，并按设置执行补锁与复核。</string>
+    <string name="ble_scene_pause_description">暂停自动采集，不影响手动操作和锁车。</string>
+
+    <string name="ble_approach_unlock_title">亲近解锁</string>
+    <string name="ble_approach_unlock_subtitle">走近车辆时自动解锁</string>
+    <string name="ble_cloud_only_title">纯云端</string>
+    <string name="ble_cloud_only_subtitle">跳过蓝牙，直接通过云端解锁</string>
+    <string name="ble_cloud_fallback_title">云端兜底</string>
+    <string name="ble_cloud_fallback_subtitle">蓝牙解锁失败后再尝试云端</string>
+    <string name="ble_power_mode_title">上电方式</string>
+    <string name="ble_power_mode_p1">P1 接入</string>
+
+    <string name="ble_leave_autolock_title">自动锁车</string>
+    <string name="ble_leave_autolock_subtitle">离开车辆后自动锁车</string>
+    <string name="ble_wifi_relock_title">WiFi 补锁</string>
+    <string name="ble_wifi_relock_subtitle">锁车未确认时通过 WiFi 再补一次</string>
+    <string name="ble_lock_chain_title">锁车链</string>
+    <string name="ble_lock_chain_value">锁车→熄火→关窗</string>
+    <string name="ble_lock_check_title">锁车复核</string>
+    <string name="ble_lock_check_unit">秒</string>
+    <string name="ble_lock_check_caption">锁车后等待回读状态的时间，超时视为未确认。</string>
+
+    <string name="ble_pause_wifi_title">WiFi 停采</string>
+    <string name="ble_pause_wifi_subtitle">连接指定 WiFi 时暂停存在感采集</string>
+    <string name="ble_pause_time_title">定时停采</string>
+    <string name="ble_pause_time_subtitle">在设定时段内暂停存在感采集</string>
+    <string name="ble_pause_charge_title">充电停采</string>
+    <string name="ble_pause_charge_subtitle">充电时暂停存在感采集</string>
+    <string name="ble_temp_park_action">临时下车（演示）</string>
+    <string name="ble_temp_park_notice">演示：临时下车入口未接入自动动作</string>
+</resources>
