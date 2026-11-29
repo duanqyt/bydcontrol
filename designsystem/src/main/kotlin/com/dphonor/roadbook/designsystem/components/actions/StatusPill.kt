@@ -74,7 +74,8 @@ fun StatusPill(
                 .liquidGlass(
                     thickness = GlassThickness.Regular,
                     shape = RoundedCornerShape(GlassRadius.control),
-                    tint = accentColor
+                    tint = accentColor,
+                    blur = false
                 )
         } else {
             modifier

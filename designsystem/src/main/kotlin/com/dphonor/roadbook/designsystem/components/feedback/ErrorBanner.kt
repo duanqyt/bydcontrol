@@ -61,7 +61,8 @@ fun ErrorBanner(
                 .liquidGlass(
                     thickness = GlassThickness.Thick,
                     shape = RoundedCornerShape(GlassRadius.component),
-                    tint = errorColor
+                    tint = errorColor,
+                    blur = false
                 )
         } else {
             modifier.fillMaxWidth()

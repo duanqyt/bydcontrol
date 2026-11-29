@@ -52,7 +52,8 @@ fun ValueTile(
                 .liquidGlass(
                     thickness = GlassThickness.Thick,
                     shape = RoundedCornerShape(GlassRadius.control),
-                    tint = tint
+                    tint = tint,
+                    blur = false
                 )
         } else {
             modifier.semantics(mergeDescendants = true) {}

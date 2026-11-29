@@ -63,7 +63,8 @@ fun PrimaryActionCard(
                 .defaultMinSize(minHeight = RoadbookTheme.Size.touchMin)
                 .liquidGlass(
                     thickness = GlassThickness.Thick,
-                    shape = RoundedCornerShape(GlassRadius.surface)
+                    shape = RoundedCornerShape(GlassRadius.surface),
+                    blur = false
                 )
         } else {
             modifier

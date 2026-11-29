@@ -108,7 +108,8 @@ private fun QuickActionTile(
             modifier.liquidGlass(
                 thickness = GlassThickness.Thin,
                 shape = RoundedCornerShape(GlassRadius.component),
-                tint = tint
+                tint = tint,
+                blur = false
             )
         } else {
             modifier
