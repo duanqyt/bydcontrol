@@ -1,4 +1,4 @@
-package com.dphonor.roadbook.shell
+﻿package com.dphonor.roadbook.shell
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.zIndex
 import com.dphonor.roadbook.R
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import com.dphonor.roadbook.feature.account.AccountScreen
@@ -112,7 +113,7 @@ fun AppShell(
         },
         bottomBar = {
             if (!settingsOpen) {
-                NavigationBar {
+                NavigationBar(modifier = Modifier.zIndex(1f)) {
                     AppTab.entries.forEach { tab ->
                         NavigationBarItem(
                             selected = selectedTab == tab,
@@ -146,3 +147,4 @@ fun AppShell(
         }
     }
 }
+
