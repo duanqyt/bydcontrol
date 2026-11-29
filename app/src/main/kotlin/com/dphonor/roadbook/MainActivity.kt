@@ -8,6 +8,7 @@ import com.dphonor.bydguard.watch.WatchQrService
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import com.dphonor.roadbook.shell.AppShell
 import com.dphonor.roadbook.shell.AppTab
+import org.json.JSONObject
 import java.io.File
 
 class MainActivity : ComponentActivity() {
@@ -28,6 +29,9 @@ class MainActivity : ComponentActivity() {
         }
         if (BuildConfig.DEBUG && intent.getBooleanExtra("bleprobe", false)) {
             startBleProbe()
+        }
+        if (BuildConfig.DEBUG && intent.getBooleanExtra("cloudprobe", false)) {
+            startCloudProbe()
         }
 
         setContent {
@@ -75,5 +79,56 @@ class MainActivity : ComponentActivity() {
             coordinator.disconnect()
             out.appendText("END\n")
         }, "ble-probe").start()
+    }
+
+    /** 云端探针：支持从文件 seed 会话（模拟器标定用），只拉车况，不发任何控车指令。 */
+    private fun startCloudProbe() {
+        val out = File(getExternalFilesDir(null), "cloud_probe.txt")
+        val prefs = getSharedPreferences("guard", MODE_PRIVATE)
+        // 模拟器标定：如果 external files 有 seed_session.json（真机拉的 guard 会话），先导入。
+        val seed = File(getExternalFilesDir(null), "seed_session.json")
+        if (seed.exists()) {
+            runCatching {
+                val s = JSONObject(seed.readText())
+                val e = prefs.edit()
+                e.putString("ble_watch_session", s.optString("ble_watch_session"))
+                e.putString("ble_watch_vin", s.optString("ble_watch_vin"))
+                e.apply()
+                out.appendText("SEEDED vin=${s.optString("ble_watch_vin")}\n")
+            }
+        }
+        out.writeText("START\n")
+        val vin = prefs.getString("ble_watch_vin", "").orEmpty()
+        out.appendText("VIN $vin\n")
+        out.appendText(
+            "SESSION ${prefs.getString("ble_watch_session", "").orEmpty().take(60)}\n"
+        )
+        val channel = com.dphonor.roadbook.protocol.real.CloudControlChannel(
+            prefs, vin, appContext = applicationContext,
+        )
+        Thread({
+            val login = kotlinx.coroutines.runBlocking { channel.login() }
+            out.appendText("LOGIN ${login.isSuccess} ${login.exceptionOrNull()?.message.orEmpty()}\n")
+            if (login.isSuccess) {
+                // 真实车况：走 qinl 移植的 WatchVehicleFetcher（字段名原版逆向，不猜）
+                val status = com.dphonor.roadbook.protocol.real.CloudStatusBridge.fetch(applicationContext)
+                if (status == null) {
+                    out.appendText("FETCH null（会话失效或云端未就绪）\n")
+                } else {
+                    out.appendText("SOC=${status.soc} known=${status.isSocKnown} range=${status.rangeKm} totalKm=${status.totalKm}\n")
+                    out.appendText("LOCKED=${status.isDoorLocked} known=${status.isDoorLockKnown} windows=${status.isWindowClosed} known=${status.isWindowKnown}\n")
+                    out.appendText("TRUNK=${status.isTrunkOpen} CHARGING=${status.isCharging} AC=${status.isAcOn} temp=${status.inCarTemp}/${status.outCarTemp}\n")
+                    out.appendText("POWER=${status.powerGear} ENGINE=${status.isEngineOn} ONLINE=${status.isOnline}\n")
+                    out.appendText("TIRE=${status.tirePressure4.joinToString()} \n")
+                    out.appendText("GEAR=${status.gear} SPEED=${status.speedKmh}\n")
+                    val patch = com.dphonor.roadbook.protocol.real.CloudStatusBridge.toPatch(status)
+                    out.appendText("PATCH ${patch.fields.size} fields\n")
+                    patch.fields.forEach { (k, v) ->
+                        out.appendText("  $k = ${v.value}\n")
+                    }
+                }
+            }
+            out.appendText("END\n")
+        }, "cloud-probe").start()
     }
 }

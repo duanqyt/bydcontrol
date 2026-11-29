@@ -44,7 +44,16 @@ class CloudControlChannel(
     private val pollIntervalMs: Long = 2000,
     private val pollAttempts: Int = 8,
     private val client: WatchApiClient = WatchApiClient(),
+    /** 仅测试注入用；生产路径传 null，init 用 null 时跳过（WatchChan 由调用方负责）。 */
+    private val appContext: Context? = null,
 ) : CloudChannel {
+
+    init {
+        // Watch 表通道必须先 init（加载 assets/byd 加密表 + native so），否则所有请求报"通道未就绪"。
+        if (appContext != null) {
+            com.dphonor.bydguard.watch.WatchChan.init(appContext)
+        }
+    }
 
     private val _state = MutableStateFlow<CloudState>(CloudState.LoggedOut)
     override val state: StateFlow<CloudState> = _state.asStateFlow()
@@ -156,10 +165,36 @@ class CloudControlChannel(
     override suspend fun fetchSnapshot(): Result<VehiclePatch> = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         try {
-            // 先发起实时请求（P_RT_REQ），再用 getStatusNow 拉当前车况。
-            client.vehicleRealTimeRequest(vin, energyType, PROTOCOL_VERSION, TBOX_VERSION)
-            val o = client.statusNow(vin)
-            Result.success(mapPatch(o, now))
+            // 先发起实时请求（P_RT_REQ），再轮询 P_RT_RES 拿真实车况，最后 getStatusNow 补充。
+            val rt = client.vehicleRealTimeRequest(vin, energyType, PROTOCOL_VERSION, TBOX_VERSION)
+            val serial = rt.optString("requestSerial", "").ifBlank { rt.optString("uuid", "") }
+            var merged = JSONObject()
+            if (serial.isNotBlank()) {
+                repeat(RT_RES_POLL_TIMES) {
+                    delay(RT_RES_POLL_MS)
+                    runCatching {
+                        val res = client.vehicleRealTimeResult(
+                            vin, energyType, TBOX_VERSION, serial,
+                            PROTOCOL_VERSION, SUPPORT,
+                        )
+                        val fields = res.optJSONObject("vehicleStatus")
+                            ?: res.optJSONObject("status")
+                            ?: res
+                        for (k in fields.keys()) {
+                            if (!merged.has(k)) merged.put(k, fields.opt(k))
+                        }
+                    }
+                    if (merged.length() > 5) return@repeat
+                }
+            }
+            // statusNow 的 AC/座椅等字段总是回，作为兜底合并（不覆盖已有真实值）。
+            runCatching {
+                val now = client.statusNow(vin)
+                for (k in now.keys()) {
+                    if (!merged.has(k)) merged.put(k, now.opt(k))
+                }
+            }
+            Result.success(mapPatch(merged, now))
         } catch (e: WatchApiError) {
             val err = if (isAuthError(e)) AppError.CloudAuth else AppError.CloudOffline
             _state.value = CloudState.Degraded(err)
@@ -171,6 +206,32 @@ class CloudControlChannel(
     }
 
     // ---- 动作映射 ----
+
+    /** 调试用：把 P_STATUS_NOW 原始解密响应落盘，用于车况字段名标定。 */
+    suspend fun dumpRawStatus(vin: String, out: java.io.File) = withContext(Dispatchers.IO) {
+        runCatching {
+            val rt = client.vehicleRealTimeRequest(vin, energyType, PROTOCOL_VERSION, TBOX_VERSION)
+            val serial = rt.optString("requestSerial", "").ifBlank { rt.optString("uuid", "") }
+            val sb = StringBuilder()
+            sb.append("== P_RT_REQ ==\n").append(rt.toString(2)).append('\n')
+            if (serial.isNotBlank()) {
+                repeat(3) {
+                    delay(RT_RES_POLL_MS)
+                    sb.append("== P_RT_RES #$it ==\n")
+                    runCatching {
+                        sb.append(
+                            client.vehicleRealTimeResult(
+                                vin, energyType, TBOX_VERSION, serial,
+                                PROTOCOL_VERSION, SUPPORT,
+                            ).toString(2)
+                        ).append('\n')
+                    }
+                }
+            }
+            sb.append("== P_STATUS_NOW ==\n").append(client.statusNow(vin).toString(2)).append('\n')
+            out.writeText(sb.toString())
+        }
+    }
 
     fun commandTypeOf(action: ActionId): String? = when (action) {
         ActionId.UNLOCK -> "OPENDOOR"
@@ -257,6 +318,9 @@ class CloudControlChannel(
         const val PROTOCOL_VERSION = "1.1.0"
         const val AUTO_TYPE = "1"
         const val DEVICE_TYPE = "0"
+        const val SUPPORT = "0"
+        const val RT_RES_POLL_TIMES = 6
+        const val RT_RES_POLL_MS = 2000L
 
         /** remoteControlResult result 语义：0=成功，其他=拒绝/失败。 */
         const val RESULT_SUCCESS = 0

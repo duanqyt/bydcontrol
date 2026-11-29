@@ -1,0 +1,739 @@
+package com.dphonor.bydguard.watch;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.util.Log;
+
+import com.dphonor.bydguard.VehicleStatus;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.Iterator;
+import java.util.LinkedHashSet;
+
+/**
+ * Watch 云端车况拉取 + 填充 VehicleStatus（无需账号密码，复用扫码授权已存的 watch token）。
+ *
+ * 流程对齐 qinl {@code WatchCloud.brief()}：
+ *   ble_watch_session 恢复 WatchApiClient 会话 → vehicleRealTimeRequest 拿 requestSerial
+ *   → 1.2s × 6 轮询 vehicleRealTimeResult → 满足 isReadyRaw 后 deep 抽取字段填充 VehicleStatus。
+ */
+public final class WatchVehicleFetcher {
+    private static final String PREF = "guard";
+    private static final String SESSION_KEY = "ble_watch_session";
+    private static final String DEFAULT_VIN = "LC0C74C42S5082159";
+    private static final String ENERGY_TYPE = "0";
+    private static final int POLL_MAX = 6;
+    private static final long POLL_MS = 1200L;
+    /** 小于该值的时间戳按“秒”解释（10^10 秒 ≈ 2286 年；当前秒级约 1.76e9，毫秒级约 1.76e12）。 */
+    private static final long SECONDS_TO_MILLIS_THRESHOLD = 10_000_000_000L;
+
+    private WatchVehicleFetcher() {
+    }
+
+    /**
+     * 拉取云端车况。无会话/无网络/云端未就绪/超时等任何失败均返回 null，
+     * 调用方自行保留占位数据并提示。
+     */
+    public static VehicleStatus fetch(Context ctx) {
+        try {
+            WatchChan.init(ctx);
+            if (!WatchChan.isReady()) {
+                Log.w("WatchVehicle", "WatchChan 未就绪");
+                return null;
+            }
+            String sessionRaw = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+                    .getString(SESSION_KEY, "");
+            if (sessionRaw == null || sessionRaw.trim().length() == 0) {
+                Log.w("WatchVehicle", "无 ble_watch_session");
+                return null;
+            }
+            JSONObject s = new JSONObject(sessionRaw);
+            if (str(s, "sign_token").length() == 0 || str(s, "encry_token").length() == 0) {
+                Log.w("WatchVehicle", "session 缺 token: sign=" + (str(s, "sign_token").length() > 0) + " enc=" + (str(s, "encry_token").length() > 0));
+                return null;
+            }
+
+            WatchApiClient client = new WatchApiClient(str(s, "watch_imei"), null, null, null, null, 25);
+            client.setSession(
+                    str(s, "sign_token"),
+                    str(s, "encry_token"),
+                    str(s, "watch_imei"),
+                    str(s, "app_channel"),
+                    str(s, "identifier"),
+                    str(s, "identifier_type"),
+                    str(s, "objective"),
+                    str(s, "vehicle_brand"),
+                    longOrNull(s, "time_base"),
+                    str(s, "app_version"),
+                    str(s, "soft_type"),
+                    str(s, "terminal_type"),
+                    str(s, "pass_word"),
+                    str(s, "support"));
+
+            String vin = str(s, "objective");
+            if (vin.length() == 0) {
+                vin = DEFAULT_VIN;
+            }
+            String version = str(s, "app_version");
+            if (version.length() == 0) {
+                version = WatchApiClient.WATCH_APP_VERSION;
+            }
+            // 会话里没有 tbox_version 键时先试空串（qinl 的 tboxVersion 来自 session 或 getToken 响应）
+            String tbox = str(s, "tbox_version");
+            String support = str(s, "support");
+
+            // 车辆基础信息（tboxVersion / autoType / energyType）只在车辆信息接口里，
+            // 会话里通常没有；落盘一份，便于核对云控参数与服务端拒绝原因。
+            try {
+                JSONObject info = client.vehicleInfo();
+                java.io.File dir = ctx.getExternalFilesDir(null);
+                if (dir == null) dir = ctx.getFilesDir();
+                java.io.FileWriter w = new java.io.FileWriter(
+                        new java.io.File(dir, "vehicle_info.json"), false);
+                w.write(info == null ? "{}" : info.toString());
+                w.close();
+                // 云控必须带真实的 tboxVersion / autoType，否则服务端无法路由（回 code=2 网络繁忙）。
+                JSONObject basic = info == null ? null : info.optJSONObject("vehicleBasic");
+                if (basic != null) {
+                    String tboxV = str(basic, "tboxVersion");
+                    String autoT = str(basic, "autoType");
+                    String energyT = str(basic, "energyType");
+                    if (!tboxV.isEmpty() || !autoT.isEmpty()) {
+                        JSONObject session = new JSONObject(sessionRaw);
+                        if (!tboxV.isEmpty()) session.put("tbox_version", tboxV);
+                        if (!autoT.isEmpty()) session.put("auto_type", autoT);
+                        if (!energyT.isEmpty()) session.put("energy_type", energyT);
+                        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+                                .putString("ble_watch_session", session.toString()).apply();
+                    }
+                }
+            } catch (Throwable ignore) {
+            }
+
+            JSONObject trigger = client.vehicleRealTimeRequest(vin, ENERGY_TYPE, version, tbox);
+            Log.i("WatchVehicle", "realtimeRequest 返回: " + (trigger == null ? "null" : trigger.toString().substring(0, Math.min(200, trigger.toString().length()))));
+            String serial = trigger == null ? "" : trigger.optString("requestSerial", "");
+            if (serial.length() == 0) {
+                Log.w("WatchVehicle", "无 requestSerial，trigger=" + (trigger == null ? "null" : trigger.toString()));
+                return null;
+            }
+
+            JSONObject data = null;
+            for (int i = 0; i < POLL_MAX; i++) {
+                if (i > 0) {
+                    sleep(POLL_MS);
+                }
+                JSONObject r = client.vehicleRealTimeResult(vin, ENERGY_TYPE, tbox, serial, version, support);
+                Log.i("WatchVehicle", "result[" + i + "] ready=" + isReadyRaw(r) + " resp=" + (r == null ? "null" : r.toString().substring(0, Math.min(300, r.toString().length()))));
+                if (isReadyRaw(r)) {
+                    data = r;
+                    break;
+                }
+            }
+            if (data == null) {
+                Log.w("WatchVehicle", "6 轮轮询未就绪");
+                return null;
+            }
+            VehicleStatus vs = parse(data);
+            vs.setRawJson(data.toString());
+            Log.i("WatchVehicle", "原始报文: " + data.toString());
+            Log.i("WatchVehicle", "车况解析完成: " + vs);
+            // 车况原始报文落盘：用于核对 onlineStatus / updateTime / tboxVersion 等云端控车所需字段。
+            try {
+                java.io.File dir = ctx.getExternalFilesDir(null);
+                if (dir == null) dir = ctx.getFilesDir();
+                java.io.File f = new java.io.File(dir, "last_status.json");
+                java.io.FileWriter w = new java.io.FileWriter(f, false);
+                w.write(data.toString());
+                w.close();
+            } catch (Throwable ignore) {
+            }
+            return vs;
+        } catch (Throwable t) {
+            Log.e("WatchVehicle", "fetch 异常", t);
+            return null;
+        }
+    }
+
+    // ---------------- 字段解析 ----------------
+
+    private static VehicleStatus parse(JSONObject o) {
+        VehicleStatus v = new VehicleStatus();
+        // v3.4：电量/油量/HEV 里程必须区分「真实为 0」与「字段缺失」。
+        // 旧实现缺失时填 0，会让行程能耗出现 -18.3kWh/100km 之类的假差值。
+        Double soc = numOrNull(o, "elecPercent");
+        if (soc != null && soc >= 0 && soc <= 100) {
+            v.setSoc(intOf(soc));
+            v.setSocKnown(true);
+        } else {
+            v.setSoc(0);
+            v.setSocKnown(false);
+        }
+        v.setRangeKm(intOf(num(o, "evEndurance")));
+        v.setTotalKm(longOf(num(o, "totalMileage")));
+        Double hev = numOrNull(o, "hevMileage");
+        if (hev != null && hev >= 0) {
+            v.setHevKm(intOf(hev));
+            v.setHevKnown(true);
+        } else {
+            v.setHevKm(0);
+            v.setHevKnown(false);
+        }
+
+        float[] tire = new float[4];
+        tire[0] = floatOf(num(o, "leftFrontTirepressure"));
+        tire[1] = floatOf(num(o, "rightFrontTirepressure"));
+        tire[2] = floatOf(num(o, "leftRearTirepressure"));
+        tire[3] = floatOf(num(o, "rightRearTirepressure"));
+        v.setTirePressure4(tire);
+
+        int[] tireTemp = new int[4];
+        tireTemp[0] = intOf(num(o, "leftFrontTireTemp"));
+        tireTemp[1] = intOf(num(o, "rightFrontTireTemp"));
+        tireTemp[2] = intOf(num(o, "leftRearTireTemp"));
+        tireTemp[3] = intOf(num(o, "rightRearTireTemp"));
+        v.setTireTemp4(tireTemp);
+
+        // 车门锁：四门锁字段全部存在且为 1/2 才认为“已知”；2=锁上。
+        // 旧 allEq2 在字段缺失时返回 false，会被当成“未锁”；这里补 known 标志，供锁车 fail-closed。
+        String[] lockKeys = {"leftFrontDoorLock", "rightFrontDoorLock", "leftRearDoorLock", "rightRearDoorLock"};
+        boolean lockKnown = true;
+        boolean allLocked = true;
+        for (String k : lockKeys) {
+            Integer x = intOrNull(o, k);
+            if (x == null || (x != 1 && x != 2)) {
+                lockKnown = false;
+            } else if (x != 2) {
+                allLocked = false;
+            }
+        }
+        v.setDoorLocked(lockKnown && allLocked);
+        v.setDoorLockKnown(lockKnown);
+
+        // 车门开合：云端 leftFrontDoor/rightFrontDoor/leftRearDoor/rightRearDoor，==1 为开。
+        // 四扇必须全部已知；任一缺失/非法值 → 未知（锁车 fail-closed）。
+        String[] doorKeys = {"leftFrontDoor", "rightFrontDoor", "leftRearDoor", "rightRearDoor"};
+        boolean doorKnown = true;
+        boolean doorOpen = false;
+        for (String k : doorKeys) {
+            Integer x = intOrNull(o, k);
+            if (x == null || (x != 1 && x != 2)) {
+                doorKnown = false;
+            } else if (x == 1) {
+                doorOpen = true;
+            }
+        }
+        v.setDoorOpen(doorOpen);
+        v.setDoorOpenKnown(doorKnown);
+
+        // 主驾门单独解析：只用于 presence 的“上车/下车”边沿，不替代四门安全门控。
+        Integer driverDoor = intOrNull(o, "leftFrontDoor");
+        if (driverDoor != null && (driverDoor == 1 || driverDoor == 2)) {
+            v.setDriverDoorOpen(driverDoor == 1);
+        } else {
+            v.setDriverDoorKnown(false);
+        }
+        Integer driverLock = intOrNull(o, "leftFrontDoorLock");
+        if (driverLock != null && (driverLock == 1 || driverLock == 2)) {
+            v.setDriverDoorLocked(driverLock == 2);
+        } else {
+            v.setDriverDoorLockKnown(false);
+        }
+
+        // 车窗三态编码（qinl app.js:1328 逆向确认）：2=开，1/-1=关，其他（0/缺失）=未知。
+        // 四窗必须全部已知才认为“车窗已确认”；任一缺失 → 未知（锁车 fail-closed）。
+        String[] windowKeys = {"leftFrontWindow", "rightFrontWindow", "leftRearWindow", "rightRearWindow"};
+        boolean windowKnown = true;
+        boolean anyWindowOpen = false;
+        for (String k : windowKeys) {
+            Integer x = intOrNull(o, k);
+            if (x == null || (x != 1 && x != -1 && x != 2)) {
+                windowKnown = false;
+            } else if (x == 2) {
+                anyWindowOpen = true;
+            }
+        }
+        v.setWindowClosed(windowKnown && !anyWindowOpen);
+        v.setWindowKnown(windowKnown);
+
+        // 天窗：qinl 归一化语义 skylight=false 才是“已开启”、true 是“已关闭”
+        // （原车字段 0=开、1=关）。缺字段/非法值必须显示未知，不能默认“已关”。
+        Integer skylight = intOrNull(o, "skylight");
+        if (skylight != null && (skylight == 0 || skylight == 1)) {
+            v.setSkylightOpen(skylight == 0);
+            v.setSkylightKnown(true);
+        } else {
+            v.setSkylightOpen(false);
+            v.setSkylightKnown(false);
+        }
+
+        // 后备箱：云端 trunkLid==1 为开（vehicle_data_pipeline.md）；缺字段=未知，不猜“已关”。
+        Integer trunkLid = intOrNull(o, "trunkLid");
+        if (trunkLid != null) {
+            v.setTrunkOpen(trunkLid == 1);
+        } else {
+            v.setTrunkOpen(false);
+            v.setTrunkKnown(false);
+        }
+
+        // 前机盖：云端/车况帧 doorFrontEngine；1=开、2=关，缺字段=未知。
+        Integer hood = firstInt(o, "doorFrontEngine", "frontEngineHood", "engineHood", "hood");
+        if (hood != null && (hood == 1 || hood == 2)) {
+            v.setHoodOpen(hood == 1);
+        } else {
+            v.setHoodOpen(false);
+            v.setHoodKnown(false);
+        }
+
+        // 车速：云端 speed（km/h）。0 是合法值；缺字段保持 unknown，绝不用 0 冒充。
+        Double speed = firstNum(o, "speed", "speedKmh", "vehicleSpeed");
+        if (speed == null) {
+            speed = deepNum(o, "speed");
+        }
+        if (speed != null) {
+            v.setSpeedKmh(speed.floatValue());
+        } else {
+            v.setSpeedKnown(false);
+        }
+
+        // 油量 / 燃油续航 / 平均能耗（2026-11-21 真机报文实证：oilPercent=43、oilEndurance=610）。
+        Double oil = numOrNull(o, "oilPercent");
+        if (oil != null && oil >= 0 && oil <= 100) {
+            v.setFuelPercent(intOf(oil));
+            v.setFuelKnown(true);
+        } else {
+            v.setFuelPercent(0);
+            v.setFuelKnown(false);
+        }
+        v.setFuelRangeKm(intOf(num(o, "oilEndurance")));
+        String cons = str(o, "totalConsumption");
+        if (cons.length() == 0) {
+            cons = str(o, "energyConsumption");
+        }
+        v.setConsumption(cons);
+
+        // 电源/档位：文档口径 powerGear==3 上电、==1 熄火（不是 P/R/N/D）。
+        // 保留 powerGear 文本给旧 UI/TripRecorder，同时把 engineOn 独立解析出来供门控使用。
+        Integer powerGear = intOrNull(o, "powerGear");
+        if (powerGear != null) {
+            v.setPowerGear(gearText(powerGear));
+            // v2.5：powerGear 是整车电源态（3=上电 / 1=下电），与发动机 engineStatus 无关。
+            if (powerGear == 3) {
+                v.setPoweredOn(true);
+            } else if (powerGear == 1) {
+                v.setPoweredOn(false);
+            } else {
+                v.setPoweredKnown(false);
+            }
+        } else {
+            v.setPowerGear("--");
+            v.setPoweredKnown(false);
+        }
+
+        // 上电状态：显式 engine_on/engineOn 优先；其次 engineStatus/powerState 等 1/0；
+        // 最后按文档用 powerGear 3=上电、1=熄火推导。都没有则保持未知。
+        Boolean engineOn = boolOrNull(o, "engine_on");
+        if (engineOn == null) {
+            engineOn = boolOrNull(o, "engineOn");
+        }
+        if (engineOn == null) {
+            Integer es = firstInt(o, "engineStatus", "powerState", "isStart", "engineStart");
+            if (es != null && (es == 0 || es == 1)) {
+                engineOn = es == 1;
+            }
+        }
+        if (engineOn == null && powerGear != null) {
+            if (powerGear == 3) {
+                engineOn = true;
+            } else if (powerGear == 1) {
+                engineOn = false;
+            }
+        }
+        if (engineOn != null) {
+            v.setEngineOn(engineOn);
+        } else {
+            v.setEngineKnown(false);
+        }
+
+        // 档位：优先显式 gear/gearPosition；power_gear 仅在确有序号时按 1..4 映射。
+        // 没有真实档位就保持未知，绝不把 powerGear(3=上电) 当成 N 档。
+        String gear = firstStr(o, "gear", "gearPosition", "gear_position", "shiftPosition");
+        if (gear.length() == 0) {
+            Integer gearCode = firstInt(o, "gearCode", "gear_code");
+            if (gearCode == null) {
+                // 云端的 power_gear 若存在，按 1..4 档位码解释；powerGear 是电源态，二者不混用。
+                gearCode = intOrNull(o, "power_gear");
+            }
+            if (gearCode != null && gearCode >= 1 && gearCode <= 4) {
+                gear = gearCodeText(gearCode);
+            }
+        }
+        if (gear.length() > 0) {
+            v.setGear(gear);
+        } else {
+            v.setGearKnown(false);
+        }
+
+        int chargeState = intOf(num(o, "chargeState"));
+        int gunState = intOf(num(o, "chargeGunConnectStatus"));
+        v.setCharging(chargeState == 1);
+        v.setChargeGun(gunState == 1);
+        v.setChargeRate(floatOf(num(o, "rate")));
+        int leftH = intOf(num(o, "remainingHours"));
+        int leftM = intOf(num(o, "remainingMinutes"));
+        v.setChargeLeftMin(leftH >= 0 && leftM >= 0 ? leftH * 60 + leftM : (leftM > 0 ? leftM : 0));
+
+        v.setAcOn(acOnOf(o));
+        v.setInCarTemp(intOf(num(o, "tempInCar")));
+        v.setOutCarTemp(intOf(num(o, "tempOutCar")));
+        v.setAcSetTemp(intOf(num(o, "mainSettingTemp")));
+
+        v.setWarnings(warningsOf(o));
+
+        int onlineState = intOf(num(o, "onlineState"));
+        int onlineStatus = intOf(num(o, "onlineStatus"));
+        v.setOnline(onlineState == 1 || onlineStatus == 1);
+
+        v.setPosition(positionOf(o));
+        // 车况新鲜度基准：场景守卫据此判断“车速/档位/门窗”是否可用于自动动作。
+        v.setUpdatedAt(System.currentTimeMillis());
+        // v4：0x09 停放证明要求样本时间；本机解析时间不能代替服务端/车端时间。
+        v.setServerSampleAt(serverSampleAtOf(o));
+        return v;
+    }
+
+    /** isReadyRaw 判据：任一胎压 > 0 或 enduranceMileage > 0；onlineState == -1 视为离线壳。 */
+    private static boolean isReadyRaw(JSONObject o) {
+        if (o == null) {
+            return false;
+        }
+        if (intOf(num(o, "onlineState")) == -1) {
+            return false;
+        }
+        if (num(o, "leftFrontTirepressure") > 0.0d
+                || num(o, "rightFrontTirepressure") > 0.0d
+                || num(o, "leftRearTirepressure") > 0.0d
+                || num(o, "rightRearTirepressure") > 0.0d) {
+            return true;
+        }
+        return num(o, "enduranceMileage") > 0.0d;
+    }
+
+    private static String gearText(int g) {
+        switch (g) {
+            case 1:
+                return "P";
+            case 2:
+                return "R";
+            case 3:
+                return "N";
+            case 4:
+                return "D";
+            default:
+                return g > 0 ? String.valueOf(g) : "--";
+        }
+    }
+
+    /** 档位码 1..4 -> P/R/N/D；其他返回空串（未知，不猜）。 */
+    private static String gearCodeText(int g) {
+        return (g >= 1 && g <= 4) ? gearText(g) : "";
+    }
+
+    private static boolean acOnOf(JSONObject o) {
+        for (String k : new String[]{"acSwitch", "ac_switch", "airRunState"}) {
+            int v = intOf(num(o, k));
+            if (v != 0) {
+                return v != 2;
+            }
+        }
+        return false;
+    }
+
+    private static String warningsOf(JSONObject o) {
+        String[][] table = {
+                {"abs", "ABS"},
+                {"svs", "SVS"},
+                {"srs", "气囊"},
+                {"eps", "转向助力"},
+                {"esp", "ESP"},
+                {"brakingSystem", "制动系统"},
+                {"steeringSystem", "转向系统"},
+                {"oilPressureSystem", "机油压力"},
+                {"chargingSystem", "充电系统"},
+                {"powerSystem", "动力系统"}};
+        StringBuilder sb = new StringBuilder();
+        for (String[] pair : table) {
+            int v = intOf(num(o, pair[0]));
+            if (v > 0) {
+                if (sb.length() > 0) {
+                    sb.append(' ');
+                }
+                sb.append(pair[1]);
+            }
+        }
+        return sb.length() == 0 ? "无告警" : sb.toString();
+    }
+
+    private static String positionOf(JSONObject o) {
+        String lat = str(o, "latitude");
+        String lng = str(o, "longitude");
+        if (lat.length() == 0) {
+            lat = deepStr(o, new String[]{"latitude"});
+        }
+        if (lng.length() == 0) {
+            lng = deepStr(o, new String[]{"longitude"});
+        }
+        if (lat.length() > 0 && lng.length() > 0) {
+            return lat + ", " + lng;
+        }
+        return "位置未知";
+    }
+
+    // ---------------- deep 抽取 / 数字工具 ----------------
+
+    private static String deepStr(Object obj, String[] keys) {
+        LinkedHashSet<String> found = new LinkedHashSet<String>();
+        walk(keys, found, obj, 0);
+        Iterator<String> it = found.iterator();
+        return it.hasNext() ? it.next() : "";
+    }
+
+    private static void walk(String[] keys, LinkedHashSet<String> found, Object obj, int depth) {
+        if (obj == null || depth > 6) {
+            return;
+        }
+        if (obj instanceof JSONObject) {
+            JSONObject jo = (JSONObject) obj;
+            for (String k : keys) {
+                String v = jo.optString(k, "");
+                if (v.length() > 0 && !"null".equals(v) && !"0".equals(v)) {
+                    found.add(v);
+                }
+            }
+            Iterator<String> it = jo.keys();
+            while (it.hasNext()) {
+                walk(keys, found, jo.opt(it.next()), depth + 1);
+            }
+        } else if (obj instanceof JSONArray) {
+            JSONArray arr = (JSONArray) obj;
+            for (int i = 0; i < arr.length(); i++) {
+                walk(keys, found, arr.opt(i), depth + 1);
+            }
+        }
+    }
+
+    private static double num(JSONObject o, String k) {
+        Double v = numOrNull(o, k);
+        return v == null ? 0.0d : v;
+    }
+
+    /** 缺失/null/非数字返回 null；0 是合法值（车速 0 不能当未知）。 */
+    private static Double numOrNull(JSONObject o, String k) {
+        if (o == null || k == null || !o.has(k) || o.isNull(k)) {
+            return null;
+        }
+        Object v = o.opt(k);
+        if (v instanceof Number) {
+            double d = ((Number) v).doubleValue();
+            return Double.isNaN(d) ? null : d;
+        }
+        if (v == null) {
+            return null;
+        }
+        try {
+            String s = v.toString().trim();
+            if (s.length() == 0 || "null".equalsIgnoreCase(s)) {
+                return null;
+            }
+            return Double.parseDouble(s);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static Double firstNum(JSONObject o, String... keys) {
+        for (String k : keys) {
+            Double v = numOrNull(o, k);
+            if (v != null) {
+                return v;
+            }
+        }
+        return null;
+    }
+
+    private static Integer intOrNull(JSONObject o, String k) {
+        Double d = numOrNull(o, k);
+        return d == null ? null : (int) Math.round(d);
+    }
+
+    private static Integer firstInt(JSONObject o, String... keys) {
+        for (String k : keys) {
+            Integer v = intOrNull(o, k);
+            if (v != null) {
+                return v;
+            }
+        }
+        return null;
+    }
+
+    private static String firstStr(JSONObject o, String... keys) {
+        for (String k : keys) {
+            String v = str(o, k);
+            if (v.length() > 0 && !"null".equalsIgnoreCase(v)) {
+                return v;
+            }
+        }
+        return "";
+    }
+
+    /** 布尔解析：支持 true/false、1/0、"true"/"false"；其他返回 null（未知）。 */
+    private static Boolean boolOrNull(JSONObject o, String k) {
+        if (o == null || k == null || !o.has(k) || o.isNull(k)) {
+            return null;
+        }
+        Object v = o.opt(k);
+        if (v instanceof Boolean) {
+            return (Boolean) v;
+        }
+        if (v instanceof Number) {
+            int n = ((Number) v).intValue();
+            if (n == 1) return Boolean.TRUE;
+            if (n == 0) return Boolean.FALSE;
+            return null;
+        }
+        String s = v == null ? "" : v.toString().trim();
+        if ("true".equalsIgnoreCase(s) || "1".equals(s)) return Boolean.TRUE;
+        if ("false".equalsIgnoreCase(s) || "0".equals(s)) return Boolean.FALSE;
+        return null;
+    }
+
+    /** 在嵌套 JSON 中找指定键的数值（最深 6 层）；找不到返回 null。 */
+    private static Double deepNum(JSONObject o, String key) {
+        return deepNum(o, key, 0);
+    }
+
+    private static Double deepNum(Object obj, String key, int depth) {
+        if (obj == null || depth > 6) {
+            return null;
+        }
+        if (obj instanceof JSONObject) {
+            JSONObject jo = (JSONObject) obj;
+            Double direct = numOrNull(jo, key);
+            if (direct != null) {
+                return direct;
+            }
+            Iterator<String> it = jo.keys();
+            while (it.hasNext()) {
+                Double v = deepNum(jo.opt(it.next()), key, depth + 1);
+                if (v != null) {
+                    return v;
+                }
+            }
+        } else if (obj instanceof JSONArray) {
+            JSONArray arr = (JSONArray) obj;
+            for (int i = 0; i < arr.length(); i++) {
+                Double v = deepNum(arr.opt(i), key, depth + 1);
+                if (v != null) {
+                    return v;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String str(JSONObject o, String k) {
+        if (o == null) {
+            return "";
+        }
+        String v = o.optString(k, "");
+        return v == null ? "" : v.trim();
+    }
+
+    private static Long longOrNull(JSONObject o, String k) {
+        if (o == null || k == null || !o.has(k)) {
+            return null;
+        }
+        Object v = o.opt(k);
+        if (v == null || v == JSONObject.NULL) {
+            return null;
+        }
+        if (v instanceof Number) {
+            return ((Number) v).longValue();
+        }
+        String s = v.toString().trim();
+        if (s.length() == 0 || "null".equalsIgnoreCase(s)) {
+            return null;
+        }
+        try {
+            return Long.parseLong(s);
+        } catch (NumberFormatException ignored) {
+            // 某些后端把时间戳序列化成 "1764000000.0"；整数部分仍在 double 精确范围内。
+            try {
+                return (long) Double.parseDouble(s);
+            } catch (NumberFormatException ignoredAgain) {
+                return null;
+            }
+        }
+    }
+
+    /**
+     * v4：尝试解析云端/车端样本时间（毫秒）。不同接口字段名不统一；找不到就返回 0，
+     * 绝不回退到 System.currentTimeMillis()，也不用会话里的 time_base（那是 API 会话/签名时间）。
+     * 秒级时间戳自动换算为毫秒。
+     */
+    private static long serverSampleAtOf(JSONObject o) {
+        if (o == null) return 0L;
+        Long v = firstLong(o,
+                "dataTime", "data_time", "collectTime", "collect_time",
+                "sampleTime", "sample_time", "reportTime", "report_time",
+                "updateTime", "update_time", "timestamp", "time");
+        return normalizeServerSampleAt(v == null ? 0L : v);
+    }
+
+    /**
+     * 0 保持 0（未知）；秒级转毫秒；毫秒级原样返回。
+     * 包级可见，便于单测直接/反射验证 0/秒/毫秒三种输入。
+     */
+    static long normalizeServerSampleAt(long raw) {
+        if (raw <= 0L) return 0L;
+        return raw < SECONDS_TO_MILLIS_THRESHOLD ? raw * 1000L : raw;
+    }
+
+    private static Long firstLong(JSONObject o, String... keys) {
+        for (String k : keys) {
+            Long v = longOrNull(o, k);
+            if (v != null && v > 0L) return v;
+        }
+        return null;
+    }
+
+    private static int intOf(double d) {
+        if (Double.isNaN(d) || d < 0.0d) {
+            return 0;
+        }
+        return (int) Math.round(d);
+    }
+
+    private static long longOf(double d) {
+        if (Double.isNaN(d) || d < 0.0d) {
+            return 0L;
+        }
+        return Math.round(d);
+    }
+
+    private static float floatOf(double d) {
+        if (Double.isNaN(d) || d <= 0.0d) {
+            return 0f;
+        }
+        return (float) d;
+    }
+
+    private static void sleep(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException ignored) {
+        }
+    }
+}
