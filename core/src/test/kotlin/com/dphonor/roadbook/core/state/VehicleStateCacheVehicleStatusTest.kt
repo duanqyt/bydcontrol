@@ -1,6 +1,10 @@
-﻿package com.dphonor.roadbook.core.demo
+﻿package com.dphonor.roadbook.core.state
 
 import com.dphonor.roadbook.core.model.Door
+import com.dphonor.roadbook.core.model.Field
+import com.dphonor.roadbook.core.model.Source
+import com.dphonor.roadbook.core.model.VehicleField
+import com.dphonor.roadbook.core.model.VehiclePatch
 import com.dphonor.roadbook.core.model.Window
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -9,16 +13,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
-/** DemoGarage.applyVehicleStatus 契约单测（A 组）。 */
-class DemoGarageVehicleStatusTest {
+/** VehicleStateCache.applyVehicleStatus 契约单测（A 组）。 */
+class VehicleStateCacheVehicleStatusTest {
 
     @Before
-    fun resetGarage() = DemoGarage.resetForTest()
+    fun resetCache() = VehicleStateCache.resetForTest()
 
     /** 模拟 protocol 层 VehicleStatus 的测试实现。 */
     private class StubStatus(
-        override val doorOpenMap: Map<DemoGarage.VehicleStatusFields.DoorSlot, Boolean?> = emptyMap(),
-        override val windowOpenMap: Map<DemoGarage.VehicleStatusFields.WindowSlot, Boolean?> = emptyMap(),
+        override val doorOpenMap: Map<VehicleStateCache.VehicleStatusFields.DoorSlot, Boolean?> = emptyMap(),
+        override val windowOpenMap: Map<VehicleStateCache.VehicleStatusFields.WindowSlot, Boolean?> = emptyMap(),
         override val tireKpaList: List<Int?> = listOf(null, null, null, null),
         override val locked: Boolean? = null,
         override val batteryPercent: Int? = null,
@@ -34,12 +38,12 @@ class DemoGarageVehicleStatusTest {
         override val powerStateName: String? = null,
         override val speedKph: Int? = null,
         override val gearName: String? = null,
-    ) : DemoGarage.VehicleStatusFields
+    ) : VehicleStateCache.VehicleStatusFields
 
     @Test
     fun allNullFields_noChange() {
-        DemoGarage.applyVehicleStatus(StubStatus())
-        val s = DemoGarage.state.value
+        VehicleStateCache.applyVehicleStatus(StubStatus())
+        val s = VehicleStateCache.state.value
         // 全 null：不写入任何业务字段
         assertNull(s.locked.value)
         assertNull(s.batteryPercent.value)
@@ -53,7 +57,7 @@ class DemoGarageVehicleStatusTest {
 
     @Test
     fun confirmedFields_writeAsBleSource() {
-        DemoGarage.applyVehicleStatus(
+        VehicleStateCache.applyVehicleStatus(
             StubStatus(
                 locked = true,
                 batteryPercent = 66,
@@ -70,24 +74,24 @@ class DemoGarageVehicleStatusTest {
                 gearName = "P",
                 speedKph = 0,
                 doorOpenMap = mapOf(
-                    DemoGarage.VehicleStatusFields.DoorSlot.FL to false,
-                    DemoGarage.VehicleStatusFields.DoorSlot.FR to false,
-                    DemoGarage.VehicleStatusFields.DoorSlot.RL to false,
-                    DemoGarage.VehicleStatusFields.DoorSlot.RR to false,
-                    DemoGarage.VehicleStatusFields.DoorSlot.HOOD to false,
-                    DemoGarage.VehicleStatusFields.DoorSlot.TRUNK to true,
+                    VehicleStateCache.VehicleStatusFields.DoorSlot.FL to false,
+                    VehicleStateCache.VehicleStatusFields.DoorSlot.FR to false,
+                    VehicleStateCache.VehicleStatusFields.DoorSlot.RL to false,
+                    VehicleStateCache.VehicleStatusFields.DoorSlot.RR to false,
+                    VehicleStateCache.VehicleStatusFields.DoorSlot.HOOD to false,
+                    VehicleStateCache.VehicleStatusFields.DoorSlot.TRUNK to true,
                 ),
                 windowOpenMap = mapOf(
-                    DemoGarage.VehicleStatusFields.WindowSlot.FL to false,
-                    DemoGarage.VehicleStatusFields.WindowSlot.FR to false,
-                    DemoGarage.VehicleStatusFields.WindowSlot.RL to false,
-                    DemoGarage.VehicleStatusFields.WindowSlot.RR to false,
-                    DemoGarage.VehicleStatusFields.WindowSlot.SUNROOF to false,
+                    VehicleStateCache.VehicleStatusFields.WindowSlot.FL to false,
+                    VehicleStateCache.VehicleStatusFields.WindowSlot.FR to false,
+                    VehicleStateCache.VehicleStatusFields.WindowSlot.RL to false,
+                    VehicleStateCache.VehicleStatusFields.WindowSlot.RR to false,
+                    VehicleStateCache.VehicleStatusFields.WindowSlot.SUNROOF to false,
                 ),
                 tireKpaList = listOf(250, 248, 251, 249),
             ),
         )
-        val s = DemoGarage.state.value
+        val s = VehicleStateCache.state.value
         assertEquals(true, s.locked.value)
         assertEquals(66, s.batteryPercent.value)
         assertEquals(470, s.evRangeKm.value)
@@ -131,11 +135,32 @@ class DemoGarageVehicleStatusTest {
 
     @Test
     fun unknownEnumValues_doNotPoisonState() {
-        DemoGarage.applyVehicleStatus(
+        VehicleStateCache.applyVehicleStatus(
             StubStatus(powerStateName = "UNKNOWN", gearName = "UNKNOWN"),
         )
-        val s = DemoGarage.state.value
+        val s = VehicleStateCache.state.value
         assertNull(s.power.value)
         assertNull(s.gear.value)
+    }
+
+    @Test
+    fun applyPatch_mapsFieldsToSnapshot() {
+        // 补丁 → VehicleStatusFields 适配器契约单测
+        val fields = mapOf<VehicleField, Field<*>>(
+            VehicleField.LOCKED to Field(true, Source.CLOUD, 1L),
+            VehicleField.BATTERY to Field(26, Source.CLOUD, 1L),
+            VehicleField.WIN_FL to Field(false, Source.CLOUD, 1L),
+            VehicleField.TIRE_0 to Field(250, Source.CLOUD, 1L),
+        )
+        VehicleStateCache.applyPatch(
+            VehiclePatch(fields),
+        )
+        val s = VehicleStateCache.state.value
+        assertEquals(true, s.locked.value)
+        assertEquals(26, s.batteryPercent.value)
+        assertEquals(false, s.windowsOpen[Window.FL]?.value)
+        assertEquals(250, s.tireKpa[0].value)
+        // 补丁未携带字段保持未知
+        assertNull(s.evRangeKm.value)
     }
 }

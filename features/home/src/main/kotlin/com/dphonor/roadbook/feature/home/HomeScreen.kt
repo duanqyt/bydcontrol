@@ -55,7 +55,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.dphonor.roadbook.core.demo.DemoGarage
+import com.dphonor.roadbook.core.state.VehicleStateCache
 import com.dphonor.roadbook.core.domain.ActionId
 import com.dphonor.roadbook.core.domain.CommandResult
 import com.dphonor.roadbook.core.model.VehicleSnapshot
@@ -131,12 +131,12 @@ private fun ScrollEdgeFade(
 /**
  * 车辆首页。
  *
- * 页面无参数：AppShell 拥有窗口壳与导航。数据来自 [DemoGarage]（写入点统一属接线冲刺），
+ * 页面无参数：AppShell 拥有窗口壳与导航。数据来自 [VehicleStateCache]（写入点统一属接线冲刺），
  * 动作通过 [BleLiveController] 真实下发；控制器未连接时诚实提示，无演示模式入口。
  */
 @Composable
 fun HomeScreen(ble: BleLiveController? = null) {
-    val snapshot by DemoGarage.state.collectAsStateWithLifecycle()
+    val snapshot by VehicleStateCache.state.collectAsStateWithLifecycle()
     HomeContent(
         snapshot = snapshot,
         ble = ble,
@@ -173,7 +173,7 @@ private fun HomeContent(
                     ) { result ->
                         when (result) {
                             is CommandResult.Confirmed -> {
-                                DemoGarage.setLocked(!unlock)
+                                VehicleStateCache.setLocked(!unlock)
                                 localNotice = if (unlock) "已解锁" else "已锁车"
                             }
                             is CommandResult.Failed ->
@@ -190,7 +190,7 @@ private fun HomeContent(
                     ) { result ->
                         when (result) {
                             is CommandResult.Confirmed -> {
-                                DemoGarage.setTrunk(!open)
+                                VehicleStateCache.setTrunk(!open)
                                 localNotice = if (open) "后备箱已关" else "后备箱已开"
                             }
                             is CommandResult.Failed ->
@@ -207,7 +207,7 @@ private fun HomeContent(
                     ) { result ->
                         when (result) {
                             is CommandResult.Confirmed -> {
-                                DemoGarage.setAc(!turnOff)
+                                VehicleStateCache.setAc(!turnOff)
                                 localNotice = if (turnOff) "空调已关" else "空调已开"
                             }
                             is CommandResult.Failed ->
@@ -226,7 +226,7 @@ private fun HomeContent(
                 ACTION_WINDOWS -> controller.run(ActionId.WINDOWS_CLOSE, "关车窗") { result ->
                     when (result) {
                         is CommandResult.Confirmed -> {
-                            DemoGarage.setWindowsClosed()
+                            VehicleStateCache.setWindowsClosed()
                             localNotice = "车窗已关"
                         }
                         is CommandResult.Failed -> localNotice = "失败：${result.error.userMessage}"
@@ -939,7 +939,7 @@ private fun formatTemperature(value: Double?): String {
 @Composable
 private fun HomeScreenLightPreview() {
     RoadbookTheme(darkTheme = false) {
-        HomeContent(snapshot = DemoGarage.state.collectAsState().value)
+        HomeContent(snapshot = VehicleStateCache.state.collectAsState().value)
     }
 }
 
@@ -954,7 +954,7 @@ private fun HomeScreenLightPreview() {
 @Composable
 private fun HomeScreenDarkPreview() {
     RoadbookTheme(darkTheme = true) {
-        HomeContent(snapshot = DemoGarage.state.collectAsState().value)
+        HomeContent(snapshot = VehicleStateCache.state.collectAsState().value)
     }
 }
 

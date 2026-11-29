@@ -1,7 +1,7 @@
 package com.dphonor.roadbook.feature.ble
 
 import android.content.Context
-import com.dphonor.roadbook.core.demo.DemoGarage
+import com.dphonor.roadbook.core.state.VehicleStateCache
 import com.dphonor.roadbook.core.domain.ActionId
 import com.dphonor.roadbook.core.domain.ChannelPolicy
 import com.dphonor.roadbook.core.domain.CommandRequest
@@ -134,6 +134,13 @@ class BleLiveController(context: Context) {
                 }
             }
         }
+        // 真实车况帧（0x3D flow）：coordinator 已解析为 VehicleStatus，这里落盘进状态缓存。
+        // 半行级接线：只做写入，不做业务判定；字段级 null 保持当前值不动。
+        scope.launch {
+            coordinator.vehicleStatus.collect { status ->
+                status?.let { VehicleStateCache.applyVehicleStatus(it) }
+            }
+        }
     }
 
     /** 临时下车：暂停自动解锁/锁车 30 分钟，手动控制不受影响。 */
@@ -204,12 +211,12 @@ class BleLiveController(context: Context) {
                     inside = true
                     log("进入近场（$rssi dBm）")
                 }
-                val locked = DemoGarage.state.value.locked.value
+                val locked = VehicleStateCache.state.value.locked.value
                 if (cfg.approachUnlock && locked == true && now - lastUnlock > AUTO_COOLDOWN_MS) {
                     lastUnlock = now
                     log("自动化：走近解锁")
                     run(ActionId.UNLOCK, "走近解锁") { result ->
-                        if (result is CommandResult.Confirmed) DemoGarage.setLocked(false)
+                        if (result is CommandResult.Confirmed) VehicleStateCache.setLocked(false)
                     }
                 }
             }
@@ -218,12 +225,12 @@ class BleLiveController(context: Context) {
                     inside = false
                     log("离开近场（$rssi dBm）")
                 }
-                val locked = DemoGarage.state.value.locked.value
+                val locked = VehicleStateCache.state.value.locked.value
                 if (cfg.leaveLock && locked == false && now - lastLock > AUTO_COOLDOWN_MS) {
                     lastLock = now
                     log("自动化：离开锁车")
                     run(ActionId.LOCK, "离开锁车") { result ->
-                        if (result is CommandResult.Confirmed) DemoGarage.setLocked(true)
+                        if (result is CommandResult.Confirmed) VehicleStateCache.setLocked(true)
                     }
                 }
             }
@@ -345,12 +352,12 @@ class BleLiveController(context: Context) {
                     )
                     return@launch
                 }
-                DemoGarage.setLocked(true)
+                VehicleStateCache.setLocked(true)
                 log("锁车链：锁车已确认，关窗")
                 delay(800)
                 val windows = coordinator.execute(request(ActionId.WINDOWS_CLOSE))
                 if (windows is CommandResult.Confirmed) {
-                    DemoGarage.setWindowsClosed()
+                    VehicleStateCache.setWindowsClosed()
                     log("锁车链：车窗已关")
                 } else {
                     log("锁车链：锁车完成，关窗未确认", error = true)

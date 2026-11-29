@@ -1,4 +1,4 @@
-package com.dphonor.roadbook.core.demo
+package com.dphonor.roadbook.core.state
 
 import com.dphonor.roadbook.core.model.AcState
 import com.dphonor.roadbook.core.model.CapabilityKey
@@ -9,18 +9,24 @@ import com.dphonor.roadbook.core.model.PowerState
 import com.dphonor.roadbook.core.model.Source
 import com.dphonor.roadbook.core.model.Tri
 import com.dphonor.roadbook.core.model.VehicleCapabilities
+import com.dphonor.roadbook.core.model.VehiclePatch
 import com.dphonor.roadbook.core.model.VehicleSnapshot
 import com.dphonor.roadbook.core.model.Window
+import com.dphonor.roadbook.core.model.VehicleField
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 /**
- * 本地车辆状态缓存。**不再预置任何演示数据**：
- * 初始全部为未知，只有真实 BLE 指令确认或真实车况帧才会写入。
+ * 车辆状态缓存（由 DemoGarage 改名而来，写入点统一属接线冲刺阶段 1）。
+ * **不再预置任何演示数据**：
+ * 初始全部为未知，只有真实 BLE 指令确认、真实车况帧或云端车况才会写入。
+ *
+ * 全仓统一写入入口：BLE 0x3D 帧、云端车况都经 [applyVehicleStatus] 落盘，
+ * 保证单一写者、字段级来源/时间可追溯。
  */
-object DemoGarage {
+object VehicleStateCache {
     private fun now(): Long = System.currentTimeMillis()
 
     private fun <T> field(value: T?): Field<T> = Field(value, Source.LOCAL, now())
@@ -164,6 +170,101 @@ object DemoGarage {
             status.speedKph?.let { s = s.copy(speedKph = Field(it, Source.BLE, at)) }
             s.copy(observedAt = at, stale = false)
         }
+    }
+
+    /**
+     * 云端车况补丁写入：把 [VehiclePatch]（由 CloudStatusBridge.toPatch 产出）
+     * 一一映射为 [VehicleStatusFields]，再复用 [applyVehicleStatus] 落盘。
+     * 来源在补丁内已是 Source.CLOUD，落盘后按帧来源保持一致（不改动字段内来源）。
+     */
+    fun applyPatch(patch: VehiclePatch) {
+        applyVehicleStatus(PatchStatusFields(patch))
+    }
+
+    /**
+     * [VehiclePatch] → [VehicleStatusFields] 字段一一映射适配器。
+     * 只暴露补丁里实际携带的字段，未携带的保持 null，绝不猜测填充。
+     */
+    private class PatchStatusFields(
+        private val patch: VehiclePatch,
+    ) : VehicleStatusFields {
+
+        private val f = patch.fields
+
+        override val doorOpenMap: Map<VehicleStatusFields.DoorSlot, Boolean?>
+            get() = buildMap {
+                put(VehicleStatusFields.DoorSlot.FL, boolAt(VehicleField.DOOR_FL))
+                put(VehicleStatusFields.DoorSlot.FR, boolAt(VehicleField.DOOR_FR))
+                put(VehicleStatusFields.DoorSlot.RL, boolAt(VehicleField.DOOR_RL))
+                put(VehicleStatusFields.DoorSlot.RR, boolAt(VehicleField.DOOR_RR))
+                put(VehicleStatusFields.DoorSlot.HOOD, boolAt(VehicleField.DOOR_HOOD))
+                put(VehicleStatusFields.DoorSlot.TRUNK, boolAt(VehicleField.DOOR_TRUNK))
+            }
+
+        override val windowOpenMap: Map<VehicleStatusFields.WindowSlot, Boolean?>
+            get() = buildMap {
+                put(VehicleStatusFields.WindowSlot.FL, boolAt(VehicleField.WIN_FL))
+                put(VehicleStatusFields.WindowSlot.FR, boolAt(VehicleField.WIN_FR))
+                put(VehicleStatusFields.WindowSlot.RL, boolAt(VehicleField.WIN_RL))
+                put(VehicleStatusFields.WindowSlot.RR, boolAt(VehicleField.WIN_RR))
+                put(VehicleStatusFields.WindowSlot.SUNROOF, boolAt(VehicleField.WIN_SUNROOF))
+            }
+
+        override val tireKpaList: List<Int?>
+            get() = listOf(
+                intAt(VehicleField.TIRE_0),
+                intAt(VehicleField.TIRE_1),
+                intAt(VehicleField.TIRE_2),
+                intAt(VehicleField.TIRE_3),
+            )
+
+        override val locked: Boolean?
+            get() = boolAt(VehicleField.LOCKED)
+
+        override val batteryPercent: Int?
+            get() = intAt(VehicleField.BATTERY)
+
+        override val evRangeKm: Int?
+            get() = intAt(VehicleField.EV_RANGE)
+
+        override val totalMileageKm: Int?
+            get() = intAt(VehicleField.MILEAGE)
+
+        override val charging: Boolean?
+            get() = boolAt(VehicleField.CHARGING)
+
+        override val chargePowerKw: Double?
+            get() = (f[VehicleField.CHARGE_POWER]?.value as? Number)?.toDouble()
+
+        override val chargeRemainMin: Int?
+            get() = intAt(VehicleField.CHARGE_REMAIN)
+
+        override val insideTempC: Double?
+            get() = (f[VehicleField.INSIDE_TEMP]?.value as? Number)?.toDouble()
+
+        override val outsideTempC: Double?
+            get() = (f[VehicleField.OUTSIDE_TEMP]?.value as? Number)?.toDouble()
+
+        override val acOn: Boolean?
+            get() = (f[VehicleField.AC]?.value as? AcState)?.on
+
+        override val acTargetTempC: Double?
+            get() = (f[VehicleField.AC]?.value as? AcState)?.targetC
+
+        override val powerStateName: String?
+            get() = (f[VehicleField.POWER]?.value as? PowerState)?.name
+
+        override val speedKph: Int?
+            get() = intAt(VehicleField.SPEED)
+
+        override val gearName: String?
+            get() = (f[VehicleField.GEAR]?.value as? Gear)?.name
+
+        private fun boolAt(key: VehicleField): Boolean? =
+            (f[key]?.value as? Boolean)
+
+        private fun intAt(key: VehicleField): Int? =
+            (f[key]?.value as? Number)?.toInt()
     }
 
     fun refresh() = _state.update { it.copy(observedAt = now(), stale = false) }

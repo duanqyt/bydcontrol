@@ -15,7 +15,7 @@ package com.dphonor.bydguard.ble
  * 供后续真车抓帧人工标定后逐字段启用。
  *
  * data class 字段与 core VehicleSnapshot 对齐（doorsOpen/windowsOpen/tireKpa/ac
- * 由 DemoGarage.applyVehicleStatus 通过 VehicleStatusFields 契约读取）。
+ * 由 VehicleStateCache.applyVehicleStatus 通过 VehicleStatusFields 契约读取）。
  */
 object VehicleStatusFrameParser {
 
@@ -69,23 +69,23 @@ object VehicleStatusFrameParser {
         val powerState: PowerState? = null,
         override val speedKph: Int? = null,
         val gear: Gear? = null,
-    ) : com.dphonor.roadbook.core.demo.DemoGarage.VehicleStatusFields {
-        override val doorOpenMap: Map<com.dphonor.roadbook.core.demo.DemoGarage.VehicleStatusFields.DoorSlot, Boolean?>
+    ) : com.dphonor.roadbook.core.state.VehicleStateCache.VehicleStatusFields {
+        override val doorOpenMap: Map<com.dphonor.roadbook.core.state.VehicleStateCache.VehicleStatusFields.DoorSlot, Boolean?>
             get() = mapOf(
-                com.dphonor.roadbook.core.demo.DemoGarage.VehicleStatusFields.DoorSlot.FL to doorFlOpen,
-                com.dphonor.roadbook.core.demo.DemoGarage.VehicleStatusFields.DoorSlot.FR to doorFrOpen,
-                com.dphonor.roadbook.core.demo.DemoGarage.VehicleStatusFields.DoorSlot.RL to doorRlOpen,
-                com.dphonor.roadbook.core.demo.DemoGarage.VehicleStatusFields.DoorSlot.RR to doorRrOpen,
-                com.dphonor.roadbook.core.demo.DemoGarage.VehicleStatusFields.DoorSlot.HOOD to hoodOpen,
-                com.dphonor.roadbook.core.demo.DemoGarage.VehicleStatusFields.DoorSlot.TRUNK to trunkOpen,
+                com.dphonor.roadbook.core.state.VehicleStateCache.VehicleStatusFields.DoorSlot.FL to doorFlOpen,
+                com.dphonor.roadbook.core.state.VehicleStateCache.VehicleStatusFields.DoorSlot.FR to doorFrOpen,
+                com.dphonor.roadbook.core.state.VehicleStateCache.VehicleStatusFields.DoorSlot.RL to doorRlOpen,
+                com.dphonor.roadbook.core.state.VehicleStateCache.VehicleStatusFields.DoorSlot.RR to doorRrOpen,
+                com.dphonor.roadbook.core.state.VehicleStateCache.VehicleStatusFields.DoorSlot.HOOD to hoodOpen,
+                com.dphonor.roadbook.core.state.VehicleStateCache.VehicleStatusFields.DoorSlot.TRUNK to trunkOpen,
             )
-        override val windowOpenMap: Map<com.dphonor.roadbook.core.demo.DemoGarage.VehicleStatusFields.WindowSlot, Boolean?>
+        override val windowOpenMap: Map<com.dphonor.roadbook.core.state.VehicleStateCache.VehicleStatusFields.WindowSlot, Boolean?>
             get() = mapOf(
-                com.dphonor.roadbook.core.demo.DemoGarage.VehicleStatusFields.WindowSlot.FL to windowFlOpen,
-                com.dphonor.roadbook.core.demo.DemoGarage.VehicleStatusFields.WindowSlot.FR to windowFrOpen,
-                com.dphonor.roadbook.core.demo.DemoGarage.VehicleStatusFields.WindowSlot.RL to windowRlOpen,
-                com.dphonor.roadbook.core.demo.DemoGarage.VehicleStatusFields.WindowSlot.RR to windowRrOpen,
-                com.dphonor.roadbook.core.demo.DemoGarage.VehicleStatusFields.WindowSlot.SUNROOF to skylightOpen,
+                com.dphonor.roadbook.core.state.VehicleStateCache.VehicleStatusFields.WindowSlot.FL to windowFlOpen,
+                com.dphonor.roadbook.core.state.VehicleStateCache.VehicleStatusFields.WindowSlot.FR to windowFrOpen,
+                com.dphonor.roadbook.core.state.VehicleStateCache.VehicleStatusFields.WindowSlot.RL to windowRlOpen,
+                com.dphonor.roadbook.core.state.VehicleStateCache.VehicleStatusFields.WindowSlot.RR to windowRrOpen,
+                com.dphonor.roadbook.core.state.VehicleStateCache.VehicleStatusFields.WindowSlot.SUNROOF to skylightOpen,
             )
         override val tireKpaList: List<Int?>
             get() = listOf(tireFlKpa, tireFrKpa, tireRlKpa, tireRrKpa)
