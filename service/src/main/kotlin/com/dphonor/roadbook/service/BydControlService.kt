@@ -10,6 +10,8 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import com.dphonor.roadbook.core.domain.ActionId
+import com.dphonor.roadbook.core.runtime.ActionFeedback
+import com.dphonor.roadbook.core.runtime.GuardActionGate
 import com.dphonor.roadbook.core.runtime.GuardEngine
 import com.dphonor.roadbook.core.runtime.KeyValueStore
 import com.dphonor.roadbook.core.runtime.presence.RssiBus
@@ -59,6 +61,12 @@ class BydControlService : Service() {
     /** 守护引擎：纯逻辑判定（阈值/滞回照 qinl，自动化默认 OFF）。 */
     private lateinit var guardEngine: GuardEngine
 
+    /** 动作反馈记录（用户回查/诊断）。 */
+    private lateinit var guardFeedback: ActionFeedback
+
+    /** 自动化动作执行器（拦截链 → 发帧 → 复核 → 记录）。 */
+    private lateinit var actionExecutor: GuardActionExecutor
+
     /** 车况单写者：云端车况合并，字段级新鲜度。 */
     private val vehicleRepo = DefaultVehicleRepository()
 
@@ -70,12 +78,22 @@ class BydControlService : Service() {
     var lastTick: GuardEngine.Tick? = null
         private set
 
+    /** 上次各链动作时刻（冷却防重复触发，秒级）。 */
+    private val chainLastAt = HashMap<GuardActionGate.Chain, Long>()
+
     override fun onCreate() {
         super.onCreate()
         createChannel()
         controller = BleControllerProvider.get(this)
         guardStore = PrefsKeyValueStore(getSharedPreferences("guard", MODE_PRIVATE))
         guardEngine = GuardEngine(guardStore)
+        guardFeedback = ActionFeedback(guardStore)
+        actionExecutor = GuardActionExecutor(
+            scope = scope,
+            sceneGuard = guardEngine.sceneGuard(),
+            feedback = guardFeedback,
+            sender = ServiceSender(controller, this),
+        )
         startForeground(NOTIF_ID, buildNotification("正在准备车控通道…"))
 
         // 看门狗：15min 检查守护存活，被回收时拉起。
@@ -133,13 +151,63 @@ class BydControlService : Service() {
                 val rssi = controller.ui.value.rssi
                 val snapshot = vehicleRepo.snapshot.value
                 val env = readEnv(snapshot, now)
-                try {
-                    lastTick = guardEngine.tick(now, rssi, snapshot, env)
+                val tick = try {
+                    guardEngine.tick(now, rssi, snapshot, env)
                 } catch (t: Throwable) {
                     // 判定循环异常不中断守护：吞掉并继续，避免看门狗拉起后反复崩溃。
+                    continue
                 }
+                lastTick = tick
+                // 阶段 3：按决策执行对应自动化链（开关关闭时决策恒为 NONE/PAUSED，不会触发）。
+                dispatchDecision(tick, snapshot, now, rssi)
             }
         }
+    }
+
+    /** 把守护决策映射到自动化链并执行（带冷却，防每 tick 重复触发）。 */
+    private fun dispatchDecision(
+        tick: GuardEngine.Tick,
+        snapshot: com.dphonor.roadbook.core.model.VehicleSnapshot,
+        now: Long,
+        rssi: Int,
+    ) {
+        val chain = chainOf(tick.decision) ?: return
+        val sw = guardEngine.switches()
+        // 再核对一次开关（双保险：判定循环已短路，此处兜底）。
+        if (!switchEnabled(chain, sw)) return
+        val last = chainLastAt[chain]
+        if (last != null && now - last < ACTION_COOLDOWN_MS) return
+        chainLastAt[chain] = now
+        val env = readEnv(snapshot, now)
+        actionExecutor.execute(
+            chain = chain,
+            snapshot = snapshot,
+            now = now,
+            lastRssi = rssi,
+            charging = env.charging,
+            tempPaused = env.tempPaused,
+            tempPark = sw.tempPark,
+            cloudFallback = chain == GuardActionGate.Chain.CLOUD_FALLBACK_LOCK,
+        )
+    }
+
+    /** 决策 → 自动化链。 */
+    private fun chainOf(decision: GuardEngine.Decision): GuardActionGate.Chain? = when (decision) {
+        GuardEngine.Decision.NONE, GuardEngine.Decision.PAUSED -> null
+        GuardEngine.Decision.UNLOCK -> GuardActionGate.Chain.APPROACH_UNLOCK
+        GuardEngine.Decision.LOCK -> GuardActionGate.Chain.LEAVE_LOCK
+        GuardEngine.Decision.LOCK_RECHECK -> GuardActionGate.Chain.LOCK_RECHECK
+        GuardEngine.Decision.LOCK_CLOSE_WINDOWS -> GuardActionGate.Chain.LOCK_CLOSE_WINDOWS
+        GuardEngine.Decision.LOCK_FLAMEOUT -> GuardActionGate.Chain.LOCK_FLAMEOUT
+    }
+
+    /** 链所需开关（总开关 + 链专属开关）。 */
+    private fun switchEnabled(chain: GuardActionGate.Chain, sw: GuardEngine.Switches): Boolean = when (chain) {
+        GuardActionGate.Chain.APPROACH_UNLOCK -> sw.autoUnlock
+        GuardActionGate.Chain.LEAVE_LOCK, GuardActionGate.Chain.LOCK_RECHECK -> sw.autoLock
+        GuardActionGate.Chain.LOCK_CLOSE_WINDOWS -> sw.autoLock && sw.autoCloseWindowsOnLock
+        GuardActionGate.Chain.LOCK_FLAMEOUT -> sw.autoLock && sw.flameoutOnLock
+        GuardActionGate.Chain.CLOUD_FALLBACK_LOCK -> sw.autoLock && sw.cloudFallback
     }
 
     /** 拉取云端车况并合并进单写者。 */
@@ -236,6 +304,8 @@ class BydControlService : Service() {
         const val TICK_MS = 500L
         /** 云端车况拉取节流间隔。 */
         private const val CLOUD_REFRESH_MS = 10_000L
+        /** 同一自动化链动作冷却，防每 tick 重复触发。 */
+        private const val ACTION_COOLDOWN_MS = 20_000L
 
         fun start(context: Context) {
             val intent = Intent(context, BydControlService::class.java)

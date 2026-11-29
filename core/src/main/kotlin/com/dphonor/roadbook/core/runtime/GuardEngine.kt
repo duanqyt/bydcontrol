@@ -198,6 +198,9 @@ class GuardEngine(
     /** 当前开关（从 [store] 读取；未绑定 store 时全默认 OFF）。 */
     fun switches(): Switches = store?.let { SwitchKeys.read(it) } ?: Switches()
 
+    /** 暴露场景守卫实例（执行器复用同一实例，保证判定状态一致）。 */
+    fun sceneGuard(): SceneGuard = sceneGuard
+
     /** 写入开关（设置页调用；默认全 OFF 不受影响）。 */
     fun setSwitches(s: Switches) {
         val st = store ?: return
