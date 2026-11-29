@@ -10,6 +10,7 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import com.dphonor.bydguard.ble.BleAction
 import com.dphonor.bydguard.ble.BleDirectChannel
+import com.dphonor.bydguard.ble.VehicleStatusFrameParser
 import com.dphonor.roadbook.core.domain.ActionId
 import com.dphonor.roadbook.core.domain.Channel
 import com.dphonor.roadbook.core.domain.CommandRequest
@@ -66,6 +67,10 @@ class LegacyBleCoordinator(
 
     private val _rssi = MutableStateFlow(Int.MIN_VALUE)
     val rssi: StateFlow<Int> = _rssi.asStateFlow()
+
+    /** 最近一帧 0x3D 车况（未收到/未识别为 null；字段级 null=未确认）。 */
+    private val _vehicleStatus = MutableStateFlow<VehicleStatusFrameParser.VehicleStatus?>(null)
+    val vehicleStatus: StateFlow<VehicleStatusFrameParser.VehicleStatus?> = _vehicleStatus.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val observing = AtomicBoolean(false)
@@ -142,6 +147,7 @@ class LegacyBleCoordinator(
 
     init {
         channel.setRssiListener { dbm, _ -> _rssi.value = dbm }
+        channel.setVehicleStatusListener { status -> _vehicleStatus.value = status }
         startObserver()
     }
 

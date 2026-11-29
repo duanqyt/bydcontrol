@@ -34,6 +34,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -90,13 +91,12 @@ private fun buildDiagnostics(
 }
 
 /**
- * B3 settings skeleton with local-only demo state.
+ * B3 settings skeleton with local-only state.
  *
- * The screen deliberately owns no repository: switches, the health check and
- * the diagnostics export only change in-memory demo state. The "演示模式 ·
- * 设置不落盘" banner tells the user that nothing is persisted. The host page
- * (AppShell) supplies the top bar and window insets; this screen is only the
- * page body and never owns app chrome.
+ * Switches, the health check and diagnostics export change on-device state;
+ * the "设置 · 本机生效" banner tells the user settings apply on this device.
+ * The host page (AppShell) supplies the top bar and window insets; this screen
+ * is only the page body and never owns app chrome.
  */
 @Composable
 fun SettingsScreen(ble: BleLiveController? = null) {
@@ -113,6 +113,19 @@ fun SettingsScreen(ble: BleLiveController? = null) {
         mutableStateOf(prefs.getBoolean("bg_service_enabled", false))
     }
     val bleUi = ble?.ui?.collectAsStateWithLifecycle()?.value
+
+    val packageInfo = remember {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        }.getOrNull()
+    }
+    val versionName = packageInfo?.versionName ?: "--"
+    val versionCode = if (android.os.Build.VERSION.SDK_INT >= 28) {
+        packageInfo?.longVersionCode ?: 0L
+    } else {
+        @Suppress("DEPRECATION")
+        packageInfo?.versionCode?.toLong() ?: 0L
+    }
 
     LaunchedEffect(bleUi?.hasKey) {
         var mask = 0
@@ -197,7 +210,6 @@ fun SettingsScreen(ble: BleLiveController? = null) {
         )
     )
 
-    val exportHint = stringResource(R.string.settings_diagnostics_export_hint)
     val diagnosticsEntries = listOf(
         SettingsEntry.Toggle(
             title = stringResource(R.string.settings_diagnostics_scan),
@@ -223,11 +235,11 @@ fun SettingsScreen(ble: BleLiveController? = null) {
     val aboutEntries = listOf(
         SettingsEntry.ReadOnly(
             title = stringResource(R.string.settings_about_version_label),
-            value = stringResource(R.string.settings_about_version_value)
+            value = versionName
         ),
         SettingsEntry.ReadOnly(
             title = stringResource(R.string.settings_about_build_label),
-            value = stringResource(R.string.settings_about_build_value)
+            value = "v${versionCode}"
         ),
         SettingsEntry.ReadOnly(
             title = stringResource(R.string.settings_about_doc),

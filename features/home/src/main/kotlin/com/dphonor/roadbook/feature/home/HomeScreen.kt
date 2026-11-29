@@ -72,7 +72,7 @@ private const val ACTION_AC = "ac"
 private const val ACTION_FIND = "find"
 private const val ACTION_START = "start"
 private const val ACTION_FLAMEOUT = "flameout"
-private const val DEMO_NOTICE_MS = 3_000L
+private const val NOTICE_CLEAR_MS = 3_000L
 
 /**
  * Vehicle Home for the demo build.
@@ -101,13 +101,10 @@ private fun HomeContent(
 ) {
     var localNotice by remember { mutableStateOf<String?>(null) }
     var confirmStart by remember { mutableStateOf<String?>(null) }
-    val flashNotice = stringResource(R.string.home_demo_flash)
-    val windowsNotice = stringResource(R.string.home_demo_windows)
-    val findNotice = stringResource(R.string.home_demo_find)
 
     LaunchedEffect(localNotice) {
         if (localNotice == null) return@LaunchedEffect
-        delay(DEMO_NOTICE_MS)
+        delay(NOTICE_CLEAR_MS)
         localNotice = null
     }
 
@@ -330,7 +327,7 @@ private fun ModeNotice(real: Boolean, onToggle: () -> Unit) {
                 )
                 Text(
                     text = if (real) {
-                        "操作会真实下发到车辆；车况数值仍为演示占位。"
+                        "操作会真实下发到车辆；车况数值来自本机缓存。"
                     } else {
                         stringResource(R.string.home_demo_caption)
                     },
@@ -339,53 +336,7 @@ private fun ModeNotice(real: Boolean, onToggle: () -> Unit) {
                 )
             }
             androidx.compose.material3.TextButton(onClick = onToggle) {
-                Text(text = if (real) "切回演示" else "切到真实")
-            }
-        }
-    }
-}
-
-@Composable
-private fun DemoNotice() {
-    val colors = MaterialTheme.colorScheme
-    val roadbookColors = RoadbookTheme.colors
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.small,
-        color = roadbookColors.warningSoft,
-        contentColor = colors.onSurface,
-        border = BorderStroke(1.dp, roadbookColors.warning.copy(alpha = 0.35f))
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    horizontal = RoadbookTheme.Spacing.lg,
-                    vertical = RoadbookTheme.Spacing.md
-                ),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(RoadbookTheme.Spacing.sm)
-                    .background(roadbookColors.warning, CircleShape)
-            )
-            Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.sm))
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.xs)
-            ) {
-                Text(
-                    text = stringResource(R.string.home_demo_mode),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = colors.onSurface
-                )
-                Text(
-                    text = stringResource(R.string.home_demo_caption),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = roadbookColors.textSecondary
-                )
+                Text(text = if (real) "切回本机" else "切到真实")
             }
         }
     }

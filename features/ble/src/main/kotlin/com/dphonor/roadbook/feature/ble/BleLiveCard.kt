@@ -213,6 +213,14 @@ fun BleLiveCard(controller: BleLiveController, modifier: Modifier = Modifier) {
                     controller.run(ActionId.AC_ON, "开空调")
                 }
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)) {
+                ActionButton("关后备箱", Modifier.weight(1f)) {
+                    controller.run(ActionId.TRUNK_CLOSE, "关后备箱")
+                }
+                ActionButton("关车窗", Modifier.weight(1f)) {
+                    controller.run(ActionId.WINDOWS_CLOSE, "关车窗")
+                }
+            }
 
             if (ui.rssi != Int.MIN_VALUE) {
                 Text(

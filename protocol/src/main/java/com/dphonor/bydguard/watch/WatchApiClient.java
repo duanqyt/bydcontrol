@@ -155,7 +155,8 @@ public class WatchApiClient {
 
     // ---- HTTP ----
 
-    private String post(String path, String bodyJson, String serviceTime) {
+    /** HTTP 入口：抽成 public 以便测试用子类覆写隔离网络。 */
+    public String post(String path, String bodyJson, String serviceTime) {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(BASE + path).openConnection();

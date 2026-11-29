@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="ble_demo_banner">演示模式 · 自动动作未接入</string>
+    <string name="ble_demo_banner">本机数据 · 自动动作未接入</string>
 
     <string name="ble_status_title">蓝牙连接</string>
-    <string name="ble_status_demo_disconnected">演示模式 / 未连接</string>
+    <string name="ble_status_demo_disconnected">本机数据 / 未连接</string>
     <string name="ble_signal_label">信号</string>
     <string name="ble_signal_unknown">--</string>
     <string name="ble_decision_label">判定</string>
@@ -11,7 +11,7 @@
     <string name="ble_diagnose_action">信号诊断</string>
 
     <string name="ble_diagnose_title">信号诊断</string>
-    <string name="ble_diagnose_description">进入阈值应高于离开阈值，形成回差，避免在边界反复触发。演示中只调整本地数值，不会写入车辆。</string>
+    <string name="ble_diagnose_description">进入阈值应高于离开阈值，形成回差，避免在边界反复触发。当前只调整本机数值，不会写入车辆。</string>
     <string name="ble_threshold_enter">进入阈值</string>
     <string name="ble_threshold_leave">离开阈值</string>
     <string name="ble_unit_dbm">dBm</string>
@@ -21,7 +21,7 @@
     <string name="ble_scene_approach">走近</string>
     <string name="ble_scene_leave">离开</string>
     <string name="ble_scene_pause">暂停</string>
-    <string name="ble_scene_approach_description">手机靠近车辆时自动解锁；演示中开关仅保存在本地。</string>
+    <string name="ble_scene_approach_description">手机靠近车辆时自动解锁；开关保存在本机。</string>
     <string name="ble_scene_leave_description">离开车辆后自动锁车，并按设置执行补锁与复核。</string>
     <string name="ble_scene_pause_description">暂停自动采集，不影响手动操作和锁车。</string>
 
@@ -50,11 +50,11 @@
     <string name="ble_pause_time_subtitle">在设定时段内暂停存在感采集</string>
     <string name="ble_pause_charge_title">充电停采</string>
     <string name="ble_pause_charge_subtitle">充电时暂停存在感采集</string>
-    <string name="ble_temp_park_action">临时下车（演示）</string>
-    <string name="ble_temp_park_notice">演示：临时下车入口未接入自动动作</string>
+    <string name="ble_temp_park_action">临时下车</string>
+    <string name="ble_temp_park_notice">临时下车：自动动作未接入</string>
 
     <string name="ble_mode_section">车控通道</string>
-    <string name="ble_mode_demo">演示</string>
+    <string name="ble_mode_demo">本机</string>
     <string name="ble_mode_real">真实</string>
     <string name="ble_real_title">真实 BLE 直连</string>
     <string name="ble_real_banner">真实模式 · 手机直连车辆</string>

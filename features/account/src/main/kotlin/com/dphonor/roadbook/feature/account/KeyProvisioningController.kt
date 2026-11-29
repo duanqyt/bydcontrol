@@ -108,6 +108,18 @@ class KeyProvisioningController(context: Context) {
 
     fun retry() = start()
 
+    /**
+     * WAITING 态超过时限后由 UI 侧调用：取消等待任务并切到 ERROR，
+     * 提示用户重新出码。
+     */
+    fun expireQr() {
+        if (_ui.value.stage != QrStage.WAITING) return
+        job?.cancel()
+        _ui.update {
+            it.copy(stage = QrStage.ERROR, message = "二维码已过期，请重新出码")
+        }
+    }
+
     fun reset() {
         job?.cancel()
         _ui.update { KeyProvisioningUi(hasKey = it.hasKey, keyMasked = it.keyMasked, keyNo = it.keyNo, boundMac = it.boundMac) }

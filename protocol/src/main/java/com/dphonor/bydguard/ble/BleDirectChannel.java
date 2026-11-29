@@ -325,6 +325,15 @@ public class BleDirectChannel {
         void onRssi(int dbm, long ts);
     }
 
+    /**
+     * 0x3D 车况帧回调（additive API，A 组「真实车况接入」）。
+     * GATT notify 收到 CRC 通过的明文 0x3D 帧，或 5BB5 解密后 data12 首字节 0x3D 的帧时触发。
+     * 回调在主线程交付；status 为 VehicleStatusFrameParser.VehicleStatus（含 rawHex/plainHex）。
+     */
+    public interface VehicleStatusListener {
+        void onVehicleStatus(VehicleStatusFrameParser.VehicleStatus status);
+    }
+
     private final Context ctx;
     private final SharedPreferences prefs;
     private final BydFrameCodec codec = new BydFrameCodec();
@@ -367,6 +376,9 @@ public class BleDirectChannel {
     // GATT RSSI 采样（additive API）。
     private volatile RssiListener rssiListener;
     private volatile int lastRssi = Integer.MIN_VALUE;
+
+    // 0x3D 车况帧（additive API，A 组）。
+    private volatile VehicleStatusListener vehicleStatusListener;
 
     private BluetoothLeScanner scanner;
     private CountDownLatch connectLatch;
@@ -413,6 +425,11 @@ public class BleDirectChannel {
     /** 接线 GATT RSSI（传 null 取消）。回调在主线程，ts 为采样时刻。 */
     public void setRssiListener(RssiListener listener) {
         this.rssiListener = listener;
+    }
+
+    /** 接线 0x3D 车况帧（传 null 取消）。回调在主线程，status 含 rawHex/plainHex。 */
+    public void setVehicleStatusListener(VehicleStatusListener listener) {
+        this.vehicleStatusListener = listener;
     }
 
     /** 最近一次 GATT RSSI；未采到返回 Integer.MIN_VALUE。 */
@@ -2264,6 +2281,14 @@ public class BleDirectChannel {
     private void dispatch(DecodedFrame decoded) {
         Log.i(TAG, "收到帧 seq=" + decoded.seqNo + " type=0x" + Integer.toHexString(decoded.typeCode)
                 + " crc=" + decoded.crcOk + " hex=" + hex(decoded.raw));
+        // 0x3D 明文车况帧（A 组）：CRC 已通过，交解析器与监听器。
+        if (decoded.typeCode == VehicleStatusFrameParser.TYPE_VEHICLE_STATUS) {
+            VehicleStatusFrameParser.VehicleStatus vs =
+                    VehicleStatusFrameParser.parseFixedFrame(decoded.raw);
+            if (vs != null) {
+                notifyVehicleStatus(vs);
+            }
+        }
         Pending p = peekPending(decoded.seqNo);
 
         // 0x2B 是 NewBtKeyAuth 认证结果帧的容器类型：code=0x01 才是成功。
@@ -2376,6 +2401,15 @@ public class BleDirectChannel {
             Log.w(TAG, "5BB5 回执 CMAC 校验失败，丢弃（不得交付为成功）");
             return;
         }
+        // 0x3D 加密车况帧（A 组）：data12 首字节 0x3D、CMAC 已通过，交解析器与监听器。
+        if ((enc.data12.length >= VehicleStatusFrameParser.MIN_STATUS_DATA12_LEN)
+                && ((enc.data12[0] & 0xFF) == VehicleStatusFrameParser.TYPE_VEHICLE_STATUS)) {
+            VehicleStatusFrameParser.VehicleStatus vs =
+                    VehicleStatusFrameParser.parseEncrypted5bb5(frame, enc.data12);
+            if (vs != null) {
+                notifyVehicleStatus(vs);
+            }
+        }
         if (p == null) {
             return;
         }
@@ -2459,6 +2493,23 @@ public class BleDirectChannel {
             public void run() {
                 if (cb != null) {
                     cb.onResult(ok, rc, door, detail);
+                }
+            }
+        });
+    }
+
+    /** 0x3D 车况帧主线程交付（additive API，A 组）。 */
+    private void notifyVehicleStatus(final VehicleStatusFrameParser.VehicleStatus status) {
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                final VehicleStatusListener l = vehicleStatusListener;
+                if (l != null) {
+                    try {
+                        l.onVehicleStatus(status);
+                    } catch (Throwable t) {
+                        Log.w(TAG, "VehicleStatusListener 异常", t);
+                    }
                 }
             }
         });

@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="home_demo_mode">演示模式 · 未连接车辆</string>
-    <string name="home_demo_caption">本地演示数据，不会控制实车</string>
-    <string name="home_demo_flash">演示模式 · 闪灯操作已记录</string>
-    <string name="home_demo_windows">演示模式 · 车窗操作已记录</string>
-    <string name="home_demo_find">演示模式 · 寻车操作已记录</string>
+    <string name="home_demo_mode">本机数据 · 未连接车辆</string>
+    <string name="home_demo_caption">本机数据，不会控制实车</string>
 
     <string name="home_current_vehicle">当前车辆</string>
     <string name="home_unknown_vehicle">未绑定车辆</string>

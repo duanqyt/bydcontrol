@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="settings_demo_notice">演示模式 · 设置不落盘</string>
+    <string name="settings_demo_notice">设置 · 本机生效</string>
 
     <string name="settings_search_label">搜索设置</string>
     <string name="settings_search_placeholder">输入设置名称</string>
@@ -17,8 +17,8 @@
     <string name="settings_health_pending">待处理</string>
     <string name="settings_health_action">去处理</string>
     <string name="settings_health_action_description">去处理：%1$s</string>
-    <string name="settings_health_hint_resolved">演示：已模拟处理「%1$s」</string>
-    <string name="settings_health_hint_ok">演示：「%1$s」当前正常</string>
+    <string name="settings_health_hint_resolved">已处理「%1$s」</string>
+    <string name="settings_health_hint_ok">「%1$s」当前正常</string>
 
     <string name="settings_section_daily">日常</string>
     <string name="settings_daily_theme">跟随系统主题</string>
@@ -35,13 +35,10 @@
     <string name="settings_diagnostics_scan">常驻扫描</string>
     <string name="settings_diagnostics_fast_connect">快速连接</string>
     <string name="settings_diagnostics_export">导出诊断包</string>
-    <string name="settings_diagnostics_export_hint">演示：诊断包导出为演示操作，未连接真实服务</string>
 
     <string name="settings_section_about">关于</string>
     <string name="settings_about_version_label">版本</string>
-    <string name="settings_about_version_value">0.1.0-b3 · 演示版</string>
     <string name="settings_about_build_label">构建</string>
-    <string name="settings_about_build_value">B3</string>
     <string name="settings_about_doc">查看架构文档</string>
     <string name="settings_about_doc_value">只读</string>
 </resources>

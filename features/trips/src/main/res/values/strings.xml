@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="trips_demo_notice">演示模式 · 数据为示例</string>
     <string name="trips_title">行程</string>
     <string name="trips_subtitle">今日概览与近 50km 能耗</string>
 

@@ -19,6 +19,10 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {
@@ -28,6 +32,8 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlin.test)
     testImplementation(libs.kotlinx.coroutines.test)
+    // AGP 的 mockable android.jar 会把 org.json stub 成空实现；单测用真实实现替代
+    testImplementation("org.json:json:20240303")
 }
 
 tasks.withType(org.gradle.api.tasks.compile.JavaCompile::class.java).configureEach {

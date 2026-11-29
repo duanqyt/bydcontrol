@@ -1,6 +1,5 @@
-package com.dphonor.roadbook.feature.account
+﻿package com.dphonor.roadbook.feature.account
 
-import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -19,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -27,7 +25,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -37,7 +34,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -50,7 +46,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -73,70 +68,27 @@ import com.dphonor.roadbook.feature.ble.BleLiveController
 import com.dphonor.roadbook.feature.ble.BleLogEntry
 import kotlinx.coroutines.delay
 
-private const val IdleProgress = -1
-private const val StepDelayMillis = 450L
 private const val QrModuleCount = 25
 private const val QrQuietModules = 2
-
-private enum class DemoAccountCheck(@StringRes val labelRes: Int) {
-    ACCOUNT(R.string.account_test_step_account),
-    IDENTITY(R.string.account_test_step_identity),
-    VIN(R.string.account_test_step_vin),
-    BLE_KEY(R.string.account_test_step_ble_key)
-}
-
-private enum class CheckVisualState {
-    Pending,
-    Running,
-    Passed
-}
-
-private data class DemoLogEntry(
-    @StringRes val timeRes: Int,
-    @StringRes val actionRes: Int,
-    @StringRes val channelRes: Int,
-    @StringRes val resultRes: Int
-)
-
-private val DemoOperationLogs = listOf(
-    DemoLogEntry(
-        timeRes = R.string.account_log_time_unlock,
-        actionRes = R.string.account_log_action_unlock,
-        channelRes = R.string.account_log_channel_ble,
-        resultRes = R.string.account_log_result_success
-    ),
-    DemoLogEntry(
-        timeRes = R.string.account_log_time_lock,
-        actionRes = R.string.account_log_action_lock,
-        channelRes = R.string.account_log_channel_ble,
-        resultRes = R.string.account_log_result_success
-    ),
-    DemoLogEntry(
-        timeRes = R.string.account_log_time_vehicle,
-        actionRes = R.string.account_log_action_vehicle,
-        channelRes = R.string.account_log_channel_cloud,
-        resultRes = R.string.account_log_result_success
-    )
-)
+private const val QrExpireMillis = 110_000L
 
 /**
- * Account destination: demo key status, credential test fields and a short
- * local operation log. The screen owns only local demo state and never talks
- * to BLE, cloud or a real account.
+ * Account destination: real key status and credential test fields. Key state
+ * comes from [KeyProvisioningController]; the login card only reports whether
+ * a key is provisioned on this device.
  */
 @Composable
 fun AccountScreen(
     keyProvisioner: KeyProvisioningController? = null,
     ble: BleLiveController? = null,
 ) {
-    var keyAuthorized by rememberSaveable { mutableStateOf(true) }
+    var keyAuthorized by rememberSaveable { mutableStateOf(false) }
     var showScanSheet by rememberSaveable { mutableStateOf(false) }
     var showRemoveDialog by rememberSaveable { mutableStateOf(false) }
     var accountId by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var pin by remember { mutableStateOf("") }
-    var testRun by rememberSaveable { mutableIntStateOf(0) }
-    var passedChecks by rememberSaveable { mutableIntStateOf(IdleProgress) }
+    var keyCheckRequested by rememberSaveable { mutableStateOf(false) }
 
     val keyUi = keyProvisioner?.ui?.collectAsStateWithLifecycle()?.value
     val bleUi = ble?.ui?.collectAsStateWithLifecycle()?.value
@@ -149,20 +101,10 @@ fun AccountScreen(
         keyUi?.let { keyAuthorized = it.hasKey }
     }
 
-    val totalChecks = DemoAccountCheck.entries.size
-
-    LaunchedEffect(testRun) {
-        if (testRun == 0) return@LaunchedEffect
-        passedChecks = 0
-        DemoAccountCheck.entries.forEachIndexed { index, _ ->
-            delay(StepDelayMillis)
-            passedChecks = index + 1
-        }
-    }
-
     Box(modifier = Modifier.fillMaxSize()) {
         AccountContent(
             keyAuthorized = keyAuthorized,
+            keyCheckRequested = keyCheckRequested,
             keyMasked = keyUi?.keyMasked.orEmpty(),
             boundMac = keyUi?.boundMac.orEmpty(),
             logs = bleUi?.log.orEmpty(),
@@ -176,15 +118,9 @@ fun AccountScreen(
                     pin = candidate
                 }
             },
-            passedChecks = passedChecks,
             onScanKey = { showScanSheet = true },
             onRemoveKey = { showRemoveDialog = true },
-            onSaveAndTest = {
-                if (passedChecks !in 0 until totalChecks) {
-                    passedChecks = 0
-                    testRun += 1
-                }
-            }
+            onCheckKey = { keyCheckRequested = true }
         )
 
         if (showScanSheet) {
@@ -217,6 +153,7 @@ fun AccountScreen(
 @Composable
 private fun AccountContent(
     keyAuthorized: Boolean,
+    keyCheckRequested: Boolean,
     keyMasked: String,
     boundMac: String,
     logs: List<BleLogEntry>,
@@ -226,10 +163,9 @@ private fun AccountContent(
     onPasswordChange: (String) -> Unit,
     pin: String,
     onPinChange: (String) -> Unit,
-    passedChecks: Int,
     onScanKey: () -> Unit,
     onRemoveKey: () -> Unit,
-    onSaveAndTest: () -> Unit
+    onCheckKey: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
 
@@ -268,8 +204,10 @@ private fun AccountContent(
                     onPasswordChange = onPasswordChange,
                     pin = pin,
                     onPinChange = onPinChange,
-                    passedChecks = passedChecks,
-                    onSaveAndTest = onSaveAndTest
+                    keyAuthorized = keyAuthorized,
+                    keyCheckRequested = keyCheckRequested,
+                    keyMasked = keyMasked,
+                    onCheckKey = onCheckKey
                 )
                 OperationLogCard(logs = logs)
             }
@@ -403,12 +341,12 @@ private fun AccountLoginCard(
     onPasswordChange: (String) -> Unit,
     pin: String,
     onPinChange: (String) -> Unit,
-    passedChecks: Int,
-    onSaveAndTest: () -> Unit
+    keyAuthorized: Boolean,
+    keyCheckRequested: Boolean,
+    keyMasked: String,
+    onCheckKey: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    val totalChecks = DemoAccountCheck.entries.size
-    val running = passedChecks in 0 until totalChecks
 
     AccountCard {
         SectionHeader(title = stringResource(R.string.account_login_section))
@@ -455,138 +393,26 @@ private fun AccountLoginCard(
             )
         )
         OutlinedButton(
-            onClick = onSaveAndTest,
-            enabled = !running,
+            onClick = onCheckKey,
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = RoadbookTheme.Size.touchMin)
         ) {
             Text(
-                text = stringResource(
-                    if (running) R.string.account_test_running else R.string.account_save_test
-                ),
+                text = stringResource(R.string.account_check_key),
                 style = MaterialTheme.typography.labelLarge
             )
         }
-        if (passedChecks >= 0) {
-            AccountTestProgress(passedChecks = passedChecks)
-        }
-        if (passedChecks >= totalChecks) {
+        if (keyCheckRequested) {
             ResultRibbon(
-                text = stringResource(R.string.account_test_complete, totalChecks),
-                tone = ResultRibbonTone.Success
+                text = if (keyAuthorized) {
+                    "钥匙已授权${if (keyMasked.isNotBlank()) " · DK $keyMasked" else ""}"
+                } else {
+                    "未授权 · 请先「扫码授权钥匙」"
+                },
+                tone = if (keyAuthorized) ResultRibbonTone.Success else ResultRibbonTone.Warning
             )
         }
-    }
-}
-
-@Composable
-private fun AccountTestProgress(passedChecks: Int) {
-    val colors = MaterialTheme.colorScheme
-    val roadbookColors = RoadbookTheme.colors
-    val totalChecks = DemoAccountCheck.entries.size
-    val completed = passedChecks.coerceIn(0, totalChecks)
-    val running = completed < totalChecks
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
-    ) {
-        Text(
-            text = stringResource(
-                R.string.account_test_progress,
-                completed,
-                totalChecks
-            ),
-            style = MaterialTheme.typography.bodyLarge,
-            color = colors.onSurface
-        )
-        LinearProgressIndicator(
-            progress = { completed.toFloat() / totalChecks.toFloat() },
-            modifier = Modifier.fillMaxWidth(),
-            color = colors.primary,
-            trackColor = roadbookColors.surfaceSunken
-        )
-        DemoAccountCheck.entries.forEachIndexed { index, check ->
-            val visualState = when {
-                index < completed -> CheckVisualState.Passed
-                index == completed && running -> CheckVisualState.Running
-                else -> CheckVisualState.Pending
-            }
-            AccountCheckRow(
-                label = stringResource(check.labelRes),
-                visualState = visualState
-            )
-        }
-    }
-}
-
-@Composable
-private fun AccountCheckRow(
-    label: String,
-    visualState: CheckVisualState
-) {
-    val roadbookColors = RoadbookTheme.colors
-
-    val statusText = stringResource(
-        when (visualState) {
-            CheckVisualState.Passed -> R.string.account_test_status_passed
-            CheckVisualState.Running -> R.string.account_test_status_running
-            CheckVisualState.Pending -> R.string.account_test_status_pending
-        }
-    )
-    val statusColor = when (visualState) {
-        CheckVisualState.Passed -> roadbookColors.success
-        CheckVisualState.Running -> MaterialTheme.colorScheme.primary
-        CheckVisualState.Pending -> roadbookColors.textMuted
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .semantics(mergeDescendants = true) {},
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier.size(RoadbookTheme.Size.iconMd),
-            contentAlignment = Alignment.Center
-        ) {
-            when (visualState) {
-                CheckVisualState.Passed -> Box(
-                    modifier = Modifier
-                        .size(RoadbookTheme.Spacing.sm)
-                        .background(roadbookColors.success, CircleShape)
-                        .clearAndSetSemantics {}
-                )
-
-                CheckVisualState.Running -> CircularProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clearAndSetSemantics {},
-                    color = MaterialTheme.colorScheme.primary,
-                    strokeWidth = 2.dp
-                )
-
-                CheckVisualState.Pending -> Box(
-                    modifier = Modifier
-                        .size(RoadbookTheme.Spacing.sm)
-                        .background(roadbookColors.lineStrong, CircleShape)
-                        .clearAndSetSemantics {}
-                )
-            }
-        }
-        Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.sm))
-        Text(
-            text = label,
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Text(
-            text = statusText,
-            style = MaterialTheme.typography.bodySmall,
-            color = statusColor
-        )
     }
 }
 
@@ -645,47 +471,6 @@ private fun RealLogRow(entry: BleLogEntry) {
 }
 
 @Composable
-private fun OperationLogRow(entry: DemoLogEntry) {
-    val colors = MaterialTheme.colorScheme
-    val roadbookColors = RoadbookTheme.colors
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = RoadbookTheme.Spacing.md)
-            .semantics(mergeDescendants = true) {},
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = stringResource(entry.timeRes),
-            style = RoadbookTypeScale.mono,
-            color = roadbookColors.textMuted
-        )
-        Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.md))
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.xs)
-        ) {
-            Text(
-                text = stringResource(entry.actionRes),
-                style = MaterialTheme.typography.bodyLarge,
-                color = colors.onSurface
-            )
-            Text(
-                text = stringResource(entry.channelRes),
-                style = MaterialTheme.typography.bodySmall,
-                color = roadbookColors.textMuted
-            )
-        }
-        Text(
-            text = stringResource(entry.resultRes),
-            style = MaterialTheme.typography.labelLarge,
-            color = roadbookColors.success
-        )
-    }
-}
-
-@Composable
 private fun RealScanSheet(
     controller: KeyProvisioningController,
     onClose: () -> Unit,
@@ -695,6 +480,13 @@ private fun RealScanSheet(
     val colors = RoadbookTheme.colors
 
     LaunchedEffect(Unit) { controller.start() }
+
+    // WAITING 态超过 110s 未确认：二维码过期，自动切 ERROR 提示重新出码。
+    LaunchedEffect(ui.stage) {
+        if (ui.stage != QrStage.WAITING) return@LaunchedEffect
+        delay(QrExpireMillis)
+        controller.expireQr()
+    }
 
     BottomSheet(
         title = "扫码授权车钥匙",
