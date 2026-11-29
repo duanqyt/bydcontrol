@@ -5,15 +5,19 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,8 +29,13 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.dphonor.roadbook.R
+import com.dphonor.roadbook.designsystem.components.glass.liquidGlass
+import com.dphonor.roadbook.designsystem.theme.GlassRadius
+import com.dphonor.roadbook.designsystem.theme.GlassThickness
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import com.dphonor.roadbook.feature.account.AccountScreen
 import com.dphonor.roadbook.feature.account.KeyProvisioningController
@@ -36,6 +45,9 @@ import com.dphonor.roadbook.feature.ble.BleScreen
 import com.dphonor.roadbook.feature.home.HomeScreen
 import com.dphonor.roadbook.feature.settings.SettingsScreen
 import com.dphonor.roadbook.feature.trips.TripsScreen
+
+/** 顶栏/底栏玻璃层的横向留白，对应 HTML 顶栏与操作台的 12px 内边距。 */
+private val GlassBarInset = 12.dp
 
 /**
  * The four primary destinations. Settings is intentionally not part of this
@@ -91,51 +103,71 @@ fun AppShell(
 
     Scaffold(
         topBar = {
-            if (settingsOpen) {
-                TopAppBar(
-                    title = { Text(text = stringResource(R.string.settings_title)) },
-                    navigationIcon = {
-                        TextButton(
-                            onClick = { settingsOpen = false },
-                            modifier = Modifier.heightIn(min = RoadbookTheme.Size.touchMin),
-                            contentPadding = PaddingValues(horizontal = RoadbookTheme.Spacing.md)
-                        ) {
-                            Text(text = stringResource(R.string.action_back))
+            GlassBarContainer(bottomPadding = 0.dp) {
+                if (settingsOpen) {
+                    TopAppBar(
+                        title = { Text(text = stringResource(R.string.settings_title)) },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                            titleContentColor = MaterialTheme.colorScheme.onSurface,
+                            navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                            actionIconContentColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        navigationIcon = {
+                            TextButton(
+                                onClick = { settingsOpen = false },
+                                modifier = Modifier.heightIn(min = RoadbookTheme.Size.touchMin),
+                                contentPadding = PaddingValues(horizontal = RoadbookTheme.Spacing.md)
+                            ) {
+                                Text(text = stringResource(R.string.action_back))
+                            }
                         }
-                    }
-                )
-            } else {
-                TopAppBar(
-                    title = { Text(text = stringResource(R.string.app_name)) },
-                    actions = {
-                        TextButton(
-                            onClick = { settingsOpen = true },
-                            modifier = Modifier.heightIn(min = RoadbookTheme.Size.touchMin),
-                            contentPadding = PaddingValues(horizontal = RoadbookTheme.Spacing.md)
-                        ) {
-                            Text(text = stringResource(R.string.action_settings))
+                    )
+                } else {
+                    TopAppBar(
+                        title = { Text(text = stringResource(R.string.app_name)) },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                            titleContentColor = MaterialTheme.colorScheme.onSurface,
+                            navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                            actionIconContentColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        actions = {
+                            TextButton(
+                                onClick = { settingsOpen = true },
+                                modifier = Modifier.heightIn(min = RoadbookTheme.Size.touchMin),
+                                contentPadding = PaddingValues(horizontal = RoadbookTheme.Spacing.md)
+                            ) {
+                                Text(text = stringResource(R.string.action_settings))
+                            }
                         }
-                    }
-                )
+                    )
+                }
             }
         },
         bottomBar = {
             if (!settingsOpen) {
-                NavigationBar(modifier = Modifier.zIndex(1f)) {
-                    AppTab.entries.forEach { tab ->
-                        NavigationBarItem(
-                            selected = selectedTab == tab,
-                            onClick = { selectedTab = tab },
-                            icon = {
-                                Text(
-                                    text = stringResource(tab.shortLabelRes),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    modifier = Modifier.clearAndSetSemantics {}
-                                )
-                            },
-                            label = { Text(text = stringResource(tab.titleRes)) },
-                            modifier = Modifier.heightIn(min = RoadbookTheme.Size.touchMin)
-                        )
+                GlassBarContainer(topPadding = 0.dp) {
+                    NavigationBar(
+                        modifier = Modifier.zIndex(1f),
+                        containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    ) {
+                        AppTab.entries.forEach { tab ->
+                            NavigationBarItem(
+                                selected = selectedTab == tab,
+                                onClick = { selectedTab = tab },
+                                icon = {
+                                    Text(
+                                        text = stringResource(tab.shortLabelRes),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        modifier = Modifier.clearAndSetSemantics {}
+                                    )
+                                },
+                                label = { Text(text = stringResource(tab.titleRes)) },
+                                modifier = Modifier.heightIn(min = RoadbookTheme.Size.touchMin)
+                            )
+                        }
                     }
                 }
             }
@@ -156,6 +188,34 @@ fun AppShell(
                 }
             }
         }
+    }
+}
+
+/**
+ * 悬浮玻璃栏容器：用于顶栏与底部导航，Regular 档玻璃、左右内缩。
+ *
+ * 玻璃纪律：顶栏/底栏是悬浮在内容之上的功能层，使用 Regular 档玻璃（带背景模糊）。
+ * [topPadding]/[bottomPadding] 由 Scaffold 的栏高度决定，左右内缩对应 HTML 顶栏/操作台的 12px 内边距。
+ * 栏本身不承载内容底色，由玻璃材质与发丝描边承担边缘分离。
+ */
+@Composable
+private fun GlassBarContainer(
+    modifier: Modifier = Modifier,
+    topPadding: Dp = 0.dp,
+    bottomPadding: Dp = 0.dp,
+    content: @Composable () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = GlassBarInset)
+            .padding(top = topPadding, bottom = bottomPadding)
+            .liquidGlass(
+                thickness = GlassThickness.Regular,
+                shape = RoundedCornerShape(GlassRadius.component)
+            )
+    ) {
+        content()
     }
 }
 
