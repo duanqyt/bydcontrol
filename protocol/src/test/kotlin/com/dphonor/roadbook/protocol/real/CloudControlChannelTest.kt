@@ -2,30 +2,51 @@ package com.dphonor.roadbook.protocol.real
 
 import android.content.SharedPreferences
 import com.dphonor.bydguard.watch.WatchApiClient
+import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Á∫Ø JVM ÂçïÊµãÔºö‰∏çËÅîÁΩë„ÄÇÈÄöËøáË¶ÜÂÜô [RecordingClient.post] ÈöîÁ¶ª HTTPÔºå
- * Âè™È™åËØÅ session restore„ÄÅcommandType Êò†Â∞Ñ„ÄÅVehiclePatch Â≠óÊÆµÊò†Â∞Ñ„ÄÇ
+ * ¥ø JVM µ•≤‚£∫≤ª¡™Õ¯°£Õ®π˝∏≤–¥ [RecordingClient.post] ∏Ù¿Î HTTP£¨
+ * ÷ª—È÷§ session restore°¢commandType ”≥…‰°¢tbox_version/auto_type ª·ª∞∂¡»°°¢Ac ≤Œ ˝°¢¬÷—Ø”Ô“Â°£
+ *
+ * ◊÷∂Œ”≥…‰“—≤ª‘Ÿ‘⁄±æ¿‡≤¬≤‚£¨Õ≥“ª◊ﬂ WatchVehicleFetcher + CloudStatusBridge£®º˚ RealResponseReplayTest£©°£
  */
 class CloudControlChannelTest {
 
-    /** ÂèØÁºñÁ®ã fakeÔºöpost() ËøîÂõûÈ¢ÑËÆæ JSONÔºåÂπ∂ËÆ∞ÂΩïÂÖ®ÈÉ®ËØ∑Ê±Ç„ÄÇ */
+    private fun lockReq() = com.dphonor.roadbook.core.domain.CommandRequest(
+        action = com.dphonor.roadbook.core.domain.ActionId.LOCK,
+        trigger = com.dphonor.roadbook.core.domain.TriggerSource.TEST,
+        createdAt = 0L,
+    )
+
+    private fun acReq(tempC: Double, minutes: Int) = com.dphonor.roadbook.core.domain.CommandRequest(
+        action = com.dphonor.roadbook.core.domain.ActionId.AC_ON,
+        args = com.dphonor.roadbook.core.domain.CommandArgs.Ac(
+            tempC = tempC, minutes = minutes, cycle = com.dphonor.roadbook.core.model.Cycle.FRESH,
+        ),
+        trigger = com.dphonor.roadbook.core.domain.TriggerSource.TEST,
+        createdAt = 0L,
+    )
+
+    /** ø…±‡≥Ã fake£∫post() ∑µªÿ‘§…Ë JSON£¨≤¢º«¬º»´≤ø«Î«Û°£ */
     private class RecordingClient(
         private val responses: MutableMap<String, String> = mutableMapOf(),
     ) : WatchApiClient() {
         val posts = mutableListOf<Pair<String, String>>()
         val controlSerials = mutableListOf<String>()
         val controlTypes = mutableListOf<String>()
+        val controlParams = mutableListOf<String>()
+        var resultPayload: JSONObject = JSONObject().put("controlState", 2)
+        var awakeCount = 0
 
-        override fun post(path: String, bodyJson: String, serviceTime: String): String =
-            responses[path] ?: "{}"
+        override fun post(path: String, bodyJson: String, serviceTime: String): String {
+            posts.add(path to bodyJson)
+            return responses[path] ?: "{}"
+        }
 
         override fun remoteControl(
             vin: String, tboxVersion: String, requestSerial: String, autoType: String,
@@ -34,18 +55,26 @@ class CloudControlChannelTest {
         ): JSONObject {
             controlSerials.add(requestSerial)
             controlTypes.add(commandType)
+            controlParams.add(controlParamsMap)
             return JSONObject().put("uuid", requestSerial)
         }
 
         override fun remoteControlResult(
             vin: String, tboxVersion: String, requestSerial: String,
             commandType: String, version: String, deviceType: String,
-        ): JSONObject = JSONObject().put("result", 0)
+        ): JSONObject = resultPayload
 
-        override fun remoteAwake(vin: String): JSONObject = JSONObject()
+        override fun remoteAwake(vin: String): JSONObject {
+            awakeCount++
+            return JSONObject()
+        }
     }
 
-    private fun sessionJson(): String = JSONObject()
+    private fun sessionJson(
+        tboxVersion: String = "",
+        autoType: String = "",
+        passWord: String = "",
+    ): String = JSONObject()
         .put("watch_imei", "test-imei-32bytes-base64==")
         .put("sign_token", "sign-token-abc")
         .put("encry_token", "encry-token-xyz")
@@ -57,9 +86,13 @@ class CloudControlChannelTest {
         .put("app_version", "470")
         .put("soft_type", "0")
         .put("terminal_type", "1002")
-        .put("pass_word", "")
+        .put("pass_word", passWord)
         .put("support", "")
         .put("time_base", java.lang.Long.valueOf(0L))
+        .apply {
+            if (tboxVersion.isNotEmpty()) put("tbox_version", tboxVersion)
+            if (autoType.isNotEmpty()) put("auto_type", autoType)
+        }
         .toString()
 
     private fun fakePrefs(json: String?): SharedPreferences {
@@ -80,12 +113,15 @@ class CloudControlChannelTest {
         }
     }
 
-    // ---- 1. session restore ----
+    private fun channelWith(client: RecordingClient, json: String = sessionJson()) =
+        CloudControlChannel(fakePrefs(json), "VIN", client = client)
+
+    // ---- 1. session restore + tbox_version/auto_type ----
 
     @Test
-    fun `login restores session into WatchApiClient`() = kotlinx.coroutines.test.runTest {
+    fun `login restores session into WatchApiClient`() = runTest {
         val client = RecordingClient()
-        val channel = CloudControlChannel(fakePrefs(sessionJson()), "LGXV1234567890", client = client)
+        val channel = channelWith(client)
 
         val result = channel.login()
 
@@ -100,7 +136,21 @@ class CloudControlChannelTest {
     }
 
     @Test
-    fun `login without session fails and degrades`() = kotlinx.coroutines.test.runTest {
+    fun `requestSerial is dashless uppercase`() = runTest {
+        val client = RecordingClient()
+        val channel = channelWith(client)
+        channel.login()
+        channel.execute(lockReq())
+
+        val serial = client.controlSerials[0]
+        // »•∫·œﬂ + ¥Û–¥ °˙ 32 Œª hex
+        assertEquals(32, serial.length)
+        assertEquals(serial.uppercase(), serial)
+        assertTrue(!serial.contains("-"))
+    }
+
+    @Test
+    fun `login without session fails and degrades`() = runTest {
         val channel = CloudControlChannel(fakePrefs(null), "VIN", client = RecordingClient())
 
         val result = channel.login()
@@ -110,7 +160,7 @@ class CloudControlChannelTest {
     }
 
     @Test
-    fun `login with corrupt session json fails`() = kotlinx.coroutines.test.runTest {
+    fun `login with corrupt session json fails`() = runTest {
         val channel = CloudControlChannel(fakePrefs("{not-json"), "VIN", client = RecordingClient())
 
         val result = channel.login()
@@ -119,98 +169,104 @@ class CloudControlChannelTest {
         assertTrue(channel.state.value is com.dphonor.roadbook.core.protocol.CloudState.Degraded)
     }
 
-    // ---- 2. commandType Êò†Â∞Ñ ----
+    // ---- 2. commandType ”≥…‰ ----
 
     @Test
     fun `action to commandType mapping`() {
         val client = RecordingClient()
-        val channel = CloudControlChannel(fakePrefs(sessionJson()), "VIN", client = client)
+        val channel = channelWith(client)
 
         assertEquals("OPENDOOR", channel.commandTypeOf(com.dphonor.roadbook.core.domain.ActionId.UNLOCK))
         assertEquals("LOCKDOOR", channel.commandTypeOf(com.dphonor.roadbook.core.domain.ActionId.LOCK))
         assertEquals("OPENAIR", channel.commandTypeOf(com.dphonor.roadbook.core.domain.ActionId.AC_ON))
         assertEquals("CLOSEAIR", channel.commandTypeOf(com.dphonor.roadbook.core.domain.ActionId.AC_OFF))
         assertEquals("OPENTRUNK", channel.commandTypeOf(com.dphonor.roadbook.core.domain.ActionId.TRUNK_OPEN))
+        assertEquals("CLOSETRUNK", channel.commandTypeOf(com.dphonor.roadbook.core.domain.ActionId.TRUNK_CLOSE))
         assertEquals("FLASHLIGHTNOWHISTLE", channel.commandTypeOf(com.dphonor.roadbook.core.domain.ActionId.FLASH))
         assertEquals("FINDCAR", channel.commandTypeOf(com.dphonor.roadbook.core.domain.ActionId.FIND))
         assertEquals("CLOSEWINDOW", channel.commandTypeOf(com.dphonor.roadbook.core.domain.ActionId.WINDOWS_CLOSE))
+        assertEquals("DOWNWINDOW", channel.commandTypeOf(com.dphonor.roadbook.core.domain.ActionId.WINDOWS_VENT))
+        assertEquals("RUNENGINENODRIVE", channel.commandTypeOf(com.dphonor.roadbook.core.domain.ActionId.ENGINE_START))
+        assertEquals("VPDREMOTEPOWER", channel.commandTypeOf(com.dphonor.roadbook.core.domain.ActionId.ENGINE_STOP))
         assertNull(channel.commandTypeOf(com.dphonor.roadbook.core.domain.ActionId.SEAT_CLIMATE))
     }
 
-    // ---- 3. VehiclePatch Â≠óÊÆµÊò†Â∞Ñ ----
+    // ---- 3. Ac ≤Œ ˝ 5 º¸ºØ ----
 
     @Test
-    fun `snapshot json maps to VehiclePatch`() {
+    fun `ac params use official 5 key set`() = runTest {
         val client = RecordingClient()
-        val channel = CloudControlChannel(fakePrefs(sessionJson()), "VIN", client = client)
-        val o = JSONObject()
-            .put("doorLockStatus", "1")
-            .put("engineStatus", "0")
-            .put("chargingState", "1")
-            .put("trunkStatus", "0")
-            .put("batteryPercent", 78)
-            .put("evBatteryRange", 320)
-            .put("fuelPercent", 55)
-            .put("velocity", 0)
-            .put("odometer", 12345)
-            .put("interiorTemperature", 22.5)
-            .put("externalTemperature", 18.0)
-            .put("tirePressureFL", 250)
-            .put("tirePressureFR", 251)
-            .put("tirePressureRL", 248)
-            .put("tirePressureRR", 249)
-            .put("acStatus", "1")
-            .put("acTargetTemp", 24.0)
+        client.resultPayload = JSONObject().put("controlState", 2)
+        val channel = channelWith(client)
+        channel.login()
+        channel.execute(acReq(tempC = 24.0, minutes = 20))
 
-        val patch = channel.mapPatch(o, at = 42L)
-        val f = patch.fields
-
-        assertEquals(true, (f[com.dphonor.roadbook.core.model.VehicleField.LOCKED]
-            as com.dphonor.roadbook.core.model.Field<*>).value)
-        assertEquals(false, (f[com.dphonor.roadbook.core.model.VehicleField.ENGINE_ON]
-            as com.dphonor.roadbook.core.model.Field<*>).value)
-        assertEquals(true, (f[com.dphonor.roadbook.core.model.VehicleField.CHARGING]
-            as com.dphonor.roadbook.core.model.Field<*>).value)
-        assertEquals(78, (f[com.dphonor.roadbook.core.model.VehicleField.BATTERY]
-            as com.dphonor.roadbook.core.model.Field<*>).value)
-        assertEquals(320, (f[com.dphonor.roadbook.core.model.VehicleField.EV_RANGE]
-            as com.dphonor.roadbook.core.model.Field<*>).value)
-        assertEquals(55, (f[com.dphonor.roadbook.core.model.VehicleField.FUEL]
-            as com.dphonor.roadbook.core.model.Field<*>).value)
-        assertEquals(12345, (f[com.dphonor.roadbook.core.model.VehicleField.MILEAGE]
-            as com.dphonor.roadbook.core.model.Field<*>).value)
-        assertEquals(22.5, (f[com.dphonor.roadbook.core.model.VehicleField.INSIDE_TEMP]
-            as com.dphonor.roadbook.core.model.Field<*>).value)
-        assertEquals(18.0, (f[com.dphonor.roadbook.core.model.VehicleField.OUTSIDE_TEMP]
-            as com.dphonor.roadbook.core.model.Field<*>).value)
-        assertEquals(250, (f[com.dphonor.roadbook.core.model.VehicleField.TIRE_0]
-            as com.dphonor.roadbook.core.model.Field<*>).value)
-        assertEquals(249, (f[com.dphonor.roadbook.core.model.VehicleField.TIRE_3]
-            as com.dphonor.roadbook.core.model.Field<*>).value)
-        val ac = (f[com.dphonor.roadbook.core.model.VehicleField.AC]
-            as com.dphonor.roadbook.core.model.Field<*>).value
-            as com.dphonor.roadbook.core.model.AcState
-        assertEquals(true, ac.on)
-        assertEquals(24.0, ac.targetC!!, 0.001)
-        // Êù•Ê∫êÂíåÊó∂Èó¥Êà≥
-        assertEquals(com.dphonor.roadbook.core.model.Source.CLOUD,
-            (f[com.dphonor.roadbook.core.model.VehicleField.LOCKED]
-                as com.dphonor.roadbook.core.model.Field<*>).source)
-        assertEquals(42L, (f[com.dphonor.roadbook.core.model.VehicleField.LOCKED]
-            as com.dphonor.roadbook.core.model.Field<*>).at)
-        // Áº∫Â§±Â≠óÊÆµ‰∏çÂá∫Áé∞
-        assertNotNull(f[com.dphonor.roadbook.core.model.VehicleField.TRUNK])
-        assertNull(f[com.dphonor.roadbook.core.model.VehicleField.DOOR_TRUNK])
+        val p = JSONObject(client.controlParams[0])
+        // t = coerce(24,17,33)-16 = 8
+        assertEquals(8, p.optInt("copilotSettingTemp"))
+        assertEquals(8, p.optInt("mainSettingTemp"))
+        assertEquals(2, p.optInt("cycleMode"))
+        assertEquals(4, p.optInt("remoteMode"))
+        // 20min °˙ µµŒª 3
+        assertEquals(3, p.optInt("timeSpan"))
+        // ÷ª∫¨ 5 º¸£¨≤ª≤¬∂‡”‡◊÷∂Œ
+        assertEquals(5, p.keys().asSequence().toList().size)
     }
 
     @Test
-    fun `snapshot unknown string values are dropped`() {
+    fun `ac temp code clamps to range`() = runTest {
         val client = RecordingClient()
-        val channel = CloudControlChannel(fakePrefs(sessionJson()), "VIN", client = client)
-        val o = JSONObject().put("doorLockStatus", "unknown")
+        client.resultPayload = JSONObject().put("controlState", 2)
+        val channel = channelWith(client)
+        channel.login()
+        channel.execute(acReq(tempC = 50.0, minutes = 30))
 
-        val patch = channel.mapPatch(o, at = 1L)
+        val p = JSONObject(client.controlParams[0])
+        // coerce(50,17,33)=33 °˙ 33-16=17
+        assertEquals(17, p.optInt("mainSettingTemp"))
+        // 30min °˙ µµŒª 5
+        assertEquals(5, p.optInt("timeSpan"))
+    }
 
-        assertNull(patch.fields[com.dphonor.roadbook.core.model.VehicleField.LOCKED])
+    // ---- 4. ¬÷—Ø≥…π¶≈–∂® controlState==2 / res==1 ----
+
+    @Test
+    fun `poll success on controlState 2`() = runTest {
+        val client = RecordingClient()
+        client.resultPayload = JSONObject().put("controlState", 2)
+        val channel = channelWith(client)
+        channel.login()
+
+        val r = channel.execute(lockReq())
+
+        assertTrue(r is com.dphonor.roadbook.core.domain.CommandResult.Confirmed)
+    }
+
+    @Test
+    fun `poll success on res 1 without controlState`() = runTest {
+        val client = RecordingClient()
+        // ∑œÕ‚≤„ result ◊÷∂Œ£∫÷ª”– res=1
+        client.resultPayload = JSONObject().put("res", 1)
+        val channel = channelWith(client)
+        channel.login()
+
+        val r = channel.execute(lockReq())
+
+        assertTrue(r is com.dphonor.roadbook.core.domain.CommandResult.Confirmed)
+    }
+
+    @Test
+    fun `outer result field is ignored`() = runTest {
+        val client = RecordingClient()
+        // Õ‚≤„ result=0 ≤ª‘Ÿ «≥…π¶≈–æ›£¨controlState »± ß«“ res »± ß °˙ ≤ª»∑»œ
+        client.resultPayload = JSONObject().put("result", 0)
+        val channel = CloudControlChannel(
+            fakePrefs(sessionJson()), "VIN", client = client, pollAttempts = 2, pollIntervalMs = 1,
+        )
+        channel.login()
+
+        val r = channel.execute(lockReq())
+
+        assertTrue(r is com.dphonor.roadbook.core.domain.CommandResult.Failed)
     }
 }
