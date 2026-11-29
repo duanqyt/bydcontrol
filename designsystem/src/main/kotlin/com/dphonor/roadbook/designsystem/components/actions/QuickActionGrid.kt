@@ -1,8 +1,6 @@
 package com.dphonor.roadbook.designsystem.components.actions
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -14,15 +12,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import com.dphonor.roadbook.designsystem.components.glass.liquidGlass
 import com.dphonor.roadbook.designsystem.theme.GlassRadius
 import com.dphonor.roadbook.designsystem.theme.GlassThickness
@@ -90,11 +90,6 @@ private fun QuickActionTile(
         action.danger -> colors.error
         else -> colors.onSurface
     }
-    val markerColor = when {
-        !action.enabled -> roadbookColors.disabled
-        action.danger -> colors.error
-        else -> colors.primary
-    }
     // 语义 tint：危险/禁用态让状态色在玻璃上不被中性底白化
     val tint: Color? = when {
         !action.enabled -> roadbookColors.lineStrong
@@ -131,25 +126,17 @@ private fun QuickActionTile(
                 .defaultMinSize(minHeight = RoadbookTheme.Size.touchMin),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier.size(RoadbookTheme.Size.iconMd),
-                contentAlignment = Alignment.Center
-            ) {
-                if (action.danger) {
-                    Text(
-                        text = "!",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = markerColor
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(RoadbookTheme.Spacing.sm)
-                            .background(markerColor, CircleShape)
-                    )
-                }
+            if (action.iconRes != 0) {
+                Icon(
+                    painter = painterResource(action.iconRes),
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(RoadbookTheme.Size.iconMd)
+                        .alpha(if (action.enabled) 1f else 0.45f),
+                    tint = contentColor
+                )
+                Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.sm))
             }
-            Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.sm))
             Text(
                 text = action.label,
                 modifier = Modifier.weight(1f),

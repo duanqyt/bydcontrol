@@ -1,6 +1,7 @@
 ﻿package com.dphonor.roadbook.shell
 
 import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -28,12 +30,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.dphonor.roadbook.R
+import com.dphonor.roadbook.designsystem.components.actions.RoadbookIcon
 import com.dphonor.roadbook.designsystem.components.glass.liquidGlass
 import com.dphonor.roadbook.designsystem.theme.GlassRadius
 import com.dphonor.roadbook.designsystem.theme.GlassThickness
@@ -57,27 +61,32 @@ private val GlassBarInset = 12.dp
 enum class AppTab(
     @StringRes val titleRes: Int,
     @StringRes val shortLabelRes: Int,
-    @StringRes val subtitleRes: Int
+    @StringRes val subtitleRes: Int,
+    @DrawableRes val iconRes: Int
 ) {
     VEHICLE(
         titleRes = R.string.tab_vehicle,
         shortLabelRes = R.string.tab_vehicle_short,
-        subtitleRes = R.string.vehicle_placeholder_subtitle
+        subtitleRes = R.string.vehicle_placeholder_subtitle,
+        iconRes = RoadbookIcon.Car
     ),
     BLE(
         titleRes = R.string.tab_ble,
         shortLabelRes = R.string.tab_ble_short,
-        subtitleRes = R.string.ble_placeholder_subtitle
+        subtitleRes = R.string.ble_placeholder_subtitle,
+        iconRes = RoadbookIcon.Bluetooth
     ),
     TRIPS(
         titleRes = R.string.tab_trips,
         shortLabelRes = R.string.tab_trips_short,
-        subtitleRes = R.string.trips_placeholder_subtitle
+        subtitleRes = R.string.trips_placeholder_subtitle,
+        iconRes = RoadbookIcon.Trips
     ),
     ACCOUNT(
         titleRes = R.string.tab_account,
         shortLabelRes = R.string.tab_account_short,
-        subtitleRes = R.string.account_placeholder_subtitle
+        subtitleRes = R.string.account_placeholder_subtitle,
+        iconRes = RoadbookIcon.Person
     )
 }
 
@@ -159,14 +168,17 @@ fun AppShell(
                         contentColor = MaterialTheme.colorScheme.onSurface
                     ) {
                         AppTab.entries.forEach { tab ->
+                            val selected = selectedTab == tab
                             NavigationBarItem(
-                                selected = selectedTab == tab,
+                                selected = selected,
                                 onClick = { selectedTab = tab },
                                 icon = {
-                                    Text(
-                                        text = stringResource(tab.shortLabelRes),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        modifier = Modifier.clearAndSetSemantics {}
+                                    Icon(
+                                        painter = painterResource(tab.iconRes),
+                                        contentDescription = stringResource(tab.shortLabelRes),
+                                        modifier = Modifier.clearAndSetSemantics {},
+                                        tint = if (selected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 },
                                 label = { Text(text = stringResource(tab.titleRes)) },

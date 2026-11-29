@@ -65,6 +65,7 @@ import com.dphonor.roadbook.feature.ble.BleMode
 import com.dphonor.roadbook.designsystem.components.actions.PrimaryActionCard
 import com.dphonor.roadbook.designsystem.components.actions.QuickAction
 import com.dphonor.roadbook.designsystem.components.actions.QuickActionGrid
+import com.dphonor.roadbook.designsystem.components.actions.RoadbookIcon
 import com.dphonor.roadbook.designsystem.components.actions.SectionHeader
 import com.dphonor.roadbook.designsystem.components.actions.StatusPill
 import com.dphonor.roadbook.designsystem.components.actions.StatusTone
@@ -627,22 +628,25 @@ private fun QuickActions(
 ) {
     val unlockLabel = stringResource(R.string.home_action_unlock)
     val lockLabel = stringResource(R.string.home_action_lock)
+    val lockedIcon = if (locked == true) RoadbookIcon.Unlock else RoadbookIcon.Lock
     val items = listOf(
         QuickAction(
             id = ACTION_LOCK,
             label = if (locked == true) unlockLabel else lockLabel,
-            enabled = locked != null
+            enabled = locked != null,
+            iconRes = lockedIcon
         ),
         QuickAction(
             id = ACTION_TRUNK,
-            label = if (trunkOpen == true) "关后备箱" else stringResource(R.string.home_action_trunk)
+            label = if (trunkOpen == true) "关后备箱" else stringResource(R.string.home_action_trunk),
+            iconRes = RoadbookIcon.Trunk
         ),
-        QuickAction(id = ACTION_FLASH, label = stringResource(R.string.home_action_flash)),
-        QuickAction(id = ACTION_WINDOWS, label = stringResource(R.string.home_action_windows)),
-        QuickAction(id = ACTION_AC, label = stringResource(R.string.home_action_ac)),
-        QuickAction(id = ACTION_FIND, label = stringResource(R.string.home_action_find)),
-        QuickAction(id = ACTION_START, label = "启动"),
-        QuickAction(id = ACTION_FLAMEOUT, label = "熄火"),
+        QuickAction(id = ACTION_FLASH, label = stringResource(R.string.home_action_flash), iconRes = RoadbookIcon.Bolt),
+        QuickAction(id = ACTION_WINDOWS, label = stringResource(R.string.home_action_windows), iconRes = RoadbookIcon.Windows),
+        QuickAction(id = ACTION_AC, label = stringResource(R.string.home_action_ac), iconRes = RoadbookIcon.Snow),
+        QuickAction(id = ACTION_FIND, label = stringResource(R.string.home_action_find), iconRes = RoadbookIcon.Pin),
+        QuickAction(id = ACTION_START, label = "启动", iconRes = RoadbookIcon.Power),
+        QuickAction(id = ACTION_FLAMEOUT, label = "熄火", iconRes = RoadbookIcon.Power),
     )
 
     Column(verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)) {
