@@ -17,11 +17,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -41,9 +44,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -86,6 +92,47 @@ private const val NOTICE_CLEAR_MS = 3_000L
 /** 悬浮操作台高度，用于给内容列预留底部空间，避免操作台遮挡最后一条内容。 */
 private val HomeDockHeight = 88.dp
 
+/** 滚动边缘渐隐条高度（skill §6、原型 .scroll-edge）：顶栏下缘与操作台上缘各一条。 */
+private val ScrollEdgeHeight = 32.dp
+
+/** 滚动位移超过此值后渐隐条完全显现（有内容压近玻璃边时才出现）。 */
+private val ScrollEdgeThreshold = 10.dp
+
+/**
+ * 滚动边缘渐隐条：页面底色 → 透明 的纵向渐变，24-32dp 高。
+ *
+ * 作用（skill §6 adaptivity、原型 .scroll-edge）：内容滚动靠近玻璃边时，先用一条渐隐条
+ * 把内容「溶入」页面底色，避免内容直接顶到玻璃边，强化悬浮层与内容的空间分离（§16 Spatiality）。
+ * 无内容压近时 alpha=0 不绘制，零开销。
+ *
+ * @param top true 为顶栏下缘（底色→透明，向下消隐）；false 为操作台上缘（透明→底色，向上消隐）。
+ */
+@Composable
+private fun ScrollEdgeFade(
+    scrollState: LazyListState,
+    top: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val bg = MaterialTheme.colorScheme.background
+    val scrolled = scrollState.firstVisibleItemScrollOffset > ScrollEdgeThreshold.value
+    val alpha = if (scrolled) 1f else 0f
+
+    Canvas(
+        modifier = modifier
+            .size(ScrollEdgeHeight)
+            .alpha(alpha)
+    ) {
+        val brush = Brush.verticalGradient(
+            colors = if (top) {
+                listOf(bg.copy(alpha = 0.6f), bg.copy(alpha = 0f))
+            } else {
+                listOf(bg.copy(alpha = 0f), bg.copy(alpha = 0.6f))
+            }
+        )
+        drawRect(brush = brush)
+    }
+}
+
 /**
  * Vehicle Home for the demo build.
  *
@@ -113,6 +160,8 @@ private fun HomeContent(
 ) {
     var localNotice by remember { mutableStateOf<String?>(null) }
     var confirmStart by remember { mutableStateOf<String?>(null) }
+    // 滚动状态：驱动顶栏下缘 / 操作台上缘的滚动边缘渐隐（skill §6 adaptivity、原型 .scroll-edge）
+    val scrollState = rememberLazyListState()
 
     LaunchedEffect(localNotice) {
         if (localNotice == null) return@LaunchedEffect
@@ -218,6 +267,7 @@ private fun HomeContent(
                 .fillMaxHeight()
                 .widthIn(max = RoadbookTheme.Size.contentMaxWidth)
                 .fillMaxWidth(),
+            state = scrollState,
             contentPadding = PaddingValues(
                 start = RoadbookTheme.Spacing.lg,
                 top = RoadbookTheme.Spacing.lg,
@@ -261,13 +311,36 @@ private fun HomeContent(
             item(key = "condition") { VehicleCondition(snapshot = snapshot) }
         }
 
-        // 悬浮操作台：Regular 档玻璃，悬浮于内容之上。与顶栏共同构成同屏两层玻璃预算。
+        // 滚动边缘渐隐（skill §6、原型 .scroll-edge）：顶栏下缘与操作台上缘各一条，
+        // 内容压近时显现，把内容溶入底色，避免直接顶到玻璃边，强化悬浮层与内容的空间分离。
+        ScrollEdgeFade(
+            scrollState = scrollState,
+            top = true,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .widthIn(max = RoadbookTheme.Size.contentMaxWidth)
+                .fillMaxWidth()
+                .padding(horizontal = RoadbookTheme.Spacing.lg)
+        )
+
+        // 悬浮操作台：Thick 档玻璃，悬浮于内容之上。与顶栏共同构成同屏两层玻璃预算。
         VehicleActionDock(
             snapshot = snapshot,
             onLock = { perform(ACTION_LOCK) },
             onClimate = { perform(ACTION_AC) },
             onFind = { perform(ACTION_FIND) },
             onMain = { perform(ACTION_LOCK) }
+        )
+
+        ScrollEdgeFade(
+            scrollState = scrollState,
+            top = false,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .widthIn(max = RoadbookTheme.Size.contentMaxWidth)
+                .fillMaxWidth()
+                .padding(horizontal = RoadbookTheme.Spacing.lg)
+                .padding(bottom = HomeDockHeight + RoadbookTheme.Spacing.lg)
         )
     }
 
@@ -312,9 +385,11 @@ private fun HomeContent(
 }
 
 /**
- * 首页悬浮操作台：Regular 档玻璃胶囊，承载最高频的遥控动作。
+ * 首页悬浮操作台：Thick 档玻璃胶囊，承载最高频的遥控动作。
  *
- * 玻璃纪律：这是首页唯一与顶栏并列的悬浮功能层，同屏玻璃层数控制在 2 层内。
+ * 玻璃纪律：操作台悬浮在可交互内容之上，用 Thick 档——可读性优先于透光（skill §5），
+ * 胶囊必须随时可见边界：填充 + 阴影 + 发丝描边三者齐备，避免与内容卡文字相撞（skill §16 Spatiality）。
+ * 这是首页唯一与顶栏并列的悬浮功能层，同屏玻璃层数控制在 2 层内。
  * 快捷动作用 Thin 档内嵌、主操作用品牌主色实色按钮，状态语义色不被玻璃白化。
  */
 @Composable
@@ -327,8 +402,13 @@ private fun BoxScope.VehicleActionDock(
 ) {
     val colors = MaterialTheme.colorScheme
     val locked = snapshot.locked.value
+    // 主按钮显示下一步动作，与 Hero 的 lockText 逻辑一致：已锁→解锁，未锁→落锁，未知→解锁
     val mainLabel = stringResource(
-        if (locked == true) R.string.home_action_unlock else R.string.home_action_lock
+        when (locked) {
+            true -> R.string.home_action_unlock
+            false -> R.string.home_action_lock_verb
+            null -> R.string.home_action_unlock
+        }
     )
 
     Box(
@@ -338,7 +418,7 @@ private fun BoxScope.VehicleActionDock(
             .padding(horizontal = RoadbookTheme.Spacing.lg)
             .padding(bottom = RoadbookTheme.Spacing.lg)
             .liquidGlass(
-                thickness = GlassThickness.Regular,
+                thickness = GlassThickness.Thick,
                 shape = RoundedCornerShape(GlassRadius.pill)
             )
             .height(HomeDockHeight)
@@ -350,10 +430,9 @@ private fun BoxScope.VehicleActionDock(
                 .height(HomeDockHeight - RoadbookTheme.Spacing.sm * 2),
             horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.xs)
         ) {
+            // 第一个 tile 固定「车门」，图标/语义随锁状态，与主按钮的下一步动作区分，避免文案重复
             DockAction(
-                label = stringResource(
-                    if (locked == true) R.string.home_action_unlock else R.string.home_action_lock
-                ),
+                label = stringResource(R.string.home_dock_door),
                 onClick = onLock
             )
             DockAction(
