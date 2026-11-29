@@ -30,7 +30,7 @@ import com.dphonor.roadbook.core.runtime.KeyValueStore
  */
 class GuardWatchdogJobService : JobService() {
 
-    private companion object {
+    companion object {
         const val TAG = "BydGuardJob"
         const val JOB_ID = 8801
         const val INTERVAL_MS = 15L * 60L * 1000L
@@ -39,22 +39,22 @@ class GuardWatchdogJobService : JobService() {
         const val NOTIF_CHANNEL_ID = "guard"
         const val KEY_AUTOSTART = "autostart"
         const val KEY_DK = "ble_dk_key"
-    }
 
-    /** 调度 15 分钟周期的看门狗任务（幂等：重复调用由 JobScheduler 合并）。 */
-    fun schedule(ctx: Context) {
-        try {
-            val js = ctx.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler ?: return
-            val job = JobInfo.Builder(
-                JOB_ID,
-                ComponentName(ctx, GuardWatchdogJobService::class.java),
-            )
-                .setPeriodic(INTERVAL_MS)
-                .setPersisted(true)
-                .build()
-            js.schedule(job)
-        } catch (t: Throwable) {
-            Log.w(TAG, "看门狗调度失败", t)
+        /** 调度 15 分钟周期的看门狗任务（幂等：重复调用由 JobScheduler 合并）。 */
+        fun schedule(ctx: Context) {
+            try {
+                val js = ctx.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler ?: return
+                val job = JobInfo.Builder(
+                    JOB_ID,
+                    ComponentName(ctx, GuardWatchdogJobService::class.java),
+                )
+                    .setPeriodic(INTERVAL_MS)
+                    .setPersisted(true)
+                    .build()
+                js.schedule(job)
+            } catch (t: Throwable) {
+                Log.w(TAG, "看门狗调度失败", t)
+            }
         }
     }
 
