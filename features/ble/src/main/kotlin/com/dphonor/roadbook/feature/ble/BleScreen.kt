@@ -57,7 +57,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
  * 自动动作配置通过 [BleLiveController] 下发给控制器。
  */
 @Composable
-fun BleScreen(controller: BleLiveController? = null) {
+fun BleScreen(controller: BleLiveController? = null, onLockConfirmed: ((Long) -> Unit)? = null) {
     var selectedScene by remember { mutableStateOf(BleScene.Approach) }
 
     androidx.compose.runtime.LaunchedEffect(Unit) { controller?.refreshKey() }
@@ -107,7 +107,7 @@ fun BleScreen(controller: BleLiveController? = null) {
             ) {
                 // 真实蓝牙直连卡片：唯一路径，无演示模式入口
                 if (controller != null) {
-                    BleLiveCard(controller = controller)
+                    BleLiveCard(controller = controller, onLockConfirmed = onLockConfirmed)
                 }
 
                 Column(

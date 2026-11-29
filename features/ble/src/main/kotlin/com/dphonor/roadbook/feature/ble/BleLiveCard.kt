@@ -47,9 +47,16 @@ import com.dphonor.roadbook.protocol.real.LegacyBleCoordinator
 
 /**
  * 真实 BLE 直连卡片：连接、钥匙导入、六个高频遥控动作与操作日志。
+ *
+ * @param onLockConfirmed 锁车链 Confirmed 后触发，传入动作下发时刻（毫秒），
+ *   供调用方做云端锁车复核；传 null 时跳过复核。
  */
 @Composable
-fun BleLiveCard(controller: BleLiveController, modifier: Modifier = Modifier) {
+fun BleLiveCard(
+    controller: BleLiveController,
+    modifier: Modifier = Modifier,
+    onLockConfirmed: ((Long) -> Unit)? = null,
+) {
     val ui by controller.ui.collectAsStateWithLifecycle()
     val boundMac by controller.boundMac.collectAsStateWithLifecycle()
     val rssiHistory by controller.rssiHistory.collectAsStateWithLifecycle()
@@ -182,7 +189,7 @@ fun BleLiveCard(controller: BleLiveController, modifier: Modifier = Modifier) {
             }
 
             OutlinedButton(
-                onClick = { controller.lockChain() },
+                onClick = { controller.lockChain(onLockConfirmed) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = RoadbookTheme.Size.touchMin)

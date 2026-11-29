@@ -337,11 +337,17 @@ class BleLiveController(context: Context) {
         }
     }
 
-    /** 锁车链：锁车 → 800ms → 关窗；任一步失败都会记录并保留已完成项。 */
-    fun lockChain() {
+    /**
+     * 锁车链：锁车 → 800ms → 关窗；任一步失败都会记录并保留已完成项。
+     *
+     * @param onLockConfirmed 锁车 Confirmed 后触发，传入动作下发时刻（毫秒），
+     *   供调用方（HomeScreen）做云端锁车复核；传 null 时跳过复核。
+     */
+    fun lockChain(onLockConfirmed: ((Long) -> Unit)? = null) {
         if (_busyAction.value != null) return
         scope.launch {
             _busyAction.value = "锁车链"
+            val actionAt = System.currentTimeMillis()
             try {
                 log("锁车链：锁车")
                 val lock = coordinator.execute(request(ActionId.LOCK))
@@ -354,6 +360,8 @@ class BleLiveController(context: Context) {
                 }
                 VehicleStateCache.setLocked(true)
                 log("锁车链：锁车已确认，关窗")
+                // 锁车已确认：触发复核（不阻塞关窗，复核在调用方协程里跑）。
+                onLockConfirmed?.invoke(actionAt)
                 delay(800)
                 val windows = coordinator.execute(request(ActionId.WINDOWS_CLOSE))
                 if (windows is CommandResult.Confirmed) {

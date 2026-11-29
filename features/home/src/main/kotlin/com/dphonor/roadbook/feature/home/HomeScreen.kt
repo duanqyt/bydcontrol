@@ -63,7 +63,10 @@ import com.dphonor.roadbook.core.state.VehicleStateCache
 import com.dphonor.roadbook.core.domain.ActionId
 import com.dphonor.roadbook.core.domain.CommandResult
 import com.dphonor.roadbook.core.model.VehicleSnapshot
+import com.dphonor.roadbook.core.runtime.ActionFeedback
+import com.dphonor.roadbook.core.runtime.LockReview
 import com.dphonor.roadbook.feature.ble.BleLiveController
+import com.dphonor.roadbook.feature.home.refresher.CloudLockReviewer
 import com.dphonor.roadbook.feature.home.refresher.VehicleStatusRefresher
 import com.dphonor.roadbook.designsystem.components.actions.PrimaryActionCard
 import com.dphonor.roadbook.designsystem.components.actions.QuickAction
@@ -147,6 +150,7 @@ private fun ScrollEdgeFade(
 fun HomeScreen(
     ble: BleLiveController? = null,
     onGoAuthorize: () -> Unit = {},
+    actionFeedback: ActionFeedback? = null,
 ) {
     val snapshot by VehicleStateCache.state.collectAsStateWithLifecycle()
     val refreshUi by VehicleStatusRefresher.ui.collectAsStateWithLifecycle()
@@ -157,6 +161,7 @@ fun HomeScreen(
         snapshot = snapshot,
         ble = ble,
         onGoAuthorize = onGoAuthorize,
+        actionFeedback = actionFeedback,
         fetching = refreshUi.fetching,
         statusError = refreshUi.statusError,
         onRefresh = {
@@ -172,6 +177,7 @@ private fun HomeContent(
     snapshot: VehicleSnapshot,
     ble: BleLiveController? = null,
     onGoAuthorize: () -> Unit = {},
+    actionFeedback: ActionFeedback? = null,
     fetching: Boolean = false,
     statusError: String? = null,
     onRefresh: () -> Unit = {},
@@ -181,6 +187,7 @@ private fun HomeContent(
     // 滚动状态：驱动顶栏下缘的滚动边缘渐隐（skill §6、原型 .scroll-edge）
     val scrollState = rememberLazyListState()
     val appContext = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(localNotice) {
         if (localNotice == null) return@LaunchedEffect
@@ -204,6 +211,8 @@ private fun HomeContent(
             when (id) {
                 ACTION_LOCK -> {
                     val unlock = snapshot.locked.value == true
+                    val action = if (unlock) LockReview.Action.UNLOCK else LockReview.Action.LOCK
+                    val actionAt = System.currentTimeMillis()
                     controller.run(
                         if (unlock) ActionId.UNLOCK else ActionId.LOCK,
                         if (unlock) "解锁" else "锁车",
@@ -211,7 +220,17 @@ private fun HomeContent(
                         when (result) {
                             is CommandResult.Confirmed -> {
                                 VehicleStateCache.setLocked(!unlock)
-                                localNotice = if (unlock) "已解锁" else "已锁车"
+                                // 锁车/解锁 Confirmed 后触发云端复核（阶段 3）：
+                                // 拉新鲜车况，三态文案，拒绝旧缓存报成功。
+                                scope.launch {
+                                    val reviewResult = CloudLockReviewer.review(
+                                        context = appContext,
+                                        action = action,
+                                        actionAt = actionAt,
+                                        feedback = actionFeedback,
+                                    )
+                                    localNotice = reviewResult.label
+                                }
                             }
                             is CommandResult.Failed ->
                                 localNotice = "失败：${result.error.userMessage}"

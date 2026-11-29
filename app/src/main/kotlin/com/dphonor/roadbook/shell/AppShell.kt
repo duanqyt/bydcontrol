@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -44,6 +45,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.dphonor.roadbook.R
+import com.dphonor.roadbook.core.runtime.LockReview
 import com.dphonor.roadbook.designsystem.components.actions.RoadbookIcon
 import com.dphonor.roadbook.designsystem.theme.GlassRadius
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
@@ -53,8 +55,11 @@ import com.dphonor.roadbook.feature.ble.BleControllerProvider
 import com.dphonor.roadbook.feature.ble.BleLiveController
 import com.dphonor.roadbook.feature.ble.BleScreen
 import com.dphonor.roadbook.feature.home.HomeScreen
+import com.dphonor.roadbook.feature.home.refresher.CloudLockReviewer
 import com.dphonor.roadbook.feature.settings.SettingsScreen
 import com.dphonor.roadbook.feature.trips.TripsScreen
+import com.dphonor.roadbook.runtime.AppRuntime
+import kotlinx.coroutines.launch
 
 /** 顶栏/底栏玻璃层的横向留白，对应 HTML 顶栏与操作台的 12px 内边距。 */
 private val GlassBarInset = 12.dp
@@ -110,9 +115,10 @@ fun AppShell(
     var settingsOpen by rememberSaveable { mutableStateOf(openSettings) }
     val appContext = LocalContext.current.applicationContext
     // 应用运行时装配：构造 TripRecorder/ActionFeedback，注入刷新器与行程页数据源（一次性）。
-    val appRuntime = remember { com.dphonor.roadbook.runtime.AppRuntime.get(appContext) }
+    val appRuntime = remember { AppRuntime.get(appContext) }
     val bleController = BleControllerProvider.get(appContext)
     val keyProvisioner = remember { KeyProvisioningController(appContext) }
+    val shellScope = rememberCoroutineScope()
 
     BackHandler(enabled = settingsOpen) {
         settingsOpen = false
@@ -205,8 +211,22 @@ fun AppShell(
                     AppTab.VEHICLE -> HomeScreen(
                         ble = bleController,
                         onGoAuthorize = { selectedTab = AppTab.ACCOUNT },
+                        actionFeedback = appRuntime.actionFeedback,
                     )
-                    AppTab.BLE -> BleScreen(controller = bleController)
+                    AppTab.BLE -> BleScreen(
+                        controller = bleController,
+                        onLockConfirmed = { actionAt ->
+                            // 锁车链 Confirmed 后触发云端复核（阶段 3），三态文案经 ActionFeedback 记录。
+                            shellScope.launch {
+                                CloudLockReviewer.review(
+                                    context = appContext,
+                                    action = LockReview.Action.LOCK,
+                                    actionAt = actionAt,
+                                    feedback = appRuntime.actionFeedback,
+                                )
+                            }
+                        },
+                    )
                     AppTab.TRIPS -> TripsScreen()
                     AppTab.ACCOUNT -> AccountScreen(
                         keyProvisioner = keyProvisioner,
