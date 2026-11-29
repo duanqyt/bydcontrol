@@ -83,6 +83,7 @@ import com.dphonor.roadbook.designsystem.components.gauge.RingGauge
 import com.dphonor.roadbook.designsystem.components.typography.NumberText
 import com.dphonor.roadbook.designsystem.theme.GlassRadius
 import com.dphonor.roadbook.designsystem.theme.GlassThickness
+import com.dphonor.roadbook.designsystem.theme.LocalGlassNight
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import com.dphonor.roadbook.feature.ble.BleLiveController
 import com.dphonor.roadbook.feature.ble.BleLiveUi
@@ -342,7 +343,7 @@ private fun HomeContent(
             state = scrollState,
             contentPadding = PaddingValues(
                 start = RoadbookTheme.Spacing.lg,
-                top = RoadbookTheme.Spacing.lg,
+                top = RoadbookTheme.Spacing.sm,
                 end = RoadbookTheme.Spacing.lg,
                 bottom = RoadbookTheme.Spacing.xxxl
             ),
@@ -629,7 +630,7 @@ private fun OnlinePill(online: Boolean?) {
     val contentColor = if (isOnline) colors.accent else colors.textMuted
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.widthIn(min = 120.dp, max = 160.dp),
         shape = RoundedCornerShape(GlassRadius.pill),
         color = containerColor,
         contentColor = contentColor,
@@ -637,8 +638,7 @@ private fun OnlinePill(online: Boolean?) {
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = RoadbookTheme.Spacing.lg, vertical = RoadbookTheme.Spacing.sm),
+                .padding(horizontal = RoadbookTheme.Spacing.md, vertical = RoadbookTheme.Spacing.sm),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
         ) {
@@ -727,7 +727,7 @@ private fun HeroCard(
         shape = RoundedCornerShape(GlassRadius.component),
         colors = CardDefaults.cardColors(containerColor = colors.surface.copy(alpha = 0f)),
         elevation = CardDefaults.cardElevation(defaultElevation = RoadbookTheme.Elevation.card),
-        border = BorderStroke(1.dp, colors.line)
+        border = null
     ) {
         Column(
             modifier = Modifier
@@ -853,6 +853,9 @@ private fun HeroQuadCell(
     known: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    // D3：浅色下大数字 weight 降为 700 减轻墨量过重；深色保持 800 维持对比。
+    val numberWeight = if (LocalGlassNight.current) androidx.compose.ui.text.font.FontWeight.ExtraBold
+    else androidx.compose.ui.text.font.FontWeight.Bold
     Column(modifier = modifier) {
         Text(
             text = label,
@@ -864,6 +867,7 @@ private fun HeroQuadCell(
             value = value,
             unit = unit,
             known = known,
+            numberWeight = numberWeight,
             numberSize = 24.sp,
             unitSize = 12.sp
         )
@@ -954,10 +958,11 @@ private fun ChannelSwitch(
                 .padding(start = RoadbookTheme.Spacing.sm),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            // D3：通道状态行弱化——textMuted + 11sp，贴近 Segmented 下缘 8dp。
             Text(
                 text = channelStatus,
-                style = MaterialTheme.typography.labelMedium,
-                color = statusColor
+                style = TextStyle(fontSize = 11.sp),
+                color = colors.textMuted
             )
         }
     }

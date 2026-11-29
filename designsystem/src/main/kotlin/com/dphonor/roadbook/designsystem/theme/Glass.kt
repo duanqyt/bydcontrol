@@ -93,10 +93,12 @@ val LightGlassTokens = mapOf(
         saturation = 1.4f,
         rimLightColor = Color(0xCCFFFFFF),      // 受光弧更亮，镜面高光
         innerHighlightColor = Color(0xB3FFFFFF), // 内衬高光描边
-        shadowAmbientColor = Color(0x1A15181D), // 环境阴影更淡、更散
-        shadowAmbientBlur = 26.dp,
-        shadowSpotColor = Color(0x3315181D),   // 聚光阴影更浓、更近
-        shadowSpotBlur = 14.dp
+        // D3 去画框：阴影色 alpha 下调，避免浅色下玻璃外缘形成灰厚框。
+        // ambient 弥散大气阴影压到 ~6%，spot 近场投影压到 ~12%，观感=浮而不飘。
+        shadowAmbientColor = Color(0x0F15181D), // 环境阴影更淡、更散
+        shadowAmbientBlur = 22.dp,
+        shadowSpotColor = Color(0x1F15181D),   // 聚光阴影更淡、更近
+        shadowSpotBlur = 11.dp
     ),
     GlassThickness.Regular to GlassTokens(
         baseColor = Color(0xFFFCFBF7),
@@ -111,10 +113,10 @@ val LightGlassTokens = mapOf(
         saturation = 1.4f,
         rimLightColor = Color(0xCCFFFFFF),
         innerHighlightColor = Color(0xB3FFFFFF),
-        shadowAmbientColor = Color(0x1A15181D),
-        shadowAmbientBlur = 36.dp,
-        shadowSpotColor = Color(0x3315181D),
-        shadowSpotBlur = 18.dp
+        shadowAmbientColor = Color(0x1015181D),
+        shadowAmbientBlur = 30.dp,
+        shadowSpotColor = Color(0x2215181D),
+        shadowSpotBlur = 13.dp
     ),
     GlassThickness.Thick to GlassTokens(
         baseColor = Color(0xFFFCFBF7),
@@ -129,10 +131,10 @@ val LightGlassTokens = mapOf(
         saturation = 1.4f,
         rimLightColor = Color(0xD9FFFFFF),
         innerHighlightColor = Color(0xBBFFFFFF),
-        shadowAmbientColor = Color(0x2615181D),
-        shadowAmbientBlur = 46.dp,
-        shadowSpotColor = Color(0x4A15181D),
-        shadowSpotBlur = 22.dp
+        shadowAmbientColor = Color(0x1415181D),
+        shadowAmbientBlur = 38.dp,
+        shadowSpotColor = Color(0x2815181D),
+        shadowSpotBlur = 15.dp
     )
 )
 
@@ -151,10 +153,10 @@ val DarkGlassTokens = mapOf(
         saturation = 1.4f,
         rimLightColor = Color(0x45FFFFFF),      // 夜间受光弧压低
         innerHighlightColor = Color(0x38FFFFFF),
-        shadowAmbientColor = Color(0x55000000), // 夜间环境阴影
-        shadowAmbientBlur = 26.dp,
-        shadowSpotColor = Color(0x99000000),
-        shadowSpotBlur = 14.dp
+        shadowAmbientColor = Color(0x38000000), // 夜间环境阴影
+        shadowAmbientBlur = 22.dp,
+        shadowSpotColor = Color(0x5A000000),
+        shadowSpotBlur = 11.dp
     ),
     GlassThickness.Regular to GlassTokens(
         baseColor = Color(0xFF1B222C),
@@ -169,10 +171,10 @@ val DarkGlassTokens = mapOf(
         saturation = 1.4f,
         rimLightColor = Color(0x45FFFFFF),
         innerHighlightColor = Color(0x38FFFFFF),
-        shadowAmbientColor = Color(0x55000000),
-        shadowAmbientBlur = 36.dp,
-        shadowSpotColor = Color(0x99000000),
-        shadowSpotBlur = 18.dp
+        shadowAmbientColor = Color(0x3C000000),
+        shadowAmbientBlur = 30.dp,
+        shadowSpotColor = Color(0x66000000),
+        shadowSpotBlur = 13.dp
     ),
     GlassThickness.Thick to GlassTokens(
         baseColor = Color(0xFF171D26),
@@ -187,10 +189,10 @@ val DarkGlassTokens = mapOf(
         saturation = 1.4f,
         rimLightColor = Color(0x50FFFFFF),
         innerHighlightColor = Color(0x40FFFFFF),
-        shadowAmbientColor = Color(0x66000000),
-        shadowAmbientBlur = 46.dp,
-        shadowSpotColor = Color(0xAA000000),
-        shadowSpotBlur = 22.dp
+        shadowAmbientColor = Color(0x45000000),
+        shadowAmbientBlur = 38.dp,
+        shadowSpotColor = Color(0x73000000),
+        shadowSpotBlur = 15.dp
     )
 )
 

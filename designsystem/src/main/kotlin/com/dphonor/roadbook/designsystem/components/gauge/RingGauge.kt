@@ -143,10 +143,11 @@ private fun DrawScope.drawRing(
     )
 
     // 弧端发光点：进度弧终点处小圆 + 外层低 alpha 光晕
+    // D3：光晕半径压到弧宽 1.2 倍（原 1.6 过大像红气球），alpha 减半；实心端点保持在弧宽内。
     val endAngle = startAngle + progressSweep
     val glowPoint = polarToOffset(center, arcRadius, endAngle)
-    val glowOuter = strokeWidthPx * 1.6f
-    drawCircle(color = accent.copy(alpha = 0.22f), radius = glowOuter, center = glowPoint)
+    val glowOuter = strokeWidthPx * 1.2f
+    drawCircle(color = accent.copy(alpha = 0.11f), radius = glowOuter, center = glowPoint)
     drawCircle(color = accent, radius = strokeWidthPx * 0.45f, center = glowPoint)
 }
 
