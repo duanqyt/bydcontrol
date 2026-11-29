@@ -608,12 +608,12 @@ private fun OperationLogCard(logs: List<BleLogEntry> = emptyList()) {
                     RealLogRow(entry = entry)
                 }
             } else {
-                DemoOperationLogs.forEachIndexed { index, entry ->
-                    if (index > 0) {
-                        HorizontalDivider(color = roadbookColors.line)
-                    }
-                    OperationLogRow(entry = entry)
-                }
+                Text(
+                    text = "暂无真实操作记录",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = roadbookColors.textMuted,
+                    modifier = Modifier.padding(vertical = RoadbookTheme.Spacing.md)
+                )
             }
         }
     }

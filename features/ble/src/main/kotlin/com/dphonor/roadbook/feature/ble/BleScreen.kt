@@ -391,16 +391,18 @@ private fun ApproachScene(
         GroupDivider()
         SwitchRow(
             title = stringResource(R.string.ble_cloud_only_title),
-            subtitle = stringResource(R.string.ble_cloud_only_subtitle),
-            checked = cloudOnly,
-            onCheckedChange = onCloudOnlyChange
+            subtitle = "云端通道未接入，暂不可用",
+            checked = false,
+            enabled = false,
+            onCheckedChange = {}
         )
         GroupDivider()
         SwitchRow(
             title = stringResource(R.string.ble_cloud_fallback_title),
-            subtitle = stringResource(R.string.ble_cloud_fallback_subtitle),
-            checked = cloudFallback,
-            onCheckedChange = onCloudFallbackChange
+            subtitle = "云端通道未接入，暂不可用",
+            checked = false,
+            enabled = false,
+            onCheckedChange = {}
         )
         GroupDivider()
         SwitchRow(
@@ -478,23 +480,26 @@ private fun PauseScene(
     BleSettingsGroup(modifier = modifier) {
         SwitchRow(
             title = stringResource(R.string.ble_pause_wifi_title),
-            subtitle = stringResource(R.string.ble_pause_wifi_subtitle),
-            checked = pauseWifi,
-            onCheckedChange = onPauseWifiChange
+            subtitle = "需 WiFi 状态接入后可用",
+            checked = false,
+            enabled = false,
+            onCheckedChange = {}
         )
         GroupDivider()
         SwitchRow(
             title = stringResource(R.string.ble_pause_time_title),
-            subtitle = stringResource(R.string.ble_pause_time_subtitle),
-            checked = pauseSchedule,
-            onCheckedChange = onPauseScheduleChange
+            subtitle = "定时控制未接入",
+            checked = false,
+            enabled = false,
+            onCheckedChange = {}
         )
         GroupDivider()
         SwitchRow(
             title = stringResource(R.string.ble_pause_charge_title),
-            subtitle = stringResource(R.string.ble_pause_charge_subtitle),
-            checked = pauseCharging,
-            onCheckedChange = onPauseChargingChange
+            subtitle = "需车辆充电状态接入后可用",
+            checked = false,
+            enabled = false,
+            onCheckedChange = {}
         )
         GroupDivider()
         Box(

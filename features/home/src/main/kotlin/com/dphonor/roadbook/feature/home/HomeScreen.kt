@@ -114,16 +114,7 @@ private fun HomeContent(
     val perform: (String) -> Unit = { id ->
         val controller = ble
         if (!real || controller == null) {
-            when (id) {
-                ACTION_LOCK -> DemoGarage.toggleLock()
-                ACTION_TRUNK -> DemoGarage.toggleTrunk()
-                ACTION_AC -> DemoGarage.toggleAc()
-                ACTION_FLASH -> localNotice = flashNotice
-                ACTION_WINDOWS -> localNotice = windowsNotice
-                ACTION_FIND -> localNotice = findNotice
-                ACTION_START -> localNotice = "演示：启动未接入"
-                ACTION_FLAMEOUT -> localNotice = "演示：熄火未接入"
-            }
+            localNotice = "请先在下方切到「真实」模式"
         } else {
             when (id) {
                 ACTION_LOCK -> {
@@ -751,7 +742,7 @@ private fun QuickActions(
 private fun ClimateCard(snapshot: VehicleSnapshot, onToggleAc: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val acState = snapshot.ac.value
-    val target = acState?.targetC ?: 24.0
+    val target = acState?.targetC
     val inside = acState?.insideC ?: snapshot.insideTempC.value
     val outside = acState?.outsideC ?: snapshot.outsideTempC.value
     val isOn = acState?.on == true
