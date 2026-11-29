@@ -28,16 +28,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import com.dphonor.roadbook.designsystem.components.glass.liquidGlass
+import com.dphonor.roadbook.designsystem.theme.GlassRadius
+import com.dphonor.roadbook.designsystem.theme.GlassThickness
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 
 /**
- * Roadbook modal bottom sheet with a wrapping title, an explicit text close
- * action and a scrollable content column.
+ * Roadbook modal bottom sheet，悬浮玻璃层（Thick 档）。
  *
- * Call this composable only while the sheet should be visible; dismissing via
- * the scrim, swipe or close button all route through [onClose]. The close
- * action keeps a 48dp touch target and the body stays scrollable at large font
- * scales and above the keyboard.
+ * 玻璃纪律：底部弹层是模态浮层，使用 Thick 档（可读性优先），配合遮罩分隔模态上下文
+ * （skill §5/§10）。弹层本身不与内容层玻璃堆叠——内容仍为实色。
+ *
+ * 调用此 composable 时弹层应可见；通过遮罩、滑动或关闭按钮关闭都走 [onClose]。
+ * 关闭操作保持 48dp 触摸目标，正文在大字号与键盘上方仍可滚动。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -46,6 +49,7 @@ fun BottomSheet(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     closeLabel: String = "关闭",
+    glass: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = RoadbookTheme.colors
@@ -53,13 +57,23 @@ fun BottomSheet(
 
     ModalBottomSheet(
         onDismissRequest = onClose,
-        modifier = modifier,
+        modifier = if (glass) {
+            modifier.liquidGlass(
+                thickness = GlassThickness.Thick,
+                shape = RoundedCornerShape(
+                    topStart = GlassRadius.surface,
+                    topEnd = GlassRadius.surface
+                )
+            )
+        } else {
+            modifier
+        },
         sheetState = sheetState,
         shape = RoundedCornerShape(
-            topStart = RoadbookTheme.Radius.xl,
-            topEnd = RoadbookTheme.Radius.xl
+            topStart = GlassRadius.surface,
+            topEnd = GlassRadius.surface
         ),
-        containerColor = colors.surface,
+        containerColor = if (glass) colors.surface.copy(alpha = 0f) else colors.surface,
         contentColor = colors.text,
         scrimColor = colors.overlay,
         dragHandle = {

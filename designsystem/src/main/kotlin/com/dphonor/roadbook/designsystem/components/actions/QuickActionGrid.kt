@@ -1,9 +1,6 @@
 package com.dphonor.roadbook.designsystem.components.actions
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -15,26 +12,35 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import com.dphonor.roadbook.designsystem.components.glass.liquidGlass
+import com.dphonor.roadbook.designsystem.theme.GlassRadius
+import com.dphonor.roadbook.designsystem.theme.GlassThickness
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 
 /**
  * Two-column shortcut grid. Tiles share the row height so wrapped labels keep
  * the grid aligned; callers keep the number of items small (the home surface
  * uses ten at most).
+ *
+ * 玻璃纪律：快捷操作属紧凑次级控件，用 Thin 档（最低模糊、最低填充），控制同屏玻璃成本。
  */
 @Composable
 fun QuickActionGrid(
     items: List<QuickAction>,
     onAction: (QuickAction) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    glass: Boolean = true
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -51,6 +57,7 @@ fun QuickActionGrid(
                     QuickActionTile(
                         action = action,
                         onAction = onAction,
+                        glass = glass,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
@@ -68,7 +75,8 @@ fun QuickActionGrid(
 private fun QuickActionTile(
     action: QuickAction,
     onAction: (QuickAction) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    glass: Boolean = true
 ) {
     val colors = MaterialTheme.colorScheme
     val roadbookColors = RoadbookTheme.colors
@@ -82,25 +90,30 @@ private fun QuickActionTile(
         action.danger -> colors.error
         else -> colors.onSurface
     }
-    val borderColor = when {
-        !action.enabled -> roadbookColors.line
-        action.danger -> colors.error.copy(alpha = 0.4f)
-        else -> roadbookColors.line
-    }
-    val markerColor = when {
-        !action.enabled -> roadbookColors.disabled
+    // 语义 tint：危险/禁用态让状态色在玻璃上不被中性底白化
+    val tint: Color? = when {
+        !action.enabled -> roadbookColors.lineStrong
         action.danger -> colors.error
-        else -> colors.primary
+        else -> null
     }
 
     Surface(
         onClick = { onAction(action) },
-        modifier = modifier,
+        modifier = if (glass) {
+            modifier.liquidGlass(
+                thickness = GlassThickness.Thin,
+                shape = RoundedCornerShape(GlassRadius.component),
+                tint = tint,
+                blur = false
+            )
+        } else {
+            modifier
+        },
         enabled = action.enabled,
-        shape = MaterialTheme.shapes.medium,
-        color = containerColor,
+        shape = RoundedCornerShape(GlassRadius.component),
+        color = if (glass) containerColor.copy(alpha = 0f) else containerColor,
         contentColor = contentColor,
-        border = BorderStroke(1.dp, borderColor)
+        border = null
     ) {
         Row(
             modifier = Modifier
@@ -113,25 +126,17 @@ private fun QuickActionTile(
                 .defaultMinSize(minHeight = RoadbookTheme.Size.touchMin),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier.size(RoadbookTheme.Size.iconMd),
-                contentAlignment = Alignment.Center
-            ) {
-                if (action.danger) {
-                    Text(
-                        text = "!",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = markerColor
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(RoadbookTheme.Spacing.sm)
-                            .background(markerColor, CircleShape)
-                    )
-                }
+            if (action.iconRes != 0) {
+                Icon(
+                    painter = painterResource(action.iconRes),
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(RoadbookTheme.Size.iconMd)
+                        .alpha(if (action.enabled) 1f else 0.45f),
+                    tint = contentColor
+                )
+                Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.sm))
             }
-            Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.sm))
             Text(
                 text = action.label,
                 modifier = Modifier.weight(1f),

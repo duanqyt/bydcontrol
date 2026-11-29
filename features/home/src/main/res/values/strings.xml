@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="home_demo_mode">本机数据 · 未连接车辆</string>
-    <string name="home_demo_caption">本机数据，不会控制实车</string>
+    <string name="home_online_online">在线</string>
+    <string name="home_online_offline">离线</string>
 
-    <string name="home_current_vehicle">当前车辆</string>
     <string name="home_unknown_vehicle">未绑定车辆</string>
     <string name="home_unknown_plate">暂无车牌</string>
     <string name="home_battery">电量</string>
@@ -17,15 +16,27 @@
     <string name="home_status_locked">已锁车</string>
     <string name="home_status_unlocked">已解锁</string>
     <string name="home_status_lock_unknown">锁车状态未知</string>
+    <string name="home_chip_lock">锁车</string>
+    <string name="home_chip_lock_locked">已锁</string>
+    <string name="home_chip_lock_unlocked">未锁</string>
     <string name="home_status_windows_closed">车窗已关</string>
     <string name="home_status_windows_open">车窗未关</string>
     <string name="home_status_windows_unknown">车窗状态未知</string>
+    <string name="home_chip_windows">车窗</string>
+    <string name="home_chip_windows_open">开</string>
+    <string name="home_chip_windows_closed">关</string>
     <string name="home_status_trunk_closed">尾门已关</string>
     <string name="home_status_trunk_open">尾门开启</string>
     <string name="home_status_trunk_unknown">尾门状态未知</string>
+    <string name="home_chip_trunk">尾门</string>
+    <string name="home_chip_trunk_open">开</string>
+    <string name="home_chip_trunk_closed">关</string>
     <string name="home_status_charging">充电中</string>
     <string name="home_status_not_charging">未充电</string>
     <string name="home_status_charging_unknown">充电状态未知</string>
+    <string name="home_chip_charging">充电</string>
+    <string name="home_chip_charging_on">充电中</string>
+    <string name="home_chip_charging_off">未充</string>
 
     <string name="home_primary_title_locked">车辆已锁定</string>
     <string name="home_primary_subtitle_locked">车门已上锁，轻触解锁</string>
@@ -35,6 +46,7 @@
     <string name="home_primary_subtitle_unknown">等待车辆状态同步</string>
     <string name="home_action_unlock">解锁</string>
     <string name="home_action_lock">锁车</string>
+    <string name="home_action_lock_verb">落锁</string>
     <string name="home_action_unavailable">暂不可用</string>
 
     <string name="home_quick_section">常用操作</string>
@@ -43,6 +55,7 @@
     <string name="home_action_windows">车窗</string>
     <string name="home_action_ac">空调</string>
     <string name="home_action_find">寻车</string>
+    <string name="home_dock_door">车门</string>
 
     <string name="home_climate_title">空调</string>
     <string name="home_climate_running">运行中 · 设定 %1$s℃</string>

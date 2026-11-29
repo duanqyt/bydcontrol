@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="account_demo_notice">本机数据 · 未连接云端账号</string>
     <string name="account_page_title">账户</string>
 
     <string name="account_key_section">车辆钥匙</string>
@@ -28,16 +27,6 @@
     <string name="account_scan_step_2">扫描二维码，核对车辆 VIN。</string>
     <string name="account_scan_step_3">确认后钥匙自动写入本机。</string>
     <string name="account_close">关闭</string>
-
-    <string name="account_login_section">账号</string>
-    <string name="account_login_note">账号与 PIN 仅保存在本机，不连接服务器。</string>
-    <string name="account_identifier_label">手机号/邮箱</string>
-    <string name="account_identifier_placeholder">输入手机号或邮箱</string>
-    <string name="account_password_label">密码</string>
-    <string name="account_password_placeholder">输入密码</string>
-    <string name="account_pin_label">6 位 PIN</string>
-    <string name="account_pin_placeholder">输入 6 位数字</string>
-    <string name="account_check_key">检查钥匙状态</string>
 
     <string name="account_log_section">操作日志</string>
     <string name="account_log_note">本机操作记录</string>

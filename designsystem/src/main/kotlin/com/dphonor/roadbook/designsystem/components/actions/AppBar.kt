@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -16,28 +16,44 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
+import com.dphonor.roadbook.designsystem.components.glass.liquidGlass
+import com.dphonor.roadbook.designsystem.theme.GlassRadius
+import com.dphonor.roadbook.designsystem.theme.GlassThickness
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 
 /**
- * Roadbook top bar. Text actions replace an icon dependency: "返回" appears
- * only when [back] is supplied, and "设置" is always available on the right.
- * The title wraps, so a long vehicle or page name increases bar height instead
- * of truncating.
+ * Roadbook top bar，悬浮玻璃层（Regular 档）。
+ *
+ * 文本操作替代图标依赖：「返回」仅在提供 [back] 时出现，右侧恒有「设置」。
+ * 标题允许换行，长车名/页名增加栏高而不是截断。
+ *
+ * 玻璃纪律：顶栏属悬浮功能层（skill §10 默认分类），使用 Regular 档玻璃；
+ * 底部分隔线移除，改由玻璃自身的发丝描边承担边缘分离，避免玻璃上叠分隔线。
  */
 @Composable
 fun AppBar(
     title: String,
     onSettings: () -> Unit,
     back: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    glass: Boolean = true
 ) {
     val colors = MaterialTheme.colorScheme
 
     Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = colors.surface,
-        contentColor = colors.onSurface
+        modifier = if (glass) {
+            modifier
+                .fillMaxWidth()
+                .liquidGlass(
+                    thickness = GlassThickness.Regular,
+                    shape = RoundedCornerShape(GlassRadius.component)
+                )
+        } else {
+            modifier.fillMaxWidth()
+        },
+        color = if (glass) colors.surface.copy(alpha = 0f) else colors.surface,
+        contentColor = colors.onSurface,
+        border = null
     ) {
         Column {
             Row(
@@ -67,10 +83,6 @@ fun AppBar(
                     onClick = onSettings
                 )
             }
-            HorizontalDivider(
-                thickness = 1.dp,
-                color = colors.outlineVariant
-            )
         }
     }
 }

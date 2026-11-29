@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -27,7 +26,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -49,9 +47,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -60,8 +55,6 @@ import com.dphonor.roadbook.designsystem.components.actions.StatusPill
 import com.dphonor.roadbook.designsystem.components.actions.StatusTone
 import com.dphonor.roadbook.designsystem.components.actions.ValueTile
 import com.dphonor.roadbook.designsystem.components.feedback.BottomSheet
-import com.dphonor.roadbook.designsystem.components.feedback.ResultRibbon
-import com.dphonor.roadbook.designsystem.components.feedback.ResultRibbonTone
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import com.dphonor.roadbook.designsystem.theme.RoadbookTypeScale
 import com.dphonor.roadbook.feature.ble.BleLiveController
@@ -73,9 +66,10 @@ private const val QrQuietModules = 2
 private const val QrExpireMillis = 110_000L
 
 /**
- * Account destination: real key status and credential test fields. Key state
- * comes from [KeyProvisioningController]; the login card only reports whether
- * a key is provisioned on this device.
+ * Account destination: real key status.
+ *
+ * Key state comes from [KeyProvisioningController]; the page reports whether a
+ * key is provisioned on this device and lists real BLE operation logs.
  */
 @Composable
 fun AccountScreen(
@@ -85,10 +79,6 @@ fun AccountScreen(
     var keyAuthorized by rememberSaveable { mutableStateOf(false) }
     var showScanSheet by rememberSaveable { mutableStateOf(false) }
     var showRemoveDialog by rememberSaveable { mutableStateOf(false) }
-    var accountId by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var pin by remember { mutableStateOf("") }
-    var keyCheckRequested by rememberSaveable { mutableStateOf(false) }
 
     val keyUi = keyProvisioner?.ui?.collectAsStateWithLifecycle()?.value
     val bleUi = ble?.ui?.collectAsStateWithLifecycle()?.value
@@ -104,23 +94,11 @@ fun AccountScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         AccountContent(
             keyAuthorized = keyAuthorized,
-            keyCheckRequested = keyCheckRequested,
             keyMasked = keyUi?.keyMasked.orEmpty(),
             boundMac = keyUi?.boundMac.orEmpty(),
             logs = bleUi?.log.orEmpty(),
-            accountId = accountId,
-            onAccountIdChange = { accountId = it },
-            password = password,
-            onPasswordChange = { password = it },
-            pin = pin,
-            onPinChange = { candidate ->
-                if (candidate.length <= 6 && candidate.all(Char::isDigit)) {
-                    pin = candidate
-                }
-            },
             onScanKey = { showScanSheet = true },
-            onRemoveKey = { showRemoveDialog = true },
-            onCheckKey = { keyCheckRequested = true }
+            onRemoveKey = { showRemoveDialog = true }
         )
 
         if (showScanSheet) {
@@ -153,19 +131,11 @@ fun AccountScreen(
 @Composable
 private fun AccountContent(
     keyAuthorized: Boolean,
-    keyCheckRequested: Boolean,
     keyMasked: String,
     boundMac: String,
     logs: List<BleLogEntry>,
-    accountId: String,
-    onAccountIdChange: (String) -> Unit,
-    password: String,
-    onPasswordChange: (String) -> Unit,
-    pin: String,
-    onPinChange: (String) -> Unit,
     onScanKey: () -> Unit,
-    onRemoveKey: () -> Unit,
-    onCheckKey: () -> Unit
+    onRemoveKey: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
 
@@ -197,18 +167,6 @@ private fun AccountContent(
                     onScanKey = onScanKey,
                     onRemoveKey = onRemoveKey
                 )
-                AccountLoginCard(
-                    accountId = accountId,
-                    onAccountIdChange = onAccountIdChange,
-                    password = password,
-                    onPasswordChange = onPasswordChange,
-                    pin = pin,
-                    onPinChange = onPinChange,
-                    keyAuthorized = keyAuthorized,
-                    keyCheckRequested = keyCheckRequested,
-                    keyMasked = keyMasked,
-                    onCheckKey = onCheckKey
-                )
                 OperationLogCard(logs = logs)
             }
         }
@@ -219,18 +177,12 @@ private fun AccountContent(
 private fun AccountHeader() {
     val colors = MaterialTheme.colorScheme
 
-    Column(verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)) {
-        StatusPill(
-            text = stringResource(R.string.account_demo_notice),
-            tone = StatusTone.Warning
-        )
-        Text(
-            text = stringResource(R.string.account_page_title),
-            modifier = Modifier.semantics { heading() },
-            style = MaterialTheme.typography.displayMedium,
-            color = colors.onBackground
-        )
-    }
+    Text(
+        text = stringResource(R.string.account_page_title),
+        modifier = Modifier.semantics { heading() },
+        style = MaterialTheme.typography.displayMedium,
+        color = colors.onBackground
+    )
 }
 
 @Composable
@@ -328,89 +280,6 @@ private fun AccountKeyCard(
             Text(
                 text = stringResource(R.string.account_key_remove),
                 style = MaterialTheme.typography.labelLarge
-            )
-        }
-    }
-}
-
-@Composable
-private fun AccountLoginCard(
-    accountId: String,
-    onAccountIdChange: (String) -> Unit,
-    password: String,
-    onPasswordChange: (String) -> Unit,
-    pin: String,
-    onPinChange: (String) -> Unit,
-    keyAuthorized: Boolean,
-    keyCheckRequested: Boolean,
-    keyMasked: String,
-    onCheckKey: () -> Unit
-) {
-    val colors = MaterialTheme.colorScheme
-
-    AccountCard {
-        SectionHeader(title = stringResource(R.string.account_login_section))
-        Text(
-            text = stringResource(R.string.account_login_note),
-            style = MaterialTheme.typography.bodySmall,
-            color = RoadbookTheme.colors.textMuted
-        )
-        OutlinedTextField(
-            value = accountId,
-            onValueChange = onAccountIdChange,
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text(stringResource(R.string.account_identifier_label)) },
-            placeholder = { Text(stringResource(R.string.account_identifier_placeholder)) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Email,
-                imeAction = ImeAction.Next
-            )
-        )
-        OutlinedTextField(
-            value = password,
-            onValueChange = onPasswordChange,
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text(stringResource(R.string.account_password_label)) },
-            placeholder = { Text(stringResource(R.string.account_password_placeholder)) },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Password,
-                imeAction = ImeAction.Next
-            )
-        )
-        OutlinedTextField(
-            value = pin,
-            onValueChange = onPinChange,
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text(stringResource(R.string.account_pin_label)) },
-            placeholder = { Text(stringResource(R.string.account_pin_placeholder)) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.NumberPassword,
-                imeAction = ImeAction.Done
-            )
-        )
-        OutlinedButton(
-            onClick = onCheckKey,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = RoadbookTheme.Size.touchMin)
-        ) {
-            Text(
-                text = stringResource(R.string.account_check_key),
-                style = MaterialTheme.typography.labelLarge
-            )
-        }
-        if (keyCheckRequested) {
-            ResultRibbon(
-                text = if (keyAuthorized) {
-                    "钥匙已授权${if (keyMasked.isNotBlank()) " · DK $keyMasked" else ""}"
-                } else {
-                    "未授权 · 请先「扫码授权钥匙」"
-                },
-                tone = if (keyAuthorized) ResultRibbonTone.Success else ResultRibbonTone.Warning
             )
         }
     }

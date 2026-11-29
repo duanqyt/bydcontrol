@@ -1,6 +1,5 @@
 package com.dphonor.roadbook.designsystem.components.actions
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,14 +22,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.dphonor.roadbook.designsystem.components.glass.liquidGlass
+import com.dphonor.roadbook.designsystem.theme.GlassRadius
+import com.dphonor.roadbook.designsystem.theme.GlassThickness
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 
 /**
- * The single, strongest action on a screen.
+ * The single, strongest action on a screen，玻璃化（Thick 档）。
  *
- * The whole card is the touch target. [loading] keeps the card readable while
- * disabling the click and replacing the affordance with a progress indicator;
- * [enabled] false switches every child to the disabled token palette.
+ * 整张卡片即点击目标。[loading] 在禁用点击时保持可读并以进度指示替代提示；
+ * [enabled] 为 false 时全部子项切换到禁用 token 调色板。
+ *
+ * 玻璃纪律：主操作是页面最强动作，用 Thick 档保证标题/副标题对比度优先；
+ * 左侧强调条与操作文字保留主色，玻璃不被中性底抹平，符合「仅主操作着色」原则。
  */
 @Composable
 fun PrimaryActionCard(
@@ -40,7 +44,8 @@ fun PrimaryActionCard(
     enabled: Boolean = true,
     loading: Boolean = false,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    glass: Boolean = true
 ) {
     val colors = MaterialTheme.colorScheme
     val roadbookColors = RoadbookTheme.colors
@@ -52,13 +57,24 @@ fun PrimaryActionCard(
 
     Card(
         onClick = onClick,
-        modifier = modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = RoadbookTheme.Size.touchMin),
+        modifier = if (glass) {
+            modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = RoadbookTheme.Size.touchMin)
+                .liquidGlass(
+                    thickness = GlassThickness.Thick,
+                    shape = RoundedCornerShape(GlassRadius.surface),
+                    blur = false
+                )
+        } else {
+            modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = RoadbookTheme.Size.touchMin)
+        },
         enabled = clickable,
-        shape = MaterialTheme.shapes.medium,
+        shape = RoundedCornerShape(GlassRadius.surface),
         colors = CardDefaults.cardColors(
-            containerColor = colors.surface,
+            containerColor = if (glass) colors.surface.copy(alpha = 0f) else colors.surface,
             contentColor = colors.onSurface,
             disabledContainerColor = if (loading && enabled) {
                 colors.surface
@@ -74,14 +90,7 @@ fun PrimaryActionCard(
         elevation = CardDefaults.cardElevation(
             defaultElevation = if (enabled) RoadbookTheme.Elevation.card else RoadbookTheme.Elevation.none
         ),
-        border = BorderStroke(
-            width = 1.dp,
-            color = when {
-                loading && enabled -> colors.primary.copy(alpha = 0.55f)
-                enabled -> colors.primary.copy(alpha = 0.45f)
-                else -> roadbookColors.line
-            }
-        )
+        border = null
     ) {
         Row(
             modifier = Modifier
@@ -138,7 +147,7 @@ fun PrimaryActionCard(
                 )
                 Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.xs))
                 Text(
-                    text = "\u203A",
+                    text = "›",
                     style = MaterialTheme.typography.titleLarge,
                     color = actionColor
                 )

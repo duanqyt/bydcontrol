@@ -21,23 +21,42 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.dphonor.roadbook.designsystem.components.glass.liquidGlass
+import com.dphonor.roadbook.designsystem.theme.GlassRadius
+import com.dphonor.roadbook.designsystem.theme.GlassThickness
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 
 /**
  * Section label with a short route-blue marker and an optional trailing
  * action. Both the title and the action label wrap instead of truncating.
+ *
+ * 玻璃纪律：分节标题位于滚动内容区，采用静态玻璃变体（Thin 档，blur=false）——
+ * 保留半透明底 + 高光 + 发丝描边，但不做逐帧模糊，零滚动开销（skill §11）。
  */
 @Composable
 fun SectionHeader(
     title: String,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    glass: Boolean = true
 ) {
     Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = RoadbookTheme.Spacing.xs),
+        modifier = if (glass) {
+            modifier
+                .fillMaxWidth()
+                .padding(vertical = RoadbookTheme.Spacing.xs)
+                .liquidGlass(
+                    thickness = GlassThickness.Thin,
+                    shape = RoundedCornerShape(GlassRadius.control),
+                    blur = false
+                )
+                .padding(vertical = RoadbookTheme.Spacing.xs)
+        } else {
+            modifier
+                .fillMaxWidth()
+                .padding(vertical = RoadbookTheme.Spacing.xs)
+        },
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(

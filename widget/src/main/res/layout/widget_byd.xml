@@ -1,10 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  桌面组件玻璃近似：RemoteViews 不支持 RenderEffect 背景模糊，
+  因此用「半透明圆角底 + 高光描边」近似玻璃观感，不做过度设计（skill §14 降级基线）。
+-->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
     android:padding="12dp"
-    android:background="#F2121418">
+    android:background="@drawable/widget_glass_bg"
+    android:elevation="8dp">
 
     <TextView
         android:id="@+id/widget_title"
@@ -28,14 +33,16 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal">
+        android:orientation="horizontal"
+        android:padding="4dp"
+        android:background="#22FFFFFF">
 
         <Button
             android:id="@+id/widget_unlock"
             android:layout_width="0dp"
             android:layout_height="44dp"
             android:layout_weight="1"
-            android:background="#22FFFFFF"
+            android:background="#33FFFFFF"
             android:text="@string/widget_unlock"
             android:textColor="#FFFFFFFF"
             android:textSize="12sp" />
@@ -45,7 +52,7 @@
             android:layout_width="0dp"
             android:layout_height="44dp"
             android:layout_weight="1"
-            android:background="#22FFFFFF"
+            android:background="#33FFFFFF"
             android:text="@string/widget_lock"
             android:textColor="#FFFFFFFF"
             android:textSize="12sp" />
@@ -55,7 +62,7 @@
             android:layout_width="0dp"
             android:layout_height="44dp"
             android:layout_weight="1"
-            android:background="#22FFFFFF"
+            android:background="#33FFFFFF"
             android:text="@string/widget_flash"
             android:textColor="#FFFFFFFF"
             android:textSize="12sp" />
@@ -65,7 +72,7 @@
             android:layout_width="0dp"
             android:layout_height="44dp"
             android:layout_weight="1"
-            android:background="#22FFFFFF"
+            android:background="#33FFFFFF"
             android:text="@string/widget_find"
             android:textColor="#FFFFFFFF"
             android:textSize="12sp" />

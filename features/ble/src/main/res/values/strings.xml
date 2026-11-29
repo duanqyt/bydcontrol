@@ -1,9 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="ble_demo_banner">本机数据 · 自动动作未接入</string>
-
     <string name="ble_status_title">蓝牙连接</string>
-    <string name="ble_status_demo_disconnected">本机数据 / 未连接</string>
     <string name="ble_signal_label">信号</string>
     <string name="ble_signal_unknown">--</string>
     <string name="ble_decision_label">判定</string>
@@ -53,11 +50,7 @@
     <string name="ble_temp_park_action">临时下车</string>
     <string name="ble_temp_park_notice">临时下车：自动动作未接入</string>
 
-    <string name="ble_mode_section">车控通道</string>
-    <string name="ble_mode_demo">本机</string>
-    <string name="ble_mode_real">真实</string>
     <string name="ble_real_title">真实 BLE 直连</string>
-    <string name="ble_real_banner">真实模式 · 手机直连车辆</string>
     <string name="ble_key_none">未导入车钥匙，导入后才能连接</string>
     <string name="ble_key_ready">钥匙 %1$s · keyNo %2$s</string>
     <string name="ble_action_connect">连接车辆</string>

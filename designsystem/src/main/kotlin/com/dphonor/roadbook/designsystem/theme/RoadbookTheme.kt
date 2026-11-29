@@ -9,7 +9,7 @@ import androidx.compose.ui.unit.dp
 
 /**
  * Roadbook theme: light/dark Material3 color scheme, Roadbook typography and
- * shapes. Dynamic color is intentionally not used, so the brand route blue and
+ * shapes. Dynamic color is intentionally not used, so the BYD brand red and
  * the warm paper / graphite palette stay intact on every device.
  */
 @Composable
@@ -19,8 +19,13 @@ fun RoadbookTheme(
 ) {
     val colorScheme = if (darkTheme) DarkRoadbookColorScheme else LightRoadbookColorScheme
     val roadbookColors = if (darkTheme) DarkRoadbookColors else LightRoadbookColors
+    val glassTokens = if (darkTheme) DarkGlassTokens else LightGlassTokens
 
-    CompositionLocalProvider(LocalRoadbookColors provides roadbookColors) {
+    CompositionLocalProvider(
+        LocalRoadbookColors provides roadbookColors,
+        LocalGlassTokens provides glassTokens,
+        LocalGlassNight provides darkTheme
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = RoadbookTypography,
