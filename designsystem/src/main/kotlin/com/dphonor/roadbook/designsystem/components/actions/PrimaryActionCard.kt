@@ -1,5 +1,6 @@
 package com.dphonor.roadbook.designsystem.components.actions
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -91,10 +92,8 @@ fun PrimaryActionCard(
                 roadbookColors.disabled
             }
         ),
-        elevation = CardDefaults.cardElevation(
-            defaultElevation = if (enabled) RoadbookTheme.Elevation.card else RoadbookTheme.Elevation.none
-        ),
-        border = null
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = if (glass) null else BorderStroke(1.dp, colors.outlineVariant)
     ) {
         Row(
             modifier = Modifier

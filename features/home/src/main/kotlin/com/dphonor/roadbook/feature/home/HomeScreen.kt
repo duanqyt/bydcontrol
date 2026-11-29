@@ -725,9 +725,9 @@ private fun HeroCard(
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(GlassRadius.component),
-        colors = CardDefaults.cardColors(containerColor = colors.surface.copy(alpha = 0f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = RoadbookTheme.Elevation.card),
-        border = null
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(1.dp, colors.line)
     ) {
         Column(
             modifier = Modifier
@@ -905,6 +905,7 @@ private fun PrimaryVehicleAction(snapshot: VehicleSnapshot, onClick: () -> Unit)
         subtitle = stringResource(subtitleRes),
         actionLabel = stringResource(actionRes),
         enabled = locked != null,
+        glass = false,
         onClick = onClick
     )
 }
