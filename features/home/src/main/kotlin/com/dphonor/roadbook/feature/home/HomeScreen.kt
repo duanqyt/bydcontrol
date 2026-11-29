@@ -94,6 +94,7 @@ private const val ACTION_AC = "ac"
 private const val ACTION_FIND = "find"
 private const val ACTION_START = "start"
 private const val ACTION_FLAMEOUT = "flameout"
+private const val ACTION_VENT = "vent"
 private const val NOTICE_CLEAR_MS = 3_000L
 
 /** 滚动边缘渐隐条高度（skill §6、原型 .scroll-edge）：顶栏下缘一条。 */
@@ -183,7 +184,8 @@ private fun HomeContent(
     onRefresh: () -> Unit = {},
 ) {
     var localNotice by remember { mutableStateOf<String?>(null) }
-    var confirmStart by remember { mutableStateOf<String?>(null) }
+    // 二次确认目标：start=启动、flameout=熄火、windows=关车窗、trunk=开关后备箱、vent=透气
+    var confirmAction by remember { mutableStateOf<String?>(null) }
     // 滚动状态：驱动顶栏下缘的滚动边缘渐隐（skill §6、原型 .scroll-edge）
     val scrollState = rememberLazyListState()
     val appContext = LocalContext.current.applicationContext
@@ -202,6 +204,14 @@ private fun HomeContent(
 
     // 未授权时显示「去授权」引导条，点击跳账户页扫码
     val showAuthorize = statusError == VehicleStatusRefresher.ERR_NOT_AUTHORIZED
+
+    // 预先在组合期解析文案，避免在非 @Composable 回调里调 stringResource
+    val textAcOff = stringResource(R.string.home_notice_ac_off)
+    val textVentBleHint = stringResource(R.string.home_notice_vent_ble_hint)
+    val textVentDispatched = stringResource(R.string.home_notice_vent_dispatched)
+    val textStartConfirmed = stringResource(R.string.home_notice_start_confirmed)
+    val textStopDispatched = stringResource(R.string.home_notice_stop_dispatched)
+    val textWindowsClosed = stringResource(R.string.home_notice_windows_closed)
 
     val perform: (String) -> Unit = { id ->
         val controller = ble
@@ -238,23 +248,7 @@ private fun HomeContent(
                         }
                     }
                 }
-                ACTION_TRUNK -> {
-                    val open = snapshot.trunkOpen.value == true
-                    controller.run(
-                        if (open) ActionId.TRUNK_CLOSE else ActionId.TRUNK_OPEN,
-                        if (open) "关后备箱" else "开后备箱",
-                    ) { result ->
-                        when (result) {
-                            is CommandResult.Confirmed -> {
-                                VehicleStateCache.setTrunk(!open)
-                                localNotice = if (open) "后备箱已关" else "后备箱已开"
-                            }
-                            is CommandResult.Failed ->
-                                localNotice = "失败：${result.error.userMessage}"
-                            else -> Unit
-                        }
-                    }
-                }
+                ACTION_TRUNK -> confirmAction = "trunk"
                 ACTION_AC -> {
                     val turnOff = snapshot.ac.value?.on == true
                     controller.run(
@@ -264,7 +258,7 @@ private fun HomeContent(
                         when (result) {
                             is CommandResult.Confirmed -> {
                                 VehicleStateCache.setAc(!turnOff)
-                                localNotice = if (turnOff) "空调已关" else "空调已开"
+                                localNotice = if (turnOff) textAcOff else "空调已开"
                             }
                             is CommandResult.Failed ->
                                 localNotice = "失败：${result.error.userMessage}"
@@ -279,16 +273,7 @@ private fun HomeContent(
                         "闪灯已下发"
                     }
                 }
-                ACTION_WINDOWS -> controller.run(ActionId.WINDOWS_CLOSE, "关车窗") { result ->
-                    when (result) {
-                        is CommandResult.Confirmed -> {
-                            VehicleStateCache.setWindowsClosed()
-                            localNotice = "车窗已关"
-                        }
-                        is CommandResult.Failed -> localNotice = "失败：${result.error.userMessage}"
-                        else -> Unit
-                    }
-                }
+                ACTION_WINDOWS -> confirmAction = "windows"
                 ACTION_FIND -> controller.run(ActionId.FIND, "寻车") { result ->
                     localNotice = if (result is CommandResult.Failed) {
                         "失败：${result.error.userMessage}"
@@ -296,8 +281,23 @@ private fun HomeContent(
                         "寻车已下发"
                     }
                 }
-                ACTION_START -> confirmStart = "start"
-                ACTION_FLAMEOUT -> confirmStart = "flameout"
+                ACTION_START -> confirmAction = "start"
+                ACTION_FLAMEOUT -> confirmAction = "flameout"
+                ACTION_VENT -> {
+                    // 透气：BLE 通道无回执，仅「已下发」；BLE 模式下提示切云端（qinl VehicleScreen.kt:528-532）
+                    val isBleMode = controller.mode.value == com.dphonor.roadbook.feature.ble.BleMode.DEMO
+                    if (isBleMode) {
+                        localNotice = textVentBleHint
+                    } else {
+                        controller.run(ActionId.WINDOWS_VENT, "透气") { result ->
+                            localNotice = if (result is CommandResult.Failed) {
+                                "失败：${result.error.userMessage}"
+                            } else {
+                                textVentDispatched
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -375,40 +375,86 @@ private fun HomeContent(
         )
     }
 
-    confirmStart?.let { kind ->
-        val isStart = kind == "start"
+    confirmAction?.let { kind ->
+        val titleText = when (kind) {
+            "start" -> stringResource(R.string.home_confirm_start_title)
+            "flameout" -> stringResource(R.string.home_confirm_stop_title)
+            "windows" -> stringResource(R.string.home_confirm_windows_title)
+            "trunk" -> stringResource(R.string.home_confirm_trunk_title)
+            else -> stringResource(R.string.home_confirm_default_title)
+        }
+        val bodyText = when (kind) {
+            "start" -> stringResource(R.string.home_confirm_start_body)
+            "flameout" -> stringResource(R.string.home_confirm_stop_body)
+            "windows" -> stringResource(R.string.home_confirm_windows_body)
+            "trunk" -> {
+                val open = snapshot.trunkOpen.value == true
+                if (open) stringResource(R.string.home_confirm_trunk_close_body)
+                else stringResource(R.string.home_confirm_trunk_open_body)
+            }
+            else -> ""
+        }
         androidx.compose.material3.AlertDialog(
-            onDismissRequest = { confirmStart = null },
-            title = { Text(if (isStart) "启动车辆？" else "熄火？") },
-            text = {
-                Text(
-                    if (isStart) {
-                        "会真实下发启动指令。请确认车辆处于 P 挡、周围安全。"
-                    } else {
-                        "会真实下发熄火指令，车辆将下电。"
-                    }
-                )
-            },
+            onDismissRequest = { confirmAction = null },
+            title = { Text(titleText) },
+            text = { Text(bodyText) },
             confirmButton = {
                 androidx.compose.material3.TextButton(
                     onClick = {
-                        confirmStart = null
-                        ble?.run(
-                            if (isStart) ActionId.ENGINE_START else ActionId.ENGINE_STOP,
-                            if (isStart) "启动" else "熄火",
-                        ) { result ->
-                            localNotice = when (result) {
-                                is CommandResult.Confirmed -> if (isStart) "已启动" else "已熄火"
-                                is CommandResult.Failed -> "失败：${result.error.userMessage}"
-                                else -> null
+                        confirmAction = null
+                        val controller = ble
+                        if (controller == null) {
+                            localNotice = "未连接车辆"
+                            return@TextButton
+                        }
+                        when (kind) {
+                            "start" -> controller.run(ActionId.ENGINE_START, "启动") { result ->
+                                localNotice = when (result) {
+                                    is CommandResult.Confirmed -> textStartConfirmed
+                                    is CommandResult.Failed -> "失败：${result.error.userMessage}"
+                                    else -> null
+                                }
+                            }
+                            "flameout" -> controller.run(ActionId.ENGINE_STOP, "熄火") { result ->
+                                localNotice = when (result) {
+                                    is CommandResult.Confirmed -> textStopDispatched
+                                    is CommandResult.Failed -> "失败：${result.error.userMessage}"
+                                    else -> null
+                                }
+                            }
+                            "windows" -> controller.run(ActionId.WINDOWS_CLOSE, "关车窗") { result ->
+                                when (result) {
+                                    is CommandResult.Confirmed -> {
+                                        VehicleStateCache.setWindowsClosed()
+                                        localNotice = textWindowsClosed
+                                    }
+                                    is CommandResult.Failed -> localNotice = "失败：${result.error.userMessage}"
+                                    else -> Unit
+                                }
+                            }
+                            "trunk" -> {
+                                val open = snapshot.trunkOpen.value == true
+                                controller.run(
+                                    if (open) ActionId.TRUNK_CLOSE else ActionId.TRUNK_OPEN,
+                                    if (open) "关后备箱" else "开后备箱",
+                                ) { result ->
+                                    when (result) {
+                                        is CommandResult.Confirmed -> {
+                                            VehicleStateCache.setTrunk(!open)
+                                            localNotice = if (open) "后备箱已关" else "后备箱已开"
+                                        }
+                                        is CommandResult.Failed -> localNotice = "失败：${result.error.userMessage}"
+                                        else -> Unit
+                                    }
+                                }
                             }
                         }
                     }
-                ) { Text("确认") }
+                ) { Text(stringResource(R.string.home_action_confirm)) }
             },
             dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { confirmStart = null }) {
-                    Text("取消")
+                androidx.compose.material3.TextButton(onClick = { confirmAction = null }) {
+                    Text(stringResource(R.string.home_action_cancel))
                 }
             },
         )
@@ -858,8 +904,22 @@ private fun QuickActions(
         QuickAction(id = ACTION_WINDOWS, label = stringResource(R.string.home_action_windows), iconRes = RoadbookIcon.Windows),
         QuickAction(id = ACTION_AC, label = stringResource(R.string.home_action_ac), iconRes = RoadbookIcon.Snow),
         QuickAction(id = ACTION_FIND, label = stringResource(R.string.home_action_find), iconRes = RoadbookIcon.Pin),
-        QuickAction(id = ACTION_START, label = "启动", iconRes = RoadbookIcon.Power),
-        QuickAction(id = ACTION_FLAMEOUT, label = "熄火", iconRes = RoadbookIcon.Power),
+        QuickAction(
+            id = ACTION_START,
+            label = stringResource(R.string.home_action_start),
+            iconRes = RoadbookIcon.Power
+        ),
+        // 熄火 tile：标注通道，VPDREMOTEPOWER 未实车验证，绝不把受理当成功
+        QuickAction(
+            id = ACTION_FLAMEOUT,
+            label = stringResource(R.string.home_action_flameout),
+            iconRes = RoadbookIcon.Power
+        ),
+        QuickAction(
+            id = ACTION_VENT,
+            label = stringResource(R.string.home_action_vent),
+            iconRes = RoadbookIcon.Windows
+        ),
     )
 
     Column(verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)) {
