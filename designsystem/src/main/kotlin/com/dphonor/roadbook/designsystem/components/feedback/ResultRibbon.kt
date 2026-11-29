@@ -6,7 +6,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -17,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -27,7 +27,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
+import com.dphonor.roadbook.designsystem.components.glass.liquidGlass
+import com.dphonor.roadbook.designsystem.theme.GlassRadius
+import com.dphonor.roadbook.designsystem.theme.GlassThickness
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import com.dphonor.roadbook.designsystem.theme.RoadbookTypeScale
 
@@ -49,19 +51,22 @@ enum class ResultRibbonTone {
 typealias ResultTone = ResultRibbonTone
 
 /**
- * The action result ribbon from BLUEPRINT §4.7.
+ * The action result ribbon from BLUEPRINT §4.7，悬浮玻璃层（Thick 档）。
  *
- * It deliberately does not collapse "sent but not confirmed" into success:
- * callers pass the exact status text and choose [ResultRibbonTone.Success] only
- * after confirmation. The ribbon animates in and out and is a polite live
- * region so a changed result is announced without interrupting the user.
+ * 玻璃纪律：结果条承载状态语义，使用 Thick 档保证正文可读，并以语义 tint
+ * 让成功/告警/错误色在玻璃上不被中性底白化。
+ *
+ * 它刻意不把「已下发但未确认」折叠为成功：调用方传入确切的状态文案，
+ * 只有在确认后才选择 [ResultRibbonTone.Success]。结果条淡入淡出，
+ * 是 polite live region，状态变化时朗读而不打断用户。
  */
 @Composable
 fun ResultRibbon(
     text: String,
     tone: ResultRibbonTone = ResultRibbonTone.Info,
     visible: Boolean = true,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    glass: Boolean = true
 ) {
     val palette = ribbonPalette(tone)
 
@@ -79,16 +84,30 @@ fun ResultRibbon(
                 targetOffsetY = { height -> -height / 2 }
             )
     ) {
-        Surface(
-            modifier = Modifier
+        val glassModifier = if (glass) {
+            Modifier
                 .fillMaxWidth()
                 .semantics(mergeDescendants = true) {
                     liveRegion = LiveRegionMode.Polite
-                },
-            shape = MaterialTheme.shapes.medium,
-            color = palette.container,
+                }
+                .liquidGlass(
+                    thickness = GlassThickness.Thick,
+                    shape = RoundedCornerShape(GlassRadius.component),
+                    tint = palette.content
+                )
+        } else {
+            Modifier
+                .fillMaxWidth()
+                .semantics(mergeDescendants = true) {
+                    liveRegion = LiveRegionMode.Polite
+                }
+        }
+        Surface(
+            modifier = glassModifier,
+            shape = RoundedCornerShape(GlassRadius.component),
+            color = if (glass) palette.container.copy(alpha = 0f) else palette.container,
             contentColor = palette.content,
-            border = BorderStroke(1.dp, palette.content.copy(alpha = 0.35f))
+            border = null
         ) {
             Row(
                 modifier = Modifier

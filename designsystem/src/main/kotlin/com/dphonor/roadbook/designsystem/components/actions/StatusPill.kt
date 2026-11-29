@@ -1,6 +1,5 @@
 package com.dphonor.roadbook.designsystem.components.actions
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,13 +7,18 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.dphonor.roadbook.designsystem.components.glass.liquidGlass
+import com.dphonor.roadbook.designsystem.theme.GlassRadius
+import com.dphonor.roadbook.designsystem.theme.GlassThickness
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 
 /**
@@ -31,37 +35,23 @@ enum class StatusTone {
 }
 
 /**
- * Compact status capsule for vehicle state, channel state and freshness.
+ * Compact status capsule for vehicle state, channel state and freshness，玻璃化（Regular 档）。
  *
- * The pill is informational, not clickable, so it uses a compact height while
- * still allowing its text to wrap inside a constrained width.
+ * 玻璃纪律：状态胶囊承载状态语义，使用 Regular 档保证小号正文对比度；
+ * 通过语义 tint 让色调底色在玻璃上保持，不被中性玻璃白化。
+ * 该组件不可点击，采用紧凑高度，文本在受限宽度内允许换行。
  */
 @Composable
 fun StatusPill(
     text: String,
     tone: StatusTone,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    glass: Boolean = true
 ) {
     val colors = MaterialTheme.colorScheme
     val roadbookColors = RoadbookTheme.colors
 
-    val containerColor = when (tone) {
-        StatusTone.Neutral -> roadbookColors.surfaceSunken
-        StatusTone.Info -> roadbookColors.infoSoft
-        StatusTone.Success -> roadbookColors.successSoft
-        StatusTone.Warning -> roadbookColors.warningSoft
-        StatusTone.Danger -> colors.errorContainer
-        StatusTone.Stale -> roadbookColors.surfaceSunken
-    }
-    val contentColor = when (tone) {
-        StatusTone.Neutral -> roadbookColors.textSecondary
-        StatusTone.Info -> roadbookColors.info
-        StatusTone.Success -> roadbookColors.success
-        StatusTone.Warning -> colors.onSurface
-        StatusTone.Danger -> colors.error
-        StatusTone.Stale -> roadbookColors.textSecondary
-    }
-    val accentColor = when (tone) {
+    val accentColor: Color = when (tone) {
         StatusTone.Neutral -> roadbookColors.textMuted
         StatusTone.Info -> roadbookColors.info
         StatusTone.Success -> roadbookColors.success
@@ -69,21 +59,29 @@ fun StatusPill(
         StatusTone.Danger -> colors.error
         StatusTone.Stale -> roadbookColors.textMuted
     }
-    val borderColor = when (tone) {
-        StatusTone.Neutral -> roadbookColors.line
-        StatusTone.Info -> roadbookColors.info.copy(alpha = 0.35f)
-        StatusTone.Success -> roadbookColors.success.copy(alpha = 0.35f)
-        StatusTone.Warning -> roadbookColors.warning.copy(alpha = 0.35f)
-        StatusTone.Danger -> colors.error.copy(alpha = 0.35f)
-        StatusTone.Stale -> roadbookColors.lineStrong
+    val contentColor = when (tone) {
+        StatusTone.Neutral -> roadbookColors.textSecondary
+        StatusTone.Info -> roadbookColors.info
+        StatusTone.Success -> roadbookColors.success
+        StatusTone.Warning -> roadbookColors.warning
+        StatusTone.Danger -> colors.error
+        StatusTone.Stale -> roadbookColors.textSecondary
     }
 
     Surface(
-        modifier = modifier,
-        shape = MaterialTheme.shapes.small,
-        color = containerColor,
+        modifier = if (glass) {
+            modifier
+                .liquidGlass(
+                    thickness = GlassThickness.Regular,
+                    shape = RoundedCornerShape(GlassRadius.control),
+                    tint = accentColor
+                )
+        } else {
+            modifier
+        },
+        color = if (glass) colors.surface.copy(alpha = 0f) else roadbookColors.surfaceSunken,
         contentColor = contentColor,
-        border = BorderStroke(1.dp, borderColor)
+        border = null
     ) {
         Row(
             modifier = Modifier.padding(
