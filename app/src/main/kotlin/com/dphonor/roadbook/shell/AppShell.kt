@@ -109,6 +109,8 @@ fun AppShell(
     var selectedTab by rememberSaveable { mutableStateOf(initialTab) }
     var settingsOpen by rememberSaveable { mutableStateOf(openSettings) }
     val appContext = LocalContext.current.applicationContext
+    // 应用运行时装配：构造 TripRecorder/ActionFeedback，注入刷新器与行程页数据源（一次性）。
+    val appRuntime = remember { com.dphonor.roadbook.runtime.AppRuntime.get(appContext) }
     val bleController = BleControllerProvider.get(appContext)
     val keyProvisioner = remember { KeyProvisioningController(appContext) }
 
@@ -200,7 +202,10 @@ fun AppShell(
                 SettingsScreen(ble = bleController)
             } else {
                 when (selectedTab) {
-                    AppTab.VEHICLE -> HomeScreen(ble = bleController)
+                    AppTab.VEHICLE -> HomeScreen(
+                        ble = bleController,
+                        onGoAuthorize = { selectedTab = AppTab.ACCOUNT },
+                    )
                     AppTab.BLE -> BleScreen(controller = bleController)
                     AppTab.TRIPS -> TripsScreen()
                     AppTab.ACCOUNT -> AccountScreen(

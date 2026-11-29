@@ -56,6 +56,9 @@
     <string name="home_action_ac">空调</string>
     <string name="home_action_find">寻车</string>
     <string name="home_dock_door">车门</string>
+    <string name="home_action_refresh">刷新车况</string>
+    <string name="home_authorize_hint">尚未授权车辆，请先扫码绑定钥匙以获取真实车况</string>
+    <string name="home_action_go_authorize">去授权</string>
 
     <string name="home_climate_title">空调</string>
     <string name="home_climate_running">运行中 · 设定 %1$s℃</string>

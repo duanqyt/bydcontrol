@@ -33,15 +33,18 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +52,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -60,6 +64,7 @@ import com.dphonor.roadbook.core.domain.ActionId
 import com.dphonor.roadbook.core.domain.CommandResult
 import com.dphonor.roadbook.core.model.VehicleSnapshot
 import com.dphonor.roadbook.feature.ble.BleLiveController
+import com.dphonor.roadbook.feature.home.refresher.VehicleStatusRefresher
 import com.dphonor.roadbook.designsystem.components.actions.PrimaryActionCard
 import com.dphonor.roadbook.designsystem.components.actions.QuickAction
 import com.dphonor.roadbook.designsystem.components.actions.QuickActionGrid
@@ -75,6 +80,7 @@ import com.dphonor.roadbook.designsystem.theme.GlassRadius
 import com.dphonor.roadbook.designsystem.theme.GlassThickness
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.round
 
 private const val ACTION_LOCK = "lock"
@@ -133,13 +139,31 @@ private fun ScrollEdgeFade(
  *
  * 页面无参数：AppShell 拥有窗口壳与导航。数据来自 [VehicleStateCache]（写入点统一属接线冲刺），
  * 动作通过 [BleLiveController] 真实下发；控制器未连接时诚实提示，无演示模式入口。
+ * 车况刷新走 [VehicleStatusRefresher]（阶段 2），进页自动拉取 + 手动刷新。
+ *
+ * @param onGoAuthorize 未授权时跳转账户页扫码引导（审计 V17 空态卡）。
  */
 @Composable
-fun HomeScreen(ble: BleLiveController? = null) {
+fun HomeScreen(
+    ble: BleLiveController? = null,
+    onGoAuthorize: () -> Unit = {},
+) {
     val snapshot by VehicleStateCache.state.collectAsStateWithLifecycle()
+    val refreshUi by VehicleStatusRefresher.ui.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    val appContext = LocalContext.current.applicationContext
+
     HomeContent(
         snapshot = snapshot,
         ble = ble,
+        onGoAuthorize = onGoAuthorize,
+        fetching = refreshUi.fetching,
+        statusError = refreshUi.statusError,
+        onRefresh = {
+            scope.launch {
+                VehicleStatusRefresher.refresh(appContext)
+            }
+        },
     )
 }
 
@@ -147,17 +171,30 @@ fun HomeScreen(ble: BleLiveController? = null) {
 private fun HomeContent(
     snapshot: VehicleSnapshot,
     ble: BleLiveController? = null,
+    onGoAuthorize: () -> Unit = {},
+    fetching: Boolean = false,
+    statusError: String? = null,
+    onRefresh: () -> Unit = {},
 ) {
     var localNotice by remember { mutableStateOf<String?>(null) }
     var confirmStart by remember { mutableStateOf<String?>(null) }
-    // 滚动状态：驱动顶栏下缘的滚动边缘渐隐（skill §6 adaptivity、原型 .scroll-edge）
+    // 滚动状态：驱动顶栏下缘的滚动边缘渐隐（skill §6、原型 .scroll-edge）
     val scrollState = rememberLazyListState()
+    val appContext = LocalContext.current.applicationContext
 
     LaunchedEffect(localNotice) {
         if (localNotice == null) return@LaunchedEffect
         delay(NOTICE_CLEAR_MS)
         localNotice = null
     }
+
+    // 进页 LaunchedEffect 拉取一次真实车况（阶段 2：真实车况上屏）
+    LaunchedEffect(Unit) {
+        VehicleStatusRefresher.refresh(appContext)
+    }
+
+    // 未授权时显示「去授权」引导条，点击跳账户页扫码
+    val showAuthorize = statusError == VehicleStatusRefresher.ERR_NOT_AUTHORIZED
 
     val perform: (String) -> Unit = { id ->
         val controller = ble
@@ -273,6 +310,19 @@ private fun HomeContent(
                     visible = localNotice != null
                 )
             }
+            item(key = "authorize") {
+                // 未授权空态卡（审计 V17）：引导扫码授权，点击跳账户页
+                if (showAuthorize) {
+                    AuthorizeBanner(onClick = onGoAuthorize)
+                }
+            }
+            item(key = "refresh") {
+                // 手动刷新按钮：带旋转/加载动画 + fetching 态
+                RefreshControl(
+                    fetching = fetching,
+                    onRefresh = onRefresh,
+                )
+            }
             item(key = "hero") { VehicleHero(snapshot = snapshot) }
             item(key = "primary") {
                 PrimaryVehicleAction(
@@ -343,6 +393,70 @@ private fun HomeContent(
                 }
             },
         )
+    }
+}
+
+/**
+ * 未授权空态卡（审计 V17）：真实会话未就绪时引导用户跳账户页扫码授权。
+ */
+@Composable
+private fun AuthorizeBanner(onClick: () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(RoadbookTheme.Spacing.lg),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)
+        ) {
+            Text(
+                text = stringResource(R.string.home_authorize_hint),
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            TextButton(onClick = onClick) {
+                Text(stringResource(R.string.home_action_go_authorize))
+            }
+        }
+    }
+}
+
+/**
+ * 手动刷新控件：带旋转加载指示 + fetching 态。fetching 时显示进度条，否则显示「刷新车况」。
+ */
+@Composable
+private fun RefreshControl(
+    fetching: Boolean,
+    onRefresh: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 40.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (fetching) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp)),
+            )
+        } else {
+            TextButton(
+                onClick = onRefresh,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(stringResource(R.string.home_action_refresh))
+            }
+        }
     }
 }
 
