@@ -54,6 +54,10 @@ fun PrimaryActionCard(
     val titleColor = if (enabled) colors.onSurface else roadbookColors.disabled
     val subtitleColor = if (enabled) colors.onSurfaceVariant else roadbookColors.disabled
     val actionColor = if (enabled) colors.primary else roadbookColors.disabled
+    // 玻璃态下禁用容器色保持透明（让玻璃材质本身呈现层级），避免 solid 灰块叠加在玻璃上错位；
+    // 非玻璃态才用 surfaceSunken 实色底。此前 glass=true 且 disabled 时误用 surfaceSunken 当填充，
+    // 导致截图出现灰色块叠加错位。
+    val disabledContainerColor = if (glass) colors.surface.copy(alpha = 0f) else roadbookColors.surfaceSunken
 
     Card(
         onClick = onClick,
@@ -79,7 +83,7 @@ fun PrimaryActionCard(
             disabledContainerColor = if (loading && enabled) {
                 colors.surface
             } else {
-                roadbookColors.surfaceSunken
+                disabledContainerColor
             },
             disabledContentColor = if (loading && enabled) {
                 colors.onSurface

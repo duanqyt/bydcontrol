@@ -1,23 +1,25 @@
 ﻿package com.dphonor.roadbook.feature.home
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,13 +29,11 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -43,13 +43,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -57,31 +58,36 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dphonor.roadbook.core.protocol.BleState
 import com.dphonor.roadbook.core.state.VehicleStateCache
 import com.dphonor.roadbook.core.domain.ActionId
 import com.dphonor.roadbook.core.domain.CommandResult
 import com.dphonor.roadbook.core.model.VehicleSnapshot
 import com.dphonor.roadbook.core.runtime.ActionFeedback
 import com.dphonor.roadbook.core.runtime.LockReview
-import com.dphonor.roadbook.feature.ble.BleLiveController
-import com.dphonor.roadbook.feature.home.refresher.CloudLockReviewer
-import com.dphonor.roadbook.feature.home.refresher.VehicleStatusRefresher
 import com.dphonor.roadbook.designsystem.components.actions.PrimaryActionCard
-import com.dphonor.roadbook.designsystem.components.actions.QuickAction
-import com.dphonor.roadbook.designsystem.components.actions.QuickActionGrid
 import com.dphonor.roadbook.designsystem.components.actions.RoadbookIcon
 import com.dphonor.roadbook.designsystem.components.actions.SectionHeader
-import com.dphonor.roadbook.designsystem.components.actions.StatusTone
 import com.dphonor.roadbook.designsystem.components.actions.ValueTile
+import com.dphonor.roadbook.designsystem.components.control.RoundControl
 import com.dphonor.roadbook.designsystem.components.feedback.ResultRibbon
 import com.dphonor.roadbook.designsystem.components.feedback.ResultRibbonTone
 import com.dphonor.roadbook.designsystem.components.forms.SwitchRow
+import com.dphonor.roadbook.designsystem.components.forms.SegmentedControl
 import com.dphonor.roadbook.designsystem.components.glass.liquidGlass
+import com.dphonor.roadbook.designsystem.components.gauge.RingGauge
+import com.dphonor.roadbook.designsystem.components.typography.NumberText
 import com.dphonor.roadbook.designsystem.theme.GlassRadius
 import com.dphonor.roadbook.designsystem.theme.GlassThickness
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
+import com.dphonor.roadbook.feature.ble.BleLiveController
+import com.dphonor.roadbook.feature.ble.BleLiveUi
+import com.dphonor.roadbook.feature.home.refresher.CloudLockReviewer
+import com.dphonor.roadbook.feature.home.refresher.VehicleStatusRefresher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.round
@@ -146,12 +152,14 @@ private fun ScrollEdgeFade(
  * 车况刷新走 [VehicleStatusRefresher]（阶段 2），进页自动拉取 + 手动刷新。
  *
  * @param onGoAuthorize 未授权时跳转账户页扫码引导（审计 V17 空态卡）。
+ * @param onGoSettings 点击齿轮跳转设置页。
  */
 @Composable
 fun HomeScreen(
     ble: BleLiveController? = null,
     onGoAuthorize: () -> Unit = {},
     actionFeedback: ActionFeedback? = null,
+    onGoSettings: () -> Unit = {},
 ) {
     val snapshot by VehicleStateCache.state.collectAsStateWithLifecycle()
     val refreshUi by VehicleStatusRefresher.ui.collectAsStateWithLifecycle()
@@ -163,8 +171,10 @@ fun HomeScreen(
         ble = ble,
         onGoAuthorize = onGoAuthorize,
         actionFeedback = actionFeedback,
+        onGoSettings = onGoSettings,
         fetching = refreshUi.fetching,
         statusError = refreshUi.statusError,
+        connected = refreshUi.lastVehicleRefreshAt > 0L && refreshUi.statusError == null,
         onRefresh = {
             scope.launch {
                 VehicleStatusRefresher.refresh(appContext)
@@ -179,8 +189,10 @@ private fun HomeContent(
     ble: BleLiveController? = null,
     onGoAuthorize: () -> Unit = {},
     actionFeedback: ActionFeedback? = null,
+    onGoSettings: () -> Unit = {},
     fetching: Boolean = false,
     statusError: String? = null,
+    connected: Boolean = false,
     onRefresh: () -> Unit = {},
 ) {
     var localNotice by remember { mutableStateOf<String?>(null) }
@@ -202,8 +214,22 @@ private fun HomeContent(
         VehicleStatusRefresher.refresh(appContext)
     }
 
-    // 未授权时显示「去授权」引导条，点击跳账户页扫码
+    // 未授权时显示「去授权」引导卡，点击跳账户页扫码
     val showAuthorize = statusError == VehicleStatusRefresher.ERR_NOT_AUTHORIZED
+
+    // BLE 实时 UI 态：驱动通道状态行与刷新交互。ble 为 null 时用空态。
+    val bleUi: BleLiveUi by produceState(
+        initialValue = BleLiveUi(),
+        key1 = ble?.hashCode()
+    ) {
+        val controller = ble
+        if (controller != null) {
+            controller.ui.collect { this.value = it }
+        }
+    }
+
+    // 通道切换：UI 占位级（分流逻辑在 BleLiveController，保持不动）
+    var selectedChannel by remember { mutableStateOf("蓝牙") }
 
     // 预先在组合期解析文案，避免在非 @Composable 回调里调 stringResource
     val textAcOff = stringResource(R.string.home_notice_ac_off)
@@ -329,28 +355,45 @@ private fun HomeContent(
                     visible = localNotice != null
                 )
             }
-            item(key = "authorize") {
-                // 未授权空态卡（审计 V17）：引导扫码授权，点击跳账户页
-                if (showAuthorize) {
-                    AuthorizeBanner(onClick = onGoAuthorize)
-                }
-            }
-            item(key = "refresh") {
-                // 手动刷新按钮：带旋转/加载动画 + fetching 态
-                RefreshControl(
+            item(key = "title") {
+                // 页面级标题区（卡外）：车辆名 + 连接状态副标题 + 右侧图标钮（铃铛/齿轮/刷新）
+                TitleArea(
+                    snapshot = snapshot,
+                    connected = connected,
                     fetching = fetching,
                     onRefresh = onRefresh,
+                    onGoSettings = onGoSettings,
                 )
             }
-            item(key = "hero") { VehicleHero(snapshot = snapshot) }
+            item(key = "online_pill") {
+                // 离线/在线 pill：标题区下方独立胶囊
+                OnlinePill(online = snapshot.online.value)
+            }
+            item(key = "authorize") {
+                // 未授权引导卡（审计 V17）：hero 区显示引导卡
+                if (showAuthorize) {
+                    AuthorizeCard(onClick = onGoAuthorize)
+                }
+            }
+            item(key = "hero") { HeroCard(snapshot = snapshot, connected = connected) }
             item(key = "primary") {
                 PrimaryVehicleAction(
                     snapshot = snapshot,
                     onClick = { perform(ACTION_LOCK) }
                 )
             }
+            item(key = "channel") {
+                // 通道切换 Segmented（审计 V9）：蓝牙 / 云端 双段切换 + 通道状态行
+                ChannelSwitch(
+                    selected = selectedChannel,
+                    onSelect = { selectedChannel = it },
+                    bleUi = bleUi,
+                    authorized = statusError != VehicleStatusRefresher.ERR_NOT_AUTHORIZED,
+                )
+            }
             item(key = "quick") {
-                QuickActions(
+                // 车辆控制网格：SectionHeader + RoundControl ×8
+                ControlGrid(
                     locked = snapshot.locked.value,
                     trunkOpen = snapshot.trunkOpen.value,
                     onAction = perform
@@ -394,12 +437,12 @@ private fun HomeContent(
             }
             else -> ""
         }
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = { confirmAction = null },
             title = { Text(titleText) },
             text = { Text(bodyText) },
             confirmButton = {
-                androidx.compose.material3.TextButton(
+                TextButton(
                     onClick = {
                         confirmAction = null
                         val controller = ble
@@ -453,7 +496,7 @@ private fun HomeContent(
                 ) { Text(stringResource(R.string.home_action_confirm)) }
             },
             dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { confirmAction = null }) {
+                TextButton(onClick = { confirmAction = null }) {
                     Text(stringResource(R.string.home_action_cancel))
                 }
             },
@@ -462,16 +505,177 @@ private fun HomeContent(
 }
 
 /**
- * 未授权空态卡（审计 V17）：真实会话未就绪时引导用户跳账户页扫码授权。
+ * 页面级标题区（卡外）：车辆名大粗黑体 + 连接状态副标题 + 右侧 40dp 图标钮
+ * （铃铛通知位预留 / 齿轮跳设置 / 刷新图标钮）。
  */
 @Composable
-private fun AuthorizeBanner(onClick: () -> Unit) {
+private fun TitleArea(
+    snapshot: VehicleSnapshot,
+    connected: Boolean,
+    fetching: Boolean,
+    onRefresh: () -> Unit,
+    onGoSettings: () -> Unit,
+) {
+    val colors = RoadbookTheme.colors
+    val name = snapshot.name.value?.takeIf { it.isNotBlank() }
+        ?: stringResource(R.string.home_unknown_vehicle)
+    val subtitle = if (connected)
+        stringResource(R.string.home_conn_connected)
+    else
+        stringResource(R.string.home_conn_disconnected)
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.xs)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = name,
+                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Black),
+                    color = colors.text,
+                    maxLines = 1
+                )
+                Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.xs))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textMuted
+                )
+            }
+            Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.sm))
+            // 铃铛通知位预留
+            TitleIconButton(
+                iconRes = RoadbookIcon.Bell,
+                contentDescription = "通知",
+                onClick = {}
+            )
+            TitleIconButton(
+                iconRes = RoadbookIcon.Refresh,
+                contentDescription = stringResource(R.string.home_action_refresh),
+                fetching = fetching,
+                onClick = onRefresh
+            )
+            TitleIconButton(
+                iconRes = RoadbookIcon.Sliders,
+                contentDescription = "设置",
+                onClick = onGoSettings
+            )
+        }
+    }
+}
+
+/**
+ * 标题区 40dp 圆形玻璃图标钮：Thin 档玻璃 + 细线图标，按压缩放。
+ */
+@Composable
+private fun TitleIconButton(
+    iconRes: Int,
+    contentDescription: String,
+    onClick: () -> Unit,
+    fetching: Boolean = false,
+) {
+    val transition = rememberInfiniteTransition(label = "refresh-rotate")
+    val rotation by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1000),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "refresh-rotate"
+    )
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = Color.Transparent,
+        contentColor = RoadbookTheme.colors.textSecondary,
+        modifier = Modifier
+            .size(40.dp)
+            .liquidGlass(thickness = GlassThickness.Thin, shape = CircleShape)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .rotate(if (fetching) rotation else 0f)
+                .padding(10.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = contentDescription,
+                tint = RoadbookTheme.colors.textSecondary
+            )
+        }
+    }
+}
+
+/**
+ * 离线/在线 pill：独立胶囊。在线=accentSoft 底+accent 字；离线=中性灰；未知=中性灰「--」。
+ */
+@Composable
+private fun OnlinePill(online: Boolean?) {
+    val colors = RoadbookTheme.colors
+    val isOnline = online == true
+    val label = when (online) {
+        true -> stringResource(R.string.home_online_online)
+        false -> stringResource(R.string.home_online_offline)
+        null -> stringResource(R.string.home_value_missing)
+    }
+    val containerColor = if (isOnline) colors.accentSoft else colors.surfaceAlt
+    val contentColor = if (isOnline) colors.accent else colors.textMuted
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        shape = RoundedCornerShape(GlassRadius.pill),
+        color = containerColor,
+        contentColor = contentColor,
+        border = BorderStroke(1.dp, colors.line)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = RoadbookTheme.Spacing.lg, vertical = RoadbookTheme.Spacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
+        ) {
+            if (isOnline) {
+                Box(
+                    modifier = Modifier
+                        .size(RoadbookTheme.Spacing.sm)
+                        .background(colors.accent, CircleShape)
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(RoadbookTheme.Spacing.sm)
+                        .background(colors.textMuted.copy(alpha = 0.4f), CircleShape)
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = contentColor
+            )
+        }
+    }
+}
+
+/**
+ * 未授权引导卡（审计 V17）：未扫码授权时引导跳账户页。
+ */
+@Composable
+private fun AuthorizeCard(onClick: () -> Unit) {
+    val colors = RoadbookTheme.colors
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(GlassRadius.component),
+        color = colors.surface,
+        contentColor = colors.text,
+        border = BorderStroke(1.dp, colors.line)
     ) {
         Row(
             modifier = Modifier
@@ -481,10 +685,10 @@ private fun AuthorizeBanner(onClick: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)
         ) {
             Text(
-                text = stringResource(R.string.home_authorize_hint),
+                text = stringResource(R.string.home_authorize_card_hint),
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = colors.textSecondary
             )
             TextButton(onClick = onClick) {
                 Text(stringResource(R.string.home_action_go_authorize))
@@ -494,362 +698,184 @@ private fun AuthorizeBanner(onClick: () -> Unit) {
 }
 
 /**
- * 手动刷新控件：带旋转加载指示 + fetching 态。fetching 时显示进度条，否则显示「刷新车况」。
+ * hero 大卡：RingGauge（SOC）居左 + 右侧四宫格两列 + 底部状态行。
+ *
+ * 视觉纪律：大圆角 20、极大留白；卡内 RingGauge/控件容器用 concentricInner(20,6)=14。
  */
 @Composable
-private fun RefreshControl(
-    fetching: Boolean,
-    onRefresh: () -> Unit,
+private fun HeroCard(
+    snapshot: VehicleSnapshot,
+    connected: Boolean,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 40.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (fetching) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp)),
-            )
-        } else {
-            TextButton(
-                onClick = onRefresh,
-                modifier = Modifier.weight(1f)
-            ) {
-                Text(stringResource(R.string.home_action_refresh))
-            }
-        }
-    }
-}
-
-@Composable
-private fun VehicleHero(snapshot: VehicleSnapshot) {
-    val colors = MaterialTheme.colorScheme
-    val missing = stringResource(R.string.home_value_missing)
-    val name = snapshot.name.value?.takeIf { it.isNotBlank() }
-        ?: stringResource(R.string.home_unknown_vehicle)
-    val plate = snapshot.plate.value?.takeIf { it.isNotBlank() }
-        ?: stringResource(R.string.home_unknown_plate)
-    val batteryPercent = snapshot.batteryPercent.value?.coerceIn(0, 100)
-    val rangeKm = snapshot.evRangeKm.value?.coerceAtLeast(0)
+    val colors = RoadbookTheme.colors
+    val soc = snapshot.batteryPercent.value?.coerceIn(0, 100)
+    val batteryKnown = soc != null
+    val evRange = snapshot.evRangeKm.value?.coerceAtLeast(0)
+    val fuelPercent = snapshot.fuelPercent.value?.coerceIn(0, 100)
+    val fuelRange = snapshot.fuelRangeKm.value?.coerceAtLeast(0)
     val locked = snapshot.locked.value
-    val charging = snapshot.charging.value
-    val trunkOpen = snapshot.trunkOpen.value
-    val windowsKnown = snapshot.windowsOpen.values.any { it.value != null }
-    val anyWindowOpen = snapshot.windowsOpen.values.any { it.value == true }
-    val online = snapshot.online.value
 
-    val onlineText = when (online) {
-        true -> stringResource(R.string.home_online_online)
-        false -> stringResource(R.string.home_online_offline)
-        null -> missing
-    }
-    val lockTone = when (locked) {
-        true -> StatusTone.Success
-        false -> StatusTone.Info
-        null -> StatusTone.Neutral
-    }
-    // chip 短标签 + 状态副文案（未知态仅「--」）
-    val lockChipLabel = stringResource(R.string.home_chip_lock)
-    val lockChipStatus = when (locked) {
-        true -> stringResource(R.string.home_chip_lock_locked)
-        false -> stringResource(R.string.home_chip_lock_unlocked)
-        null -> stringResource(R.string.home_value_missing)
-    }
-    val windowTone = when {
-        !windowsKnown -> StatusTone.Neutral
-        anyWindowOpen -> StatusTone.Warning
-        else -> StatusTone.Success
-    }
-    val windowChipLabel = stringResource(R.string.home_chip_windows)
-    val windowChipStatus = when {
-        !windowsKnown -> stringResource(R.string.home_value_missing)
-        anyWindowOpen -> stringResource(R.string.home_chip_windows_open)
-        else -> stringResource(R.string.home_chip_windows_closed)
-    }
-    val trunkTone = when (trunkOpen) {
-        true -> StatusTone.Warning
-        false -> StatusTone.Success
-        null -> StatusTone.Neutral
-    }
-    val trunkChipLabel = stringResource(R.string.home_chip_trunk)
-    val trunkChipStatus = when (trunkOpen) {
-        true -> stringResource(R.string.home_chip_trunk_open)
-        false -> stringResource(R.string.home_chip_trunk_closed)
-        null -> stringResource(R.string.home_value_missing)
-    }
-    val chargingTone = when (charging) {
-        true -> StatusTone.Info
-        else -> StatusTone.Neutral
-    }
-    val chargingChipLabel = stringResource(R.string.home_chip_charging)
-    val chargingChipStatus = when (charging) {
-        true -> stringResource(R.string.home_chip_charging_on)
-        false -> stringResource(R.string.home_chip_charging_off)
-        null -> stringResource(R.string.home_value_missing)
+    // 底部状态行文案
+    val hintRes = when (locked) {
+        true -> R.string.home_hero_locked_hint
+        false -> R.string.home_hero_unlocked_hint
+        null -> R.string.home_hero_lock_unknown_hint
     }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        shape = RoundedCornerShape(GlassRadius.component),
+        colors = CardDefaults.cardColors(containerColor = colors.surface.copy(alpha = 0f)),
         elevation = CardDefaults.cardElevation(defaultElevation = RoadbookTheme.Elevation.card),
-        border = BorderStroke(1.dp, colors.outlineVariant)
+        border = BorderStroke(1.dp, colors.line)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(RoadbookTheme.Spacing.xl),
-            verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.lg)
+                .padding(RoadbookTheme.Spacing.xl)
         ) {
-            // 第一行：车辆名 + 在线状态
+            // 主体：RingGauge 居左 + 右侧四宫格两列
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.xl),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // RingGauge：SOC 环形仪表，中心大数字 + %
+                RingGauge(
+                    progress = (soc ?: 0).toFloat() / 100f,
+                    known = batteryKnown,
+                    size = 136.dp,
+                    strokeWidth = 11.dp
+                )
+
+                // 四宫格两列：电量 / 纯电续航 / 油量 / 燃油续航
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.lg)
+                ) {
+                    HeroQuadRow(
+                        cells = listOf(
+                            HeroQuadCellModel(
+                                label = stringResource(R.string.home_battery),
+                                value = soc?.toString().orEmpty(),
+                                unit = stringResource(R.string.home_unit_percent),
+                                known = batteryKnown
+                            ),
+                            HeroQuadCellModel(
+                                label = stringResource(R.string.home_ev_range),
+                                value = evRange?.toString().orEmpty(),
+                                unit = stringResource(R.string.home_unit_kilometers),
+                                known = evRange != null
+                            ),
+                        )
+                    )
+                    HeroQuadRow(
+                        cells = listOf(
+                            HeroQuadCellModel(
+                                label = stringResource(R.string.home_fuel),
+                                value = fuelPercent?.toString().orEmpty(),
+                                unit = stringResource(R.string.home_unit_percent),
+                                known = fuelPercent != null
+                            ),
+                            HeroQuadCellModel(
+                                label = stringResource(R.string.home_fuel_range),
+                                value = fuelRange?.toString().orEmpty(),
+                                unit = stringResource(R.string.home_unit_kilometers),
+                                known = fuelRange != null
+                            ),
+                        )
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.lg))
+
+            // 底部状态行：分隔线上方，文案 + 右侧连接胶囊
+            HorizontalDivider(color = colors.line)
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.md))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = name,
+                    text = stringResource(hintRes),
                     modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = colors.onSurface
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textSecondary
                 )
-                PlateChip(plate = plate)
                 Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.sm))
-                OnlinePill(online = online, text = onlineText)
-            }
-
-            // 第二行：电量 / 续航大字读数
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.xl),
-                verticalAlignment = Alignment.Bottom
-            ) {
-                EnergyMetric(
-                    label = stringResource(R.string.home_battery),
-                    value = batteryPercent?.toString() ?: missing,
-                    unit = stringResource(R.string.home_unit_percent),
-                    modifier = Modifier.weight(1f)
-                )
-                EnergyMetric(
-                    label = stringResource(R.string.home_range),
-                    value = rangeKm?.toString() ?: missing,
-                    unit = stringResource(R.string.home_unit_kilometers),
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            // 第三行：锁 / 窗 / 尾箱 / 充电 状态 chip
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
-            ) {
-                StatusChip(
-                    icon = RoadbookIcon.Lock,
-                    label = lockChipLabel,
-                    status = lockChipStatus,
-                    tone = lockTone,
-                    modifier = Modifier.weight(1f)
-                )
-                StatusChip(
-                    icon = RoadbookIcon.Windows,
-                    label = windowChipLabel,
-                    status = windowChipStatus,
-                    tone = windowTone,
-                    modifier = Modifier.weight(1f)
-                )
-                StatusChip(
-                    icon = RoadbookIcon.Trunk,
-                    label = trunkChipLabel,
-                    status = trunkChipStatus,
-                    tone = trunkTone,
-                    modifier = Modifier.weight(1f)
-                )
-                StatusChip(
-                    icon = RoadbookIcon.Bolt,
-                    label = chargingChipLabel,
-                    status = chargingChipStatus,
-                    tone = chargingTone,
-                    modifier = Modifier.weight(1f)
-                )
+                // 右侧连接胶囊
+                Surface(
+                    shape = RoundedCornerShape(GlassRadius.pill),
+                    color = if (connected) colors.accentSoft else colors.surfaceAlt,
+                    contentColor = if (connected) colors.accent else colors.textMuted,
+                    border = BorderStroke(1.dp, colors.line)
+                ) {
+                    Text(
+                        text = if (connected) "已连接" else "未连接",
+                        modifier = Modifier.padding(
+                            horizontal = RoadbookTheme.Spacing.md,
+                            vertical = RoadbookTheme.Spacing.xs
+                        ),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
             }
         }
     }
 }
 
-/**
- * 在线状态 pill：已知态显示在线/离线，未知显示「--」，不放假状态。
- */
+/** 四宫格一行两列。 */
 @Composable
-private fun OnlinePill(online: Boolean?, text: String) {
-    val roadbookColors = RoadbookTheme.colors
-    val accent = when (online) {
-        true -> roadbookColors.success
-        false -> roadbookColors.textSecondary
-        null -> roadbookColors.textMuted
-    }
-    val content = when (online) {
-        true -> roadbookColors.success
-        false -> roadbookColors.textSecondary
-        null -> roadbookColors.textMuted
-    }
-
-    Surface(
-        shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = content,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+private fun HeroQuadRow(cells: List<HeroQuadCellModel>) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.lg)
     ) {
-        Row(
-            modifier = Modifier.padding(
-                horizontal = RoadbookTheme.Spacing.sm,
-                vertical = RoadbookTheme.Spacing.xs
-            ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.xs)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(RoadbookTheme.Spacing.xs)
-                    .background(accent, CircleShape)
-            )
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelMedium,
-                color = content
+        cells.forEach { cell ->
+            HeroQuadCell(
+                label = cell.label,
+                value = cell.value,
+                unit = cell.unit,
+                known = cell.known,
+                modifier = Modifier.weight(1f)
             )
         }
     }
 }
 
-/**
- * 状态 chip：图标 + 短标签 + 状态副文案（单行，溢出省略，禁止折行）。
- *
- * 短标签（锁车/车窗/尾门/充电）承载类别，副文案承载状态（已锁/未锁/开/关/充电中…）。
- * 未知态副文案仅「--」，语义色仅在已知态，未知态中性灰。
- */
+/** 四宫格单元格：标签 + NumberText 大数字。 */
 @Composable
-private fun StatusChip(
-    icon: Int,
-    label: String,
-    status: String,
-    tone: StatusTone,
-    modifier: Modifier = Modifier
-) {
-    val roadbookColors = RoadbookTheme.colors
-    val accent = when (tone) {
-        StatusTone.Neutral -> roadbookColors.textMuted
-        StatusTone.Info -> roadbookColors.info
-        StatusTone.Success -> roadbookColors.success
-        StatusTone.Warning -> roadbookColors.warning
-        StatusTone.Danger -> roadbookColors.danger
-        StatusTone.Stale -> roadbookColors.textMuted
-    }
-    val content = when (tone) {
-        StatusTone.Neutral -> roadbookColors.textSecondary
-        StatusTone.Info -> roadbookColors.info
-        StatusTone.Success -> roadbookColors.success
-        StatusTone.Warning -> roadbookColors.warning
-        StatusTone.Danger -> roadbookColors.danger
-        StatusTone.Stale -> roadbookColors.textSecondary
-    }
-
-    Surface(
-        modifier = modifier,
-        shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = content,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    horizontal = RoadbookTheme.Spacing.sm,
-                    vertical = RoadbookTheme.Spacing.xs
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.xs)
-        ) {
-            Icon(
-                painter = painterResource(icon),
-                contentDescription = null,
-                tint = accent,
-                modifier = Modifier.size(RoadbookTheme.Spacing.md)
-            )
-            // 短标签 + 状态副文案在同一行内，单行不折行，溢出省略
-            Text(
-                text = "$label $status",
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.labelMedium,
-                color = content,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-private fun PlateChip(plate: String) {
-    Surface(
-        shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = RoadbookTheme.colors.textMuted,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    ) {
-        Text(
-            text = plate,
-            modifier = Modifier.padding(
-                horizontal = RoadbookTheme.Spacing.sm,
-                vertical = RoadbookTheme.Spacing.xs
-            ),
-            style = MaterialTheme.typography.labelSmall,
-            color = RoadbookTheme.colors.textMuted
-        )
-    }
-}
-
-@Composable
-private fun EnergyMetric(
+private fun HeroQuadCell(
     label: String,
     value: String,
     unit: String,
-    modifier: Modifier = Modifier
+    known: Boolean,
+    modifier: Modifier = Modifier,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val enlargedText = LocalDensity.current.fontScale > 1.4f
-    val valueStyle = if (enlargedText) {
-        MaterialTheme.typography.titleLarge
-    } else {
-        MaterialTheme.typography.displayMedium
-    }
-
     Column(modifier = modifier) {
         Text(
             text = label,
-            style = MaterialTheme.typography.bodySmall,
+            style = TextStyle(fontSize = 11.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
             color = RoadbookTheme.colors.textMuted
         )
         Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.xs))
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(
-                text = value,
-                style = valueStyle,
-                color = colors.onSurface
-            )
-            Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.xs))
-            Text(
-                text = unit,
-                modifier = Modifier.padding(bottom = RoadbookTheme.Spacing.xs),
-                style = MaterialTheme.typography.labelLarge,
-                color = RoadbookTheme.colors.textSecondary
-            )
-        }
+        NumberText(
+            value = value,
+            unit = unit,
+            known = known,
+            numberSize = 24.sp,
+            unitSize = 12.sp
+        )
     }
 }
+
+private data class HeroQuadCellModel(
+    val label: String,
+    val value: String,
+    val unit: String,
+    val known: Boolean,
+)
 
 @Composable
 private fun PrimaryVehicleAction(snapshot: VehicleSnapshot, onClick: () -> Unit) {
@@ -879,57 +905,143 @@ private fun PrimaryVehicleAction(snapshot: VehicleSnapshot, onClick: () -> Unit)
     )
 }
 
+/**
+ * 通道切换（审计 V9）：蓝牙 / 云端 双段 Segmented + 通道状态行。
+ *
+ * UI 占位级：分流逻辑在 BleLiveController，此处仅展示与本地切换。
+ */
 @Composable
-private fun QuickActions(
+private fun ChannelSwitch(
+    selected: String,
+    onSelect: (String) -> Unit,
+    bleUi: BleLiveUi,
+    authorized: Boolean,
+) {
+    val colors = RoadbookTheme.colors
+    val channelStatus = when {
+        !authorized -> stringResource(R.string.home_channel_unauthorized)
+        bleUi.connection is BleState.Ready -> stringResource(R.string.home_channel_key_authed)
+        bleUi.connection is BleState.Connecting ||
+        bleUi.connection is BleState.Authenticating ||
+        bleUi.connection is BleState.Scanning -> stringResource(R.string.home_channel_connecting)
+        else -> stringResource(R.string.home_channel_cloud_needs_net)
+    }
+    val statusColor = when {
+        !authorized -> colors.warning
+        bleUi.connection is BleState.Ready -> colors.success
+        bleUi.connection is BleState.Connecting ||
+        bleUi.connection is BleState.Authenticating ||
+        bleUi.connection is BleState.Scanning -> colors.info
+        else -> colors.textMuted
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
+    ) {
+        SegmentedControl(
+            options = listOf(
+                stringResource(R.string.home_channel_ble),
+                stringResource(R.string.home_channel_cloud)
+            ),
+            selected = selected,
+            onSelect = onSelect,
+            enabled = authorized
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = RoadbookTheme.Spacing.sm),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = channelStatus,
+                style = MaterialTheme.typography.labelMedium,
+                color = statusColor
+            )
+        }
+    }
+}
+
+/**
+ * 车辆控制网格：SectionHeader「车辆控制」+ 右侧「编辑」占位 → RoundControl ×8（4列2行）。
+ */
+@Composable
+private fun ControlGrid(
     locked: Boolean?,
     trunkOpen: Boolean?,
     onAction: (String) -> Unit
 ) {
-    val unlockLabel = stringResource(R.string.home_action_unlock)
-    val lockLabel = stringResource(R.string.home_action_lock)
-    val lockedIcon = if (locked == true) RoadbookIcon.Unlock else RoadbookIcon.Lock
-    val items = listOf(
-        QuickAction(
-            id = ACTION_LOCK,
-            label = if (locked == true) unlockLabel else lockLabel,
-            enabled = locked != null,
-            iconRes = lockedIcon
-        ),
-        QuickAction(
-            id = ACTION_TRUNK,
-            label = if (trunkOpen == true) "关后备箱" else stringResource(R.string.home_action_trunk),
-            iconRes = RoadbookIcon.Trunk
-        ),
-        QuickAction(id = ACTION_FLASH, label = stringResource(R.string.home_action_flash), iconRes = RoadbookIcon.Bolt),
-        QuickAction(id = ACTION_WINDOWS, label = stringResource(R.string.home_action_windows), iconRes = RoadbookIcon.Windows),
-        QuickAction(id = ACTION_AC, label = stringResource(R.string.home_action_ac), iconRes = RoadbookIcon.Snow),
-        QuickAction(id = ACTION_FIND, label = stringResource(R.string.home_action_find), iconRes = RoadbookIcon.Pin),
-        QuickAction(
-            id = ACTION_START,
-            label = stringResource(R.string.home_action_start),
-            iconRes = RoadbookIcon.Power
-        ),
-        // 熄火 tile：标注通道，VPDREMOTEPOWER 未实车验证，绝不把受理当成功
-        QuickAction(
-            id = ACTION_FLAMEOUT,
-            label = stringResource(R.string.home_action_flameout),
-            iconRes = RoadbookIcon.Power
-        ),
-        QuickAction(
-            id = ACTION_VENT,
-            label = stringResource(R.string.home_action_vent),
-            iconRes = RoadbookIcon.Windows
-        ),
-    )
-
-    Column(verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)) {
-        SectionHeader(title = stringResource(R.string.home_quick_section))
-        QuickActionGrid(
-            items = items,
-            onAction = { action -> onAction(action.id) }
+    Column(verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.lg)) {
+        SectionHeader(
+            title = stringResource(R.string.home_control_section),
+            actionLabel = stringResource(R.string.home_control_edit),
+            onAction = {}
         )
+        // 4 列 2 行：解锁/锁车（互斥）/关车窗/车窗透气/开后备箱/关后备箱/闪灯/寻车
+        val controls = listOf(
+            ControlItem(
+                id = ACTION_LOCK,
+                label = if (locked == true) stringResource(R.string.home_action_unlock) else stringResource(R.string.home_action_lock),
+                iconRes = if (locked == true) RoadbookIcon.Unlock else RoadbookIcon.Lock,
+                enabled = locked != null
+            ),
+            ControlItem(
+                id = ACTION_WINDOWS,
+                label = stringResource(R.string.home_action_windows),
+                iconRes = RoadbookIcon.Windows
+            ),
+            ControlItem(
+                id = ACTION_VENT,
+                label = stringResource(R.string.home_action_vent),
+                iconRes = RoadbookIcon.Vent
+            ),
+            ControlItem(
+                id = ACTION_TRUNK,
+                label = if (trunkOpen == true) stringResource(R.string.home_action_trunk_close) else stringResource(R.string.home_action_trunk),
+                iconRes = RoadbookIcon.Trunk
+            ),
+            ControlItem(
+                id = ACTION_FLASH,
+                label = stringResource(R.string.home_action_flash),
+                iconRes = RoadbookIcon.Bolt
+            ),
+            ControlItem(
+                id = ACTION_FIND,
+                label = stringResource(R.string.home_action_find),
+                iconRes = RoadbookIcon.Pin
+            ),
+        )
+        // 4 列布局：第一行 4 个，第二行 2 个（留 2 格空位保持网格对齐）
+        controls.chunked(4).forEachIndexed { rowIndex, rowItems ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.lg)
+            ) {
+                rowItems.forEach { control ->
+                    RoundControl(
+                        label = control.label,
+                        onClick = { onAction(control.id) },
+                        iconRes = control.iconRes,
+                        enabled = control.enabled,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                // 补齐空位保持网格对齐
+                repeat(4 - rowItems.size) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
     }
 }
+
+private data class ControlItem(
+    val id: String,
+    val label: String,
+    val iconRes: Int,
+    val enabled: Boolean = true,
+)
 
 @Composable
 private fun ClimateCard(snapshot: VehicleSnapshot, onToggleAc: () -> Unit) {
@@ -948,7 +1060,7 @@ private fun ClimateCard(snapshot: VehicleSnapshot, onToggleAc: () -> Unit) {
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
+        shape = RoundedCornerShape(GlassRadius.component),
         color = colors.surface,
         contentColor = colors.onSurface,
         border = BorderStroke(1.dp, colors.outlineVariant)
@@ -1150,4 +1262,3 @@ private fun HomeScreenDarkPreview() {
         HomeContent(snapshot = VehicleStateCache.state.collectAsState().value)
     }
 }
-

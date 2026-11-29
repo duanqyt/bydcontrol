@@ -212,6 +212,7 @@ fun AppShell(
                         ble = bleController,
                         onGoAuthorize = { selectedTab = AppTab.ACCOUNT },
                         actionFeedback = appRuntime.actionFeedback,
+                        onGoSettings = { settingsOpen = true },
                     )
                     AppTab.BLE -> BleScreen(
                         controller = bleController,

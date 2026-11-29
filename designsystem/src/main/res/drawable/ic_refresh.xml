@@ -1,0 +1,14 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 刷新环形箭头：270° 弧 + 右上端箭头，描边风格与工程其它图标一致 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M17.65,6.35 C16.2,4.9 14.21,4 12,4 C7.58,4 4,7.58 4,12 C4,16.42 7.58,20 12,20 C15.73,20 18.45,17.45 19.36,14.6 H17.24 C16.66,16.45 14.5,18 12,18 C9.79,18 7.8,17.1 6.35,15.65 L8.76,13.23 C9.88,14.37 11.11,15 12.5,15 C15.71,15 18.5,12.21 18.5,9 C18.5,7.5 18.04,6.11 17.65,5.29 L19.29,6.93 C20.21,7.84 21,9.28 21,11 C21,15.42 17.42,19 12,19 C7.58,19 4,15.42 4,11 C4,7.58 7.58,4 12,4 C14.21,4 16.2,4.9 17.65,6.35 Z" />
+</vector>

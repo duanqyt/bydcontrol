@@ -71,6 +71,8 @@ object VehicleStateCache {
         val locked: Boolean? get() = null
         val batteryPercent: Int? get() = null
         val evRangeKm: Int? get() = null
+        val fuelPercent: Int? get() = null
+        val fuelRangeKm: Int? get() = null
         val totalMileageKm: Int? get() = null
         val charging: Boolean? get() = null
         val chargePowerKw: Double? get() = null
@@ -134,6 +136,8 @@ object VehicleStateCache {
             }
             status.batteryPercent?.let { s = s.copy(batteryPercent = Field(it, Source.BLE, at)) }
             status.evRangeKm?.let { s = s.copy(evRangeKm = Field(it, Source.BLE, at)) }
+            status.fuelPercent?.let { s = s.copy(fuelPercent = Field(it, Source.BLE, at)) }
+            status.fuelRangeKm?.let { s = s.copy(fuelRangeKm = Field(it, Source.BLE, at)) }
             status.totalMileageKm?.let { s = s.copy(totalMileageKm = Field(it, Source.BLE, at)) }
             status.charging?.let { s = s.copy(charging = Field(it, Source.BLE, at)) }
             status.chargePowerKw?.let { s = s.copy(chargePowerKw = Field(it, Source.BLE, at)) }
@@ -226,6 +230,12 @@ object VehicleStateCache {
 
         override val evRangeKm: Int?
             get() = intAt(VehicleField.EV_RANGE)
+
+        override val fuelPercent: Int?
+            get() = intAt(VehicleField.FUEL)
+
+        override val fuelRangeKm: Int?
+            get() = intAt(VehicleField.FUEL_RANGE)
 
         override val totalMileageKm: Int?
             get() = intAt(VehicleField.MILEAGE)

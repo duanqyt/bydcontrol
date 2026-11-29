@@ -20,10 +20,13 @@ object RoadbookIcon {
     val Pin = R.drawable.ic_pin
     val Menu = R.drawable.ic_menu
     val Sliders = R.drawable.ic_sliders
+    val Refresh = R.drawable.ic_refresh
+    val Bell = R.drawable.ic_bell
     val Chev = R.drawable.ic_chev
     val X = R.drawable.ic_x
     val Trunk = R.drawable.ic_trunk
     val Windows = R.drawable.ic_windows
+    val Vent = R.drawable.ic_vent
     val Power = R.drawable.ic_power
     val Bluetooth = R.drawable.ic_bluetooth
     val Trips = R.drawable.ic_trips

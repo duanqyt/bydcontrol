@@ -1,0 +1,14 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 铃铛：通知位预留，描边风格与工程其它图标一致 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M12,2 C8.5,2 6,4.5 6,7.5 V13 L4,16 V18 H20 V16 L18,13 V7.5 C18,4.5 15.5,2 12,2 Z M10,19 A2,2 0 0,0 12,21 A2,2 0 0,0 14,19" />
+</vector>
