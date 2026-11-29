@@ -239,6 +239,7 @@ private fun GlassBarContainer(
     val shape = RoundedCornerShape(GlassRadius.component)
     // 玻璃底色直接取主题 surface（日夜不同色），alpha 沿用 Regular 档语义（夜 0.65 / 日 0.57），
     // 无需按日夜区分——surface 本身已日夜不同色。
+    // GLASSDIAG 已移除：品红诊断证实填充路径可达，根因是 Canvas fillMaxSize 撑爆 Box。
     val fill = cs.surface.copy(alpha = 0.65f)
     // 发丝描边：取 outlineVariant 低 alpha，强化边缘分离感。
     val edge = cs.outlineVariant.copy(alpha = 0.35f)
@@ -261,7 +262,8 @@ private fun GlassBarContainer(
     ) {
         // 顶部内高光：Canvas 画一段从 highlight 到透明的垂直渐变（高 30%）。
         // Canvas 作为 Box 子项，被上方 .clip(shape) 裁切，不溢出圆角。
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        // 注意必须 matchParentSize：fillMaxSize 会把 wrap-content 的 Box 撑成全屏（曾导致导航移位/内容区被挤空）。
+        Canvas(modifier = Modifier.matchParentSize()) {
             drawRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(highlight, Color.Transparent),
