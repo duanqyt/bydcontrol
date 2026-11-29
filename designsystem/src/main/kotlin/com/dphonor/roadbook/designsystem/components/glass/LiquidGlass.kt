@@ -1,7 +1,10 @@
 package com.dphonor.roadbook.designsystem.components.glass
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
@@ -11,10 +14,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import com.dphonor.roadbook.designsystem.theme.DarkGlassTokens
 import com.dphonor.roadbook.designsystem.theme.GlassRadius
 import com.dphonor.roadbook.designsystem.theme.GlassThickness
 import com.dphonor.roadbook.designsystem.theme.GlassTokens
-import com.dphonor.roadbook.designsystem.theme.glassToken
+import com.dphonor.roadbook.designsystem.theme.LightGlassTokens
 
 /**
  * Liquid Glass 材质背景绘制工具。
@@ -49,20 +53,34 @@ fun Modifier.liquidGlass(
     tint: Color? = null,
     blur: Boolean = false,
     enabled: Boolean = true
-): Modifier = if (!enabled) {
-    this
-} else {
-    val token = thickness.glassToken()
-    // 语义着色：用 tint 替换底色（保留 token 填充的 alpha），状态色不被白化
-    val fill = if (tint != null) tint.copy(alpha = token.fill.alpha) else token.fill
-    this.graphicsLayer {
+): Modifier {
+    if (!enabled) return this
+    // 深浅选择直接读 isSystemInDarkTheme()，与 RoadbookTheme 判暗同源，uimode 切换时触发本函数重组。
+    // 不读 LocalGlassTokens：它是 staticCompositionLocalOf，值在首次组合固定且不触发消费者刷新，
+    // 即使夜间启动，玻璃栏仍会拿到首次组合的浅色 token——「内容已暗、玻璃仍浅」的 stale-capture 根因。
+    // 绘制期读取：rememberUpdatedState 把每次重组的最新 token/shape/tint 写进 State，
+    // graphicsLayer 的 block 在**绘制阶段**读 State——始终拿当前值，与修饰符节点是否被替换无关。
+    val tokens = if (isSystemInDarkTheme()) DarkGlassTokens else LightGlassTokens
+    val updatedToken by rememberUpdatedState(tokens[thickness] ?: LightGlassTokens.getValue(thickness))
+    val updatedShape by rememberUpdatedState(shape)
+    val updatedTint by rememberUpdatedState(tint)
+    return this.graphicsLayer {
+        // 绘制期读取：delegated 属性每次读取都会走 State 的当前值，绘制阶段始终拿最新 token
+        val token = updatedToken
+        // 语义着色：用 tint 替换底色（保留 token 填充的 alpha），状态色不被白化
+        val tintValue = updatedTint
+        val fill = if (tintValue != null) {
+            tintValue.copy(alpha = token.fill.alpha)
+        } else {
+            token.fill
+        }
         // 阴影：品牌墨色，非纯黑，低 alpha 大气阴影
         shadowElevation = token.shadowBlur.value
         ambientShadowColor = token.shadowColor
         spotShadowColor = token.shadowColor
         // 不设置 renderEffect：见类文档，RenderEffect 会连内容一起糊掉且对平色填充零收益
         drawWithContent {
-            drawGlassMaterial(token, shape, fill)
+            drawGlassMaterial(token, updatedShape, fill)
             drawContent()
         }
     }
