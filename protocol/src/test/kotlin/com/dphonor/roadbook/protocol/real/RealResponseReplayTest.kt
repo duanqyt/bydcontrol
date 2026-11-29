@@ -64,17 +64,17 @@ class RealResponseReplayTest {
         val status = WatchVehicleFetcher.parse(rtRes!!)
         assertNotNull(status)
 
-        // ---- 真实值断言（来自 emulator-5556 录制）----
+        // ---- 真实值断言（来自 emulator-5556 录制，2026-11-29 第二次标定）----
         assertTrue("SOC known", status.isSocKnown)
-        assertEquals(29, status.soc)
-        assertEquals(10, status.rangeKm)
+        assertEquals(26, status.soc)
+        assertEquals(6, status.rangeKm)
         assertEquals(42918L, status.totalKm)
         assertTrue("LOCKED known", status.isDoorLockKnown)
         assertTrue("LOCKED=true", status.isDoorLocked)
-        // TIRE=265/257/262/260（bar，顺序 左前/右前/左后/右后）
+        // TIRE=262/257/262/260（bar，顺序 左前/右前/左后/右后）
         val tire = status.tirePressure4
         assertEquals(4, tire.size)
-        assertEquals(265f, tire[0], 0.01f)
+        assertEquals(262f, tire[0], 0.01f)
         assertEquals(257f, tire[1], 0.01f)
         assertEquals(262f, tire[2], 0.01f)
         assertEquals(260f, tire[3], 0.01f)
@@ -84,12 +84,12 @@ class RealResponseReplayTest {
         val patch = CloudStatusBridge.toPatch(status, at = 42L)
         val f = patch.fields
 
-        assertEquals(29, (f[VehicleField.BATTERY] as Field<*>).value)
-        assertEquals(10, (f[VehicleField.EV_RANGE] as Field<*>).value)
+        assertEquals(26, (f[VehicleField.BATTERY] as Field<*>).value)
+        assertEquals(6, (f[VehicleField.EV_RANGE] as Field<*>).value)
         assertEquals(42918, (f[VehicleField.MILEAGE] as Field<*>).value)
         assertEquals(true, (f[VehicleField.LOCKED] as Field<*>).value)
         // toPatch 胎压 bar→kPa（×100）
-        assertEquals(26500, (f[VehicleField.TIRE_0] as Field<*>).value)
+        assertEquals(26200, (f[VehicleField.TIRE_0] as Field<*>).value)
         assertEquals(25700, (f[VehicleField.TIRE_1] as Field<*>).value)
         assertEquals(26200, (f[VehicleField.TIRE_2] as Field<*>).value)
         assertEquals(26000, (f[VehicleField.TIRE_3] as Field<*>).value)
