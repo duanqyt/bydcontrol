@@ -159,7 +159,12 @@ public final class WatchVehicleFetcher {
 
     // ---------------- 字段解析 ----------------
 
-    private static VehicleStatus parse(JSONObject o) {
+    /**
+     * 把 P_RT_RES 解密后的 vehicleStatus JSON 解析成 [VehicleStatus]。
+     * 纯静态、不绑 Context，供 JVM 回放测试直接喂真实 fixture 验证字段映射。
+     * 字段名全部来自 qinl 原版逆向，不做任何猜测。
+     */
+    public static VehicleStatus parse(JSONObject o) {
         VehicleStatus v = new VehicleStatus();
         // v3.4：电量/油量/HEV 里程必须区分「真实为 0」与「字段缺失」。
         // 旧实现缺失时填 0，会让行程能耗出现 -18.3kWh/100km 之类的假差值。
