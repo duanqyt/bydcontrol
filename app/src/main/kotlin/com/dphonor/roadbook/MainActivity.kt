@@ -85,9 +85,14 @@ class MainActivity : ComponentActivity() {
     private fun startCloudProbe() {
         val out = File(getExternalFilesDir(null), "cloud_probe.txt")
         val prefs = getSharedPreferences("guard", MODE_PRIVATE)
+        // --ez rawdump true：把 P_RT_REQ/P_RT_RES×3/P_STATUS_NOW 解密全文落盘，用于录制真实响应 fixture。
+        val rawdump = intent.getBooleanExtra("rawdump", false)
         // 模拟器标定：如果 external files 有 seed_session.json（真机拉的 guard 会话），先导入。
+        // 守卫：prefs 已有非空 ble_watch_session 时跳过导入，避免覆盖刚扫码拿到的新会话
+        // （reinstall 不丢 prefs，但若先跑过扫码再带 seed 启动，seed 会覆盖新会话导致 FETCH 失败）。
         val seed = File(getExternalFilesDir(null), "seed_session.json")
-        if (seed.exists()) {
+        val hasSession = !prefs.getString("ble_watch_session", "").orEmpty().isBlank()
+        if (seed.exists() && !hasSession) {
             runCatching {
                 val s = JSONObject(seed.readText())
                 val e = prefs.edit()
@@ -96,6 +101,8 @@ class MainActivity : ComponentActivity() {
                 e.apply()
                 out.appendText("SEEDED vin=${s.optString("ble_watch_vin")}\n")
             }
+        } else if (seed.exists() && hasSession) {
+            out.appendText("SKIP_SEED prefs 已有 ble_watch_session\n")
         }
         out.writeText("START\n")
         val vin = prefs.getString("ble_watch_vin", "").orEmpty()
@@ -110,6 +117,18 @@ class MainActivity : ComponentActivity() {
             val login = kotlinx.coroutines.runBlocking { channel.login() }
             out.appendText("LOGIN ${login.isSuccess} ${login.exceptionOrNull()?.message.orEmpty()}\n")
             if (login.isSuccess) {
+                if (rawdump) {
+                    // 录制真实响应 fixture：写解密后的 P_RT_REQ/P_RT_RES×3/P_STATUS_NOW 全文。
+                    val dumpErr = runCatching {
+                        kotlinx.coroutines.runBlocking {
+                            channel.dumpRawStatus(
+                                vin,
+                                File(getExternalFilesDir(null), "cloud_status_raw.json"),
+                            )
+                        }
+                    }.exceptionOrNull()
+                    if (dumpErr != null) out.appendText("DUMP_ERR ${dumpErr}\n")
+                }
                 // 真实车况：走 qinl 移植的 WatchVehicleFetcher（字段名原版逆向，不猜）
                 val status = com.dphonor.roadbook.protocol.real.CloudStatusBridge.fetch(applicationContext)
                 if (status == null) {
