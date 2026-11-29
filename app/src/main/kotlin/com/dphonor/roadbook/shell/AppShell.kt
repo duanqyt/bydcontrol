@@ -17,16 +17,19 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.zIndex
 import com.dphonor.roadbook.R
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import com.dphonor.roadbook.feature.account.AccountScreen
+import com.dphonor.roadbook.feature.ble.BleLiveController
 import com.dphonor.roadbook.feature.ble.BleScreen
 import com.dphonor.roadbook.feature.home.HomeScreen
 import com.dphonor.roadbook.feature.settings.SettingsScreen
@@ -76,6 +79,8 @@ fun AppShell(
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(initialTab) }
     var settingsOpen by rememberSaveable { mutableStateOf(openSettings) }
+    val appContext = LocalContext.current.applicationContext
+    val bleController = remember { BleLiveController(appContext) }
 
     BackHandler(enabled = settingsOpen) {
         settingsOpen = false
@@ -139,7 +144,7 @@ fun AppShell(
             } else {
                 when (selectedTab) {
                     AppTab.VEHICLE -> HomeScreen()
-                    AppTab.BLE -> BleScreen()
+                    AppTab.BLE -> BleScreen(controller = bleController)
                     AppTab.TRIPS -> TripsScreen()
                     AppTab.ACCOUNT -> AccountScreen()
                 }

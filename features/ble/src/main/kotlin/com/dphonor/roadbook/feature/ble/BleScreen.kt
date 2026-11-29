@@ -58,9 +58,13 @@ import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
  * for a live vehicle report.
  */
 @Composable
-fun BleScreen() {
+fun BleScreen(controller: BleLiveController? = null) {
     var selectedScene by remember { mutableStateOf(BleScene.Approach) }
     var showSignalDiagnosis by remember { mutableStateOf(false) }
+    var mode by remember { mutableStateOf(BleMode.DEMO) }
+    val realMode = controller != null && mode == BleMode.REAL
+
+    androidx.compose.runtime.LaunchedEffect(mode) { controller?.setMode(mode) }
 
     var approachUnlock by remember { mutableStateOf(false) }
     var cloudOnly by remember { mutableStateOf(false) }
@@ -101,11 +105,34 @@ fun BleScreen() {
                     ),
                 verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.lg)
             ) {
-                DemoBanner()
+                if (controller != null) {
+                    val demoLabel = stringResource(R.string.ble_mode_demo)
+                    val realLabel = stringResource(R.string.ble_mode_real)
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
+                    ) {
+                        SectionHeader(title = stringResource(R.string.ble_mode_section))
+                        SegmentedControl(
+                            options = listOf(demoLabel, realLabel),
+                            selected = if (mode == BleMode.REAL) realLabel else demoLabel,
+                            onSelect = { label ->
+                                mode = if (label == realLabel) BleMode.REAL else BleMode.DEMO
+                            }
+                        )
+                    }
+                }
 
-                ConnectionStatusCard(
-                    onOpenDiagnosis = { showSignalDiagnosis = true }
-                )
+                if (realMode && controller != null) {
+                    BleLiveCard(controller = controller)
+                }
+
+                if (!realMode) DemoBanner()
+
+                if (!realMode) {
+                    ConnectionStatusCard(
+                        onOpenDiagnosis = { showSignalDiagnosis = true }
+                    )
+                }
 
                 Column(
                     verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)

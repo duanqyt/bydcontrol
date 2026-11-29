@@ -12,8 +12,8 @@ android {
         applicationId = "com.dphonor.roadbook"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 3
-        versionName = "0.1.0-b3"
+        versionCode = 5
+        versionName = "0.1.0-b5"
     }
 
     compileOptions {

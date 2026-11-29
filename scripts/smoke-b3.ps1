@@ -32,7 +32,7 @@ Write-Host "apk:    $Apk" -ForegroundColor Cyan
 $cases = @(
     @{ Name = "home";     Extra = @("--es", "tab", "VEHICLE"); Expect = "常用操作" },
     @{ Name = "ble";      Extra = @("--es", "tab", "BLE");     Expect = "走近" },
-    @{ Name = "trips";    Extra = @("--es", "tab", "TRIPS");   Expect = "今日统计" },
+    @{ Name = "trips";    Extra = @("--es", "tab", "TRIPS");   Expect = "里程" },
     @{ Name = "account";  Extra = @("--es", "tab", "ACCOUNT"); Expect = "车辆钥匙" },
     @{ Name = "settings"; Extra = @("--ez", "settings", "true"); Expect = "健康检查" }
 )
