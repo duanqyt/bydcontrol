@@ -9,7 +9,7 @@ import androidx.compose.ui.unit.dp
 
 /**
  * Roadbook theme: light/dark Material3 color scheme, Roadbook typography and
- * shapes. Dynamic color is intentionally not used, so the brand route blue and
+ * shapes. Dynamic color is intentionally not used, so the BYD brand red and
  * the warm paper / graphite palette stay intact on every device.
  */
 @Composable

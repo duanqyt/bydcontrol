@@ -10,8 +10,10 @@ import androidx.compose.ui.graphics.Color
 /**
  * Roadbook v1.1 semantic color tokens, mirrored from `design/tokens.json`.
  *
- * Light/dark accent is route blue (#1D4ED8 / #60A5FA); red is reserved for
- * danger (#B91C1C / #F87171) and never used as the brand accent.
+ * Light/dark accent is the BYD brand red (#C22A26 / #E0483F). The night variant
+ * #E0483F is a lifted red chosen for WCAG contrast against the graphite surface;
+ * onPrimary stays white in both modes. Semantic state colors (success green,
+ * warning amber, danger red) are intentionally distinct from the brand accent.
  */
 @Immutable
 data class RoadbookColors(
@@ -56,9 +58,9 @@ val LightRoadbookColors = RoadbookColors(
     textMuted = Color(0xFF68707C),
     line = Color(0xFFE3DED3),
     lineStrong = Color(0xFFC9C1B2),
-    accent = Color(0xFF1D4ED8),
-    accentPressed = Color(0xFF1740B5),
-    accentSoft = Color(0xFFE8EFFD),
+    accent = Color(0xFFC22A26),
+    accentPressed = Color(0xFF9F2220),
+    accentSoft = Color(0xFFF7E6E5),
     onAccent = Color(0xFFFFFFFF),
     success = Color(0xFF0F766E),
     successSoft = Color(0xFFE7F6F3),
@@ -66,12 +68,12 @@ val LightRoadbookColors = RoadbookColors(
     warningSoft = Color(0xFFFDF3E2),
     danger = Color(0xFFB91C1C),
     dangerSoft = Color(0xFFFDECEC),
-    info = Color(0xFF1D4ED8),
-    infoSoft = Color(0xFFEEF3FE),
-    focus = Color(0xFF1D4ED8),
+    info = Color(0xFFC22A26),
+    infoSoft = Color(0xFFF7E6E5),
+    focus = Color(0xFFC22A26),
     disabled = Color(0xFFA8A399),
     skeleton = Color(0xFFECE7DC),
-    chart1 = Color(0xFF1D4ED8),
+    chart1 = Color(0xFFC22A26),
     chart2 = Color(0xFF0F766E),
     chart3 = Color(0xFFB45309),
     chart4 = Color(0xFF7C3AED),
@@ -88,22 +90,22 @@ val DarkRoadbookColors = RoadbookColors(
     textMuted = Color(0xFF9AA6B2),
     line = Color(0xFF2A3340),
     lineStrong = Color(0xFF3A4655),
-    accent = Color(0xFF60A5FA),
-    accentPressed = Color(0xFF3B82F6),
-    accentSoft = Color(0xFF12233F),
-    onAccent = Color(0xFF08111F),
+    accent = Color(0xFFE0483F),
+    accentPressed = Color(0xFFC22A26),
+    accentSoft = Color(0xFF3A1716),
+    onAccent = Color(0xFFFFFFFF),
     success = Color(0xFF5EEAD4),
     successSoft = Color(0xFF0F2E2A),
     warning = Color(0xFFFBBF24),
     warningSoft = Color(0xFF33260B),
     danger = Color(0xFFF87171),
     dangerSoft = Color(0xFF351416),
-    info = Color(0xFF93C5FD),
-    infoSoft = Color(0xFF14243D),
-    focus = Color(0xFF93C5FD),
+    info = Color(0xFFE0483F),
+    infoSoft = Color(0xFF3A1716),
+    focus = Color(0xFFE0483F),
     disabled = Color(0xFF5B6673),
     skeleton = Color(0xFF232B36),
-    chart1 = Color(0xFF60A5FA),
+    chart1 = Color(0xFFE0483F),
     chart2 = Color(0xFF5EEAD4),
     chart3 = Color(0xFFFBBF24),
     chart4 = Color(0xFFC4B5FD),
