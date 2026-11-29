@@ -14,3 +14,11 @@ captures/
 *.jks
 keystore.properties
 .kotlin/
+*.log
+*.png
+ui-*.xml
+e?.xml
+guard.csv
+watch_qr.txt
+*/build/
+dist/
