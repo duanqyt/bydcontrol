@@ -30,8 +30,13 @@ function Invoke-GradleStep {
     )
 
     Write-Host "-- $Name --" -ForegroundColor Cyan
-    & $gradlew @GradleArguments --parallel --console=plain
+    # Gradle writes javac notes to stderr; PowerShell 5.1 would turn that into a
+    # terminating NativeCommandError while ErrorActionPreference is Stop.
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "SilentlyContinue"
+    & $gradlew @GradleArguments --parallel --console=plain 2>&1 | Out-Host
     $exitCode = $LASTEXITCODE
+    $ErrorActionPreference = $previous
     if ($exitCode -ne 0) {
         Write-Host "FAILED: $Name exited with code $exitCode" -ForegroundColor Red
         exit $exitCode

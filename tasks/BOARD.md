@@ -1,4 +1,4 @@
-﻿# 任务板 · BYD 控车 v1（v1.1）
+# 任务板 · BYD 控车 v1（v1.1）
 
 > 依据 `docs/BLUEPRINT.md` v1.1。状态：`todo / doing / review / done / blocked`。
 > 规则：一个任务一个分支/工作树；任务卡必须写 Owned / Do not touch / Tests first / Acceptance。
@@ -43,14 +43,14 @@
 
 | ID | 批次 | 任务 | Owner | 模块 / 文件 | 依赖 | 验收 | 状态 |
 |---|---|---|---|---|---|---|---|
-| T020 | P1-1 | 真实 BLE 适配器：扫描/GATT/连接/重连/单所有者 | Spark-D2 | `protocol/` | T005 | 真车可连；断线恢复；无并发写帧 | todo |
-| T021 | P1-1 | BLE 认证：随机挑战/DK/老钥匙兼容/回执 | Spark-D3 | `protocol/` | T020 | 20/20 认证；失败可解释 | todo |
-| T022 | P1-1 | 钥匙扫码授权：短 TTL/一次性/VIN 绑定/加密落盘 | Spark-D4 | `protocol/` | T014 | 官方 App 扫码拿到自己的 key | todo |
+| T020 | P1-1 | 真实 BLE 适配器：扫描/GATT/连接/重连/单所有者 | Spark-D2 | `protocol/` | T005 | 真车可连；断线恢复；无并发写帧 | done |
+| T021 | P1-1 | BLE 认证：随机挑战/DK/老钥匙兼容/回执 | Spark-D3 | `protocol/` | T020 | 20/20 认证；失败可解释 | done |
+| T022 | P1-1 | 钥匙扫码授权：短 TTL/一次性/VIN 绑定/加密落盘 | Spark-D4 | `protocol/` | T014 | 官方 App 扫码拿到自己的 key | blocked（缺合法加密材料，先手工导入 DK） |
 | T023 | P1-2 | 钥匙生命周期：过期刷新/撤销/换机/重授权/移除回读 | Spark-D5 | `protocol/`、`data/` | T022 | 移除后回读为空；旧 key 不可用 | todo |
 | T024 | P1-2 | 云端登录/会话/端点/令牌刷新 | Spark-D6 | `protocol/` | T005 | 登录成功；失效可恢复 | todo |
 | T025 | P1-2 | 云端指令队列：唤醒/PIN/下发/轮询/幂等 | Spark-D7 | `protocol/` | T024 | 一条云控端到端成功；无盲重试 | todo |
 | T026 | P1-3 | 真实车况映射：云 117 字段 + BLE 状态帧 + 能力三态 | Spark-A6 | `data/` | T007,T020 | 锁/门/窗/电量/续航/胎压正确 | todo |
-| T027 | P1-3 | 手动控车 E2E：解锁/锁车/后备箱/闪灯/寻车/车窗/空调 | Spark-C7 | `features/home` | T006,T020,T021 | 每动作 ACK/CONFIRMED/失败可辨 | todo |
+| T027 | P1-3 | 手动控车 E2E：解锁/锁车/后备箱/闪灯/寻车/车窗/空调 | Spark-C7 | `features/home` | T006,T020,T021 | 每动作 ACK/CONFIRMED/失败可辨 | doing（BLE 页已通，Home 未接） |
 | T028 | P1-3 | 安全联锁 + 故障矩阵：行车/充电/unknown/门/人 | Spark-A7 | `core/`、`service/` | T026 | 单测覆盖 8 种场景；unknown 必 block | todo |
 | T029 | P1-4 | 诊断包真实化：预览/脱敏/限期删除 | Spark-F2 | `data/`、`features/settings` | T004 | 不含 key/token/VIN/车牌明文 | todo |
 | T030 | P1-4 | 真车 smoke test + 第二晚集成 | AStudio + 你 | `integration/night-2` | T020–T029 | 20 次开关锁；3 次失败恢复 | todo |

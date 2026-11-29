@@ -24,6 +24,7 @@ import java.util.List;
  * 守护与直连通过持有者切换扫描模式（守护=目标车过滤扫描、直连=服务过滤扫描），
  * 直连期间守护暂停，结束后自动恢复守护的扫描。
  */
+@SuppressLint("MissingPermission")
 public final class ScanCoordinator {
 
     public interface ScanListener {

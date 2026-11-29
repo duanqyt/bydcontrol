@@ -1,5 +1,6 @@
 package com.dphonor.roadbook.protocol.real
 
+import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
@@ -41,6 +42,7 @@ import kotlin.coroutines.resume
  * 把它包装成 [BleCoordinator]：连接 / 认证 / 分片写 / 回执全部由底层处理，
  * 这里只负责动作映射、状态归并和权限检查。
  */
+@SuppressLint("MissingPermission")
 class LegacyBleCoordinator(
     context: Context,
     private val prefs: SharedPreferences = context.getSharedPreferences(

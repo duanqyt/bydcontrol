@@ -50,6 +50,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * service/characteristic UUID 由车端运行时给出，先用可配置常量占位；
  * 实车抓包后填入 SharedPreferences 或修改默认占位值。
  */
+@SuppressLint("MissingPermission")
 public class BleDirectChannel {
     public static final String TAG = "BydGuardBle";
 
