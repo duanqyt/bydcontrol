@@ -14,6 +14,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.unit.dp
 import com.dphonor.roadbook.designsystem.theme.DarkGlassTokens
 import com.dphonor.roadbook.designsystem.theme.GlassRadius
 import com.dphonor.roadbook.designsystem.theme.GlassThickness
@@ -74,10 +76,12 @@ fun Modifier.liquidGlass(
         } else {
             token.fill
         }
-        // 阴影：品牌墨色，非纯黑，低 alpha 大气阴影
-        shadowElevation = token.shadowBlur.value
-        ambientShadowColor = token.shadowColor
-        spotShadowColor = token.shadowColor
+        // 阴影（v2 双层）：环境阴影（低 elevation、大范围、低 alpha 大气阴影）+
+        // 聚光阴影（高 elevation、小范围近场投影）。graphicsLayer 只保留一份 spot 投影叠加，
+        // ambient 的弥散感由 ambientShadowColor 的大范围模糊承担，两者共同形成「浮而不飘」。
+        shadowElevation = token.shadowSpotBlur.value
+        ambientShadowColor = token.shadowAmbientColor
+        spotShadowColor = token.shadowSpotColor
         // 不设置 renderEffect：见类文档，RenderEffect 会连内容一起糊掉且对平色填充零收益
         drawWithContent {
             drawGlassMaterial(token, updatedShape, fill)
@@ -87,8 +91,14 @@ fun Modifier.liquidGlass(
 }
 
 /**
- * 绘制玻璃材质本身：半透明填充 + 顶部内高光 + 发丝描边，全部按 shape 填充不溢出圆角。
- * 内容（[DrawContent]）随后叠加绘制，均为实色，保持锐利可读。
+ * 绘制玻璃材质本身：半透明填充 + 顶部内高光 + 左上角受光弧 + 双层内描边，
+ * 全部按 shape 填充不溢出圆角。内容（[DrawContent]）随后叠加绘制，均为实色，保持锐利可读。
+ *
+ * **v2 材质升级（对齐 Liquid Glass 双层模型）：**
+ * - **镜面高光弧**：左上角叠加一段椭圆径向渐变高光（[GlassTokens.rimLightColor]），
+ *   模拟原型 rim-light 的受光弧，纯透明层绘制、不用混合模式，避免触发孤立合成组。
+ * - **双层内描边**：外描边（[GlassTokens.edgeColor]，1px 发丝分隔）+ 内衬高光描边
+ *   （[GlassTokens.innerHighlightColor]，0.5px、内缩 1px），形成「外分隔 + 内受光」的双层边缘。
  */
 private fun DrawScope.drawGlassMaterial(token: GlassTokens, shape: Shape, fill: Color) {
     val outline = shape.createOutline(size, layoutDirection, this)
@@ -107,10 +117,46 @@ private fun DrawScope.drawGlassMaterial(token: GlassTokens, shape: Shape, fill: 
     )
     drawOutline(outline = outline, brush = highlight)
 
-    // 发丝描边：低 alpha 分隔线，强化边缘分离感
+    // 镜面高光弧：左上角椭圆径向渐变，模拟 rim-light 受光弧。
+    // 光源方向固定左上（-45°），椭圆主轴沿对角，纯透明叠加，不改变内容对比。
+    val rimCenterX = size.width * 0.24f
+    val rimCenterY = size.height * 0.22f
+    val rimRadius = maxOf(size.width, size.height) * 0.85f
+    val rim = Brush.radialGradient(
+        colors = listOf(
+            token.rimLightColor,
+            token.rimLightColor.copy(alpha = 0f)
+        ),
+        center = androidx.compose.ui.geometry.Offset(rimCenterX, rimCenterY),
+        radius = rimRadius
+    )
+    drawOutline(outline = outline, brush = rim)
+
+    // 双层内描边：
+    // 1) 外层发丝分隔线（1px），强化边缘分离感；
+    // 2) 内衬高光描边（0.5px、向中心内缩 1dp），让边缘有一道受光内高光，形成双层玻璃边。
+    //    内缩采用「向中心等比缩放」——对圆角形状天然保持同心（圆角同步内缩），符合 skill §7 同心性。
     drawOutline(
         outline = outline,
         color = token.edgeColor,
         style = Stroke(width = 1f)
     )
+    val insetPx = 1.dp.toPx()
+    if (size.width > insetPx * 2f && size.height > insetPx * 2f) {
+        val scaleX = (size.width - insetPx * 2f) / size.width
+        val scaleY = (size.height - insetPx * 2f) / size.height
+        withTransform({
+            translate(
+                size.width * (1f - scaleX) / 2f,
+                size.height * (1f - scaleY) / 2f
+            )
+            scale(scaleX, scaleY)
+        }) {
+            drawOutline(
+                outline = outline,
+                color = token.innerHighlightColor,
+                style = Stroke(width = 0.5f)
+            )
+        }
+    }
 }

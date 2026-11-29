@@ -34,16 +34,29 @@ enum class GlassThickness {
 /**
  * 一档玻璃材质的完整 token。
  *
+ * 在 v1（单一 fill / 单描边 / 单阴影）基础上扩展 v2 的**镜面高光弧、双层内描边、双层阴影**，
+ * 所有新增字段带默认值，既有构造调用点（含 `LightGlassTokens`/`DarkGlassTokens`）无需改动即可编译。
+ *
  * @property baseColor 玻璃底色（品牌面），用于派生填充与降级实色。
  * @property fill 半透明填充色（带 alpha），玻璃在内容之上的着色。
  * @property solidFill 降级（无背景模糊）时的不透明底色，保证可读。
  * @property blur 背景模糊半径（dp）。API 31+ 由 RenderEffect 使用；低版本忽略。
  * @property edgeColor 外层分隔描边（发丝线），低 alpha。
  * @property highlightColor 顶部内高光颜色，绘制为上→下的线性渐变。
- * @property shadowColor 阴影色，取自品牌墨色，非纯黑。
- * @property shadowBlur 阴影模糊半径。
+ * @property shadowColor 阴影色，取自品牌墨色，非纯黑。v1 单阴影兼容字段，等同 ambient。
+ * @property shadowBlur 阴影模糊半径。v1 兼容字段，等同 ambient。
  * @property shadowOffsetY 阴影纵向偏移（恒为正向，向下投落）。
  * @property saturation 饱和度增益（1.4f = 140%），仅 API 33+ 由 SaturationEffect 使用。
+ * @property rimLightColor 受光弧高光色（左上角径向渐变），模拟原型 rim-light 的镜面高光弧，
+ *   纯透明层绘制、不用混合模式。仅在 [edgeColor]/[highlightColor] 基础上补一段左上角受光。
+ * @property innerHighlightColor 内衬高光描边色：在 [edgeColor] 外描边内侧再画一条更亮、更细的
+ *   高光描边，形成「外分隔 + 内受光」的双层边缘。默认取 [highlightColor]。
+ * @property shadowAmbientColor 环境阴影色：低 elevation、大范围、低 alpha 的大气阴影，让玻璃
+ *   「浮」而不「飘」。
+ * @property shadowAmbientBlur 环境阴影模糊半径，通常大于 spot。
+ * @property shadowSpotColor 聚光阴影色：高 elevation、小范围的近场投影，强化悬浮感。
+ *   默认取 [shadowColor]。
+ * @property shadowSpotBlur 聚光阴影模糊半径，通常小于 ambient。
  */
 @Immutable
 data class GlassTokens(
@@ -56,7 +69,13 @@ data class GlassTokens(
     val shadowColor: Color,
     val shadowBlur: Dp,
     val shadowOffsetY: Dp,
-    val saturation: Float
+    val saturation: Float,
+    val rimLightColor: Color = highlightColor,
+    val innerHighlightColor: Color = highlightColor,
+    val shadowAmbientColor: Color = shadowColor,
+    val shadowAmbientBlur: Dp = shadowBlur,
+    val shadowSpotColor: Color = shadowColor,
+    val shadowSpotBlur: Dp = shadowBlur * 0.5f
 )
 
 /** 浅色（日间）玻璃材质 token。底色取暖纸白，与品牌 surface 一致。 */
@@ -71,7 +90,13 @@ val LightGlassTokens = mapOf(
         shadowColor = Color(0x2615181D), // 品牌墨 15%
         shadowBlur = 22.dp,
         shadowOffsetY = 6.dp,
-        saturation = 1.4f
+        saturation = 1.4f,
+        rimLightColor = Color(0xCCFFFFFF),      // 受光弧更亮，镜面高光
+        innerHighlightColor = Color(0xB3FFFFFF), // 内衬高光描边
+        shadowAmbientColor = Color(0x1A15181D), // 环境阴影更淡、更散
+        shadowAmbientBlur = 26.dp,
+        shadowSpotColor = Color(0x3315181D),   // 聚光阴影更浓、更近
+        shadowSpotBlur = 14.dp
     ),
     GlassThickness.Regular to GlassTokens(
         baseColor = Color(0xFFFCFBF7),
@@ -83,7 +108,13 @@ val LightGlassTokens = mapOf(
         shadowColor = Color(0x2615181D),
         shadowBlur = 30.dp,
         shadowOffsetY = 8.dp,
-        saturation = 1.4f
+        saturation = 1.4f,
+        rimLightColor = Color(0xCCFFFFFF),
+        innerHighlightColor = Color(0xB3FFFFFF),
+        shadowAmbientColor = Color(0x1A15181D),
+        shadowAmbientBlur = 36.dp,
+        shadowSpotColor = Color(0x3315181D),
+        shadowSpotBlur = 18.dp
     ),
     GlassThickness.Thick to GlassTokens(
         baseColor = Color(0xFFFCFBF7),
@@ -95,7 +126,13 @@ val LightGlassTokens = mapOf(
         shadowColor = Color(0x4015181D), // 层级更高，阴影略深
         shadowBlur = 38.dp,
         shadowOffsetY = 10.dp,
-        saturation = 1.4f
+        saturation = 1.4f,
+        rimLightColor = Color(0xD9FFFFFF),
+        innerHighlightColor = Color(0xBBFFFFFF),
+        shadowAmbientColor = Color(0x2615181D),
+        shadowAmbientBlur = 46.dp,
+        shadowSpotColor = Color(0x4A15181D),
+        shadowSpotBlur = 22.dp
     )
 )
 
@@ -111,7 +148,13 @@ val DarkGlassTokens = mapOf(
         shadowColor = Color(0x80000000),
         shadowBlur = 22.dp,
         shadowOffsetY = 6.dp,
-        saturation = 1.4f
+        saturation = 1.4f,
+        rimLightColor = Color(0x45FFFFFF),      // 夜间受光弧压低
+        innerHighlightColor = Color(0x38FFFFFF),
+        shadowAmbientColor = Color(0x55000000), // 夜间环境阴影
+        shadowAmbientBlur = 26.dp,
+        shadowSpotColor = Color(0x99000000),
+        shadowSpotBlur = 14.dp
     ),
     GlassThickness.Regular to GlassTokens(
         baseColor = Color(0xFF1B222C),
@@ -123,7 +166,13 @@ val DarkGlassTokens = mapOf(
         shadowColor = Color(0x80000000),
         shadowBlur = 30.dp,
         shadowOffsetY = 8.dp,
-        saturation = 1.4f
+        saturation = 1.4f,
+        rimLightColor = Color(0x45FFFFFF),
+        innerHighlightColor = Color(0x38FFFFFF),
+        shadowAmbientColor = Color(0x55000000),
+        shadowAmbientBlur = 36.dp,
+        shadowSpotColor = Color(0x99000000),
+        shadowSpotBlur = 18.dp
     ),
     GlassThickness.Thick to GlassTokens(
         baseColor = Color(0xFF171D26),
@@ -135,7 +184,13 @@ val DarkGlassTokens = mapOf(
         shadowColor = Color(0x99000000),
         shadowBlur = 38.dp,
         shadowOffsetY = 10.dp,
-        saturation = 1.4f
+        saturation = 1.4f,
+        rimLightColor = Color(0x50FFFFFF),
+        innerHighlightColor = Color(0x40FFFFFF),
+        shadowAmbientColor = Color(0x66000000),
+        shadowAmbientBlur = 46.dp,
+        shadowSpotColor = Color(0xAA000000),
+        shadowSpotBlur = 22.dp
     )
 )
 
@@ -169,6 +224,11 @@ fun GlassThickness.glassToken(): GlassTokens =
 /**
  * 玻璃表面的圆角角色（对齐 skill §7 半径层级，与 HTML 的 radius-* 对应）。
  * 玻璃层使用比内容卡片更大的圆角，强化「悬浮面板」的观感。
+ *
+ * **同心圆角规则（skill §7 Concentricity）：** 嵌套形状共享圆心，
+ * 内层圆角 = 外层圆角 − 内边距（下限取 8dp 的控件最小值）。
+ * 推导一律走 [concentricInner]，不要手写不匹配的半径——嵌套圆角错位是「廉价感」的最快来源。
+ * 典型链路：卡 20（[component]）→ 卡内控件 14（20−6）→ 控件内 icon 容器 10（14−4）。
  */
 object GlassRadius {
     /** 小控件（图标按钮、状态胶囊内层）：对应 radius-control。 */
@@ -182,4 +242,20 @@ object GlassRadius {
 
     /** 胶囊：状态条、底部操作台。 */
     val pill = 999.dp
+
+    /** 控件内圆角下限，低于此值在缩放/按压时会显得尖锐失真。 */
+    val controlMin = 8.dp
+
+    /**
+     * 由外层圆角与内边距推算**同心内层圆角**：`内 = (外 − 内边距).coerceAtLeast(controlMin)`。
+     *
+     * 嵌套形状必须共享圆心——外层用 20、内层用 16 但内边距只有 4 时会错位，
+     * 观感廉价。任何「卡片→卡内控件→控件内 icon 容器」的圆角都应经此函数推导。
+     *
+     * @param outer 外层形状的圆角。
+     * @param padding 内外层之间的留白（内边距）。
+     * @return 内层圆角，不低于 [controlMin]。
+     */
+    fun concentricInner(outer: Dp, padding: Dp): Dp =
+        (outer - padding).coerceAtLeast(controlMin)
 }
