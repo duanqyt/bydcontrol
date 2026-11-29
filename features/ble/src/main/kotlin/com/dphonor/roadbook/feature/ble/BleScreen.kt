@@ -50,13 +50,11 @@ import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /**
- * BLE presence page for the demo build.
+ * BLE 页面：真实直连卡片与存在感场景配置。
  *
- * The page is intentionally self-contained: it owns no repository, touches no
- * GATT channel and exposes no parameters so the shell can host it as a tab.
- * Every switch and threshold is local demo state, while the visible status is
- * pinned to "demo / disconnected / uncalibrated" so it can never be mistaken
- * for a live vehicle report.
+ * 页面自包含：不持有仓库、不直接触碰 GATT 通道，由 shell 作为标签托管。
+ * 顶部展示真实 BLE 直连卡片，下方为存在感（走近/离开/暂停）场景的开关与阈值配置，
+ * 自动动作配置通过 [BleLiveController] 下发给控制器。
  */
 @Composable
 fun BleScreen(controller: BleLiveController? = null) {

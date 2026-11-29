@@ -47,7 +47,6 @@ import com.dphonor.roadbook.protocol.real.LegacyBleCoordinator
 
 /**
  * 真实 BLE 直连卡片：连接、钥匙导入、六个高频遥控动作与操作日志。
- * 只在 [BleMode.REAL] 下显示，演示模式完全离线。
  */
 @Composable
 fun BleLiveCard(controller: BleLiveController, modifier: Modifier = Modifier) {
