@@ -61,11 +61,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 @Composable
 fun BleScreen(controller: BleLiveController? = null) {
     var selectedScene by remember { mutableStateOf(BleScene.Approach) }
-    var showSignalDiagnosis by remember { mutableStateOf(false) }
-    val fallbackMode = remember { kotlinx.coroutines.flow.MutableStateFlow(BleMode.DEMO) }
-    val mode by (controller?.mode ?: fallbackMode)
-        .collectAsStateWithLifecycle()
-    val realMode = controller != null && mode == BleMode.REAL
 
     androidx.compose.runtime.LaunchedEffect(Unit) { controller?.refreshKey() }
 
@@ -82,15 +77,10 @@ fun BleScreen(controller: BleLiveController? = null) {
     var pauseCharging by remember { mutableStateOf(false) }
     var tempParkNoticeVisible by remember { mutableStateOf(false) }
 
-    var enterThreshold by remember { mutableStateOf(-65f) }
-    var leaveThreshold by remember { mutableStateOf(-80f) }
-
     androidx.compose.runtime.LaunchedEffect(controller) {
         controller?.automation?.collect { config ->
             approachUnlock = config.approachUnlock
             leaveAutoLock = config.leaveLock
-            enterThreshold = config.enterThreshold.toFloat()
-            leaveThreshold = config.leaveThreshold.toFloat()
         }
     }
 
@@ -117,35 +107,9 @@ fun BleScreen(controller: BleLiveController? = null) {
                     ),
                 verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.lg)
             ) {
+                // 真实蓝牙直连卡片：唯一路径，无演示模式入口
                 if (controller != null) {
-                    val demoLabel = stringResource(R.string.ble_mode_demo)
-                    val realLabel = stringResource(R.string.ble_mode_real)
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
-                    ) {
-                        SectionHeader(title = stringResource(R.string.ble_mode_section))
-                        SegmentedControl(
-                            options = listOf(demoLabel, realLabel),
-                            selected = if (mode == BleMode.REAL) realLabel else demoLabel,
-                            onSelect = { label ->
-                                controller?.setMode(
-                                    if (label == realLabel) BleMode.REAL else BleMode.DEMO
-                                )
-                            }
-                        )
-                    }
-                }
-
-                if (realMode && controller != null) {
                     BleLiveCard(controller = controller)
-                }
-
-                if (!realMode) DemoBanner()
-
-                if (!realMode) {
-                    ConnectionStatusCard(
-                        onOpenDiagnosis = { showSignalDiagnosis = true }
-                    )
                 }
 
                 Column(
@@ -219,153 +183,6 @@ fun BleScreen(controller: BleLiveController? = null) {
                         visible = tempParkNoticeVisible
                     )
                 }
-            }
-        }
-    }
-
-    if (showSignalDiagnosis) {
-        BottomSheet(
-            title = stringResource(R.string.ble_diagnose_title),
-            onClose = { showSignalDiagnosis = false },
-            closeLabel = stringResource(R.string.ble_sheet_close)
-        ) {
-            Text(
-                text = stringResource(R.string.ble_diagnose_description),
-                style = MaterialTheme.typography.bodyMedium,
-                color = RoadbookTheme.colors.textSecondary
-            )
-            SliderRow(
-                title = stringResource(R.string.ble_threshold_enter),
-                value = enterThreshold,
-                range = ENTER_THRESHOLD_RANGE,
-                unit = stringResource(R.string.ble_unit_dbm),
-                onChange = { next ->
-                    enterThreshold = next
-                    if (leaveThreshold > next - THRESHOLD_HYSTERESIS) {
-                        leaveThreshold = (next - THRESHOLD_HYSTERESIS)
-                            .coerceIn(LEAVE_THRESHOLD_RANGE)
-                    }
-                    controller?.updateAutomation { config ->
-                        config.copy(
-                            enterThreshold = enterThreshold.toInt(),
-                            leaveThreshold = leaveThreshold.toInt(),
-                        )
-                    }
-                }
-            )
-            SliderRow(
-                title = stringResource(R.string.ble_threshold_leave),
-                value = leaveThreshold,
-                range = LEAVE_THRESHOLD_RANGE,
-                unit = stringResource(R.string.ble_unit_dbm),
-                onChange = { next ->
-                    leaveThreshold = next
-                    if (enterThreshold < next + THRESHOLD_HYSTERESIS) {
-                        enterThreshold = (next + THRESHOLD_HYSTERESIS)
-                            .coerceIn(ENTER_THRESHOLD_RANGE)
-                    }
-                    controller?.updateAutomation { config ->
-                        config.copy(
-                            enterThreshold = enterThreshold.toInt(),
-                            leaveThreshold = leaveThreshold.toInt(),
-                        )
-                    }
-                }
-            )
-        }
-    }
-}
-
-@Composable
-private fun DemoBanner(modifier: Modifier = Modifier) {
-    val colors = RoadbookTheme.colors
-
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
-        color = colors.warningSoft,
-        contentColor = colors.warning,
-        border = BorderStroke(1.dp, colors.warning.copy(alpha = 0.4f))
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    horizontal = RoadbookTheme.Spacing.lg,
-                    vertical = RoadbookTheme.Spacing.md
-                ),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(RoadbookTheme.Spacing.sm)
-                    .background(colors.warning, CircleShape)
-            )
-            Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.sm))
-            Text(
-                text = stringResource(R.string.ble_demo_banner),
-                style = MaterialTheme.typography.bodyLarge,
-                color = colors.warning,
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
-}
-
-@Composable
-private fun ConnectionStatusCard(
-    onOpenDiagnosis: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colors = RoadbookTheme.colors
-
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
-        color = colors.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(1.dp, colors.line)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(RoadbookTheme.Spacing.lg),
-            verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)
-        ) {
-            Text(
-                text = stringResource(R.string.ble_status_title),
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            StatusPill(
-                text = stringResource(R.string.ble_status_demo_disconnected),
-                tone = StatusTone.Warning
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
-            ) {
-                ValueTile(
-                    label = stringResource(R.string.ble_signal_label),
-                    value = stringResource(R.string.ble_signal_unknown),
-                    modifier = Modifier.weight(1f)
-                )
-                ValueTile(
-                    label = stringResource(R.string.ble_decision_label),
-                    value = stringResource(R.string.ble_decision_uncalibrated),
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            Button(
-                onClick = onOpenDiagnosis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = RoadbookTheme.Size.touchMin)
-            ) {
-                Text(
-                    text = stringResource(R.string.ble_diagnose_action),
-                    style = MaterialTheme.typography.labelLarge
-                )
             }
         }
     }

@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.dphonor.roadbook.R
-import com.dphonor.roadbook.designsystem.components.glass.AmbientBlobsBackdrop
 import com.dphonor.roadbook.designsystem.components.glass.liquidGlass
 import com.dphonor.roadbook.designsystem.theme.GlassRadius
 import com.dphonor.roadbook.designsystem.theme.GlassThickness
@@ -103,11 +102,9 @@ fun AppShell(
         settingsOpen = false
     }
 
-    // 环境光底：画在内容层之下，玻璃悬浮层（顶栏/底栏）透过它取色，呈现玻璃质感（skill §17.4）。
-    // Scaffold 容器透明，使顶栏/底栏玻璃背后的光斑不被遮挡；内容卡片仍各自实色铺底，保持可读。
+    // 背景回到纯净品牌底（暖纸白/石墨黑），无环境光斑（去演示化）。
+    // 顶栏/底栏玻璃为静态绘制材质（填充+高光+描边+阴影），叠加在内容之上。
     Box(modifier = Modifier.fillMaxSize()) {
-        AmbientBlobsBackdrop(modifier = Modifier.fillMaxSize())
-
         Scaffold(
             containerColor = androidx.compose.ui.graphics.Color.Transparent,
             topBar = {

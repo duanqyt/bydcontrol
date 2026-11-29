@@ -89,10 +89,7 @@ private const val ACTION_START = "start"
 private const val ACTION_FLAMEOUT = "flameout"
 private const val NOTICE_CLEAR_MS = 3_000L
 
-/** 悬浮操作台高度，用于给内容列预留底部空间，避免操作台遮挡最后一条内容。 */
-private val HomeDockHeight = 88.dp
-
-/** 滚动边缘渐隐条高度（skill §6、原型 .scroll-edge）：顶栏下缘与操作台上缘各一条。 */
+/** 滚动边缘渐隐条高度（skill §6、原型 .scroll-edge）：顶栏下缘一条。 */
 private val ScrollEdgeHeight = 32.dp
 
 /** 滚动位移超过此值后渐隐条完全显现（有内容压近玻璃边时才出现）。 */
@@ -134,20 +131,16 @@ private fun ScrollEdgeFade(
 }
 
 /**
- * Vehicle Home for the demo build.
+ * 车辆首页。
  *
- * The page intentionally has no parameters: AppShell owns the window chrome and
- * navigation. All data comes from [DemoGarage], so this surface stays entirely
- * local to the demo.
+ * 页面无参数：AppShell 拥有窗口壳与导航。数据来自 [DemoGarage]（写入点统一属接线冲刺），
+ * 动作通过 [BleLiveController] 真实下发；控制器未连接时诚实提示，无演示模式入口。
  */
 @Composable
 fun HomeScreen(ble: BleLiveController? = null) {
     val snapshot by DemoGarage.state.collectAsStateWithLifecycle()
-    val fallback = remember { kotlinx.coroutines.flow.MutableStateFlow(BleMode.DEMO) }
-    val mode by (ble?.mode ?: fallback).collectAsStateWithLifecycle()
     HomeContent(
         snapshot = snapshot,
-        real = ble != null && mode == BleMode.REAL,
         ble = ble,
     )
 }
@@ -155,12 +148,11 @@ fun HomeScreen(ble: BleLiveController? = null) {
 @Composable
 private fun HomeContent(
     snapshot: VehicleSnapshot,
-    real: Boolean = false,
     ble: BleLiveController? = null,
 ) {
     var localNotice by remember { mutableStateOf<String?>(null) }
     var confirmStart by remember { mutableStateOf<String?>(null) }
-    // 滚动状态：驱动顶栏下缘 / 操作台上缘的滚动边缘渐隐（skill §6 adaptivity、原型 .scroll-edge）
+    // 滚动状态：驱动顶栏下缘的滚动边缘渐隐（skill §6 adaptivity、原型 .scroll-edge）
     val scrollState = rememberLazyListState()
 
     LaunchedEffect(localNotice) {
@@ -171,8 +163,8 @@ private fun HomeContent(
 
     val perform: (String) -> Unit = { id ->
         val controller = ble
-        if (!real || controller == null) {
-            localNotice = "请先在下方切到「真实」模式"
+        if (controller == null) {
+            localNotice = "未连接车辆"
         } else {
             when (id) {
                 ACTION_LOCK -> {
@@ -272,24 +264,16 @@ private fun HomeContent(
                 start = RoadbookTheme.Spacing.lg,
                 top = RoadbookTheme.Spacing.lg,
                 end = RoadbookTheme.Spacing.lg,
-                bottom = RoadbookTheme.Spacing.xxxl + HomeDockHeight
+                bottom = RoadbookTheme.Spacing.xxxl
             ),
             verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.xl)
         ) {
-            item(key = "demo-notice") {
-                Column(verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)) {
-                    ModeNotice(
-                        real = real,
-                        onToggle = {
-                            ble?.setMode(if (real) BleMode.DEMO else BleMode.REAL)
-                        }
-                    )
-                    ResultRibbon(
-                        text = localNotice.orEmpty(),
-                        tone = ResultRibbonTone.Info,
-                        visible = localNotice != null
-                    )
-                }
+            item(key = "notice") {
+                ResultRibbon(
+                    text = localNotice.orEmpty(),
+                    tone = ResultRibbonTone.Info,
+                    visible = localNotice != null
+                )
             }
             item(key = "hero") { VehicleHero(snapshot = snapshot) }
             item(key = "primary") {
@@ -311,7 +295,7 @@ private fun HomeContent(
             item(key = "condition") { VehicleCondition(snapshot = snapshot) }
         }
 
-        // 滚动边缘渐隐（skill §6、原型 .scroll-edge）：顶栏下缘与操作台上缘各一条，
+        // 滚动边缘渐隐（skill §6、原型 .scroll-edge）：顶栏下缘一条，
         // 内容压近时显现，把内容溶入底色，避免直接顶到玻璃边，强化悬浮层与内容的空间分离。
         ScrollEdgeFade(
             scrollState = scrollState,
@@ -321,26 +305,6 @@ private fun HomeContent(
                 .widthIn(max = RoadbookTheme.Size.contentMaxWidth)
                 .fillMaxWidth()
                 .padding(horizontal = RoadbookTheme.Spacing.lg)
-        )
-
-        // 悬浮操作台：Thick 档玻璃，悬浮于内容之上。与顶栏共同构成同屏两层玻璃预算。
-        VehicleActionDock(
-            snapshot = snapshot,
-            onLock = { perform(ACTION_LOCK) },
-            onClimate = { perform(ACTION_AC) },
-            onFind = { perform(ACTION_FIND) },
-            onMain = { perform(ACTION_LOCK) }
-        )
-
-        ScrollEdgeFade(
-            scrollState = scrollState,
-            top = false,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .widthIn(max = RoadbookTheme.Size.contentMaxWidth)
-                .fillMaxWidth()
-                .padding(horizontal = RoadbookTheme.Spacing.lg)
-                .padding(bottom = HomeDockHeight + RoadbookTheme.Spacing.lg)
         )
     }
 
@@ -381,168 +345,6 @@ private fun HomeContent(
                 }
             },
         )
-    }
-}
-
-/**
- * 首页悬浮操作台：Thick 档玻璃胶囊，承载最高频的遥控动作。
- *
- * 玻璃纪律：操作台悬浮在可交互内容之上，用 Thick 档——可读性优先于透光（skill §5），
- * 胶囊必须随时可见边界：填充 + 阴影 + 发丝描边三者齐备，避免与内容卡文字相撞（skill §16 Spatiality）。
- * 这是首页唯一与顶栏并列的悬浮功能层，同屏玻璃层数控制在 2 层内。
- * 快捷动作用 Thin 档内嵌、主操作用品牌主色实色按钮，状态语义色不被玻璃白化。
- */
-@Composable
-private fun BoxScope.VehicleActionDock(
-    snapshot: VehicleSnapshot,
-    onLock: () -> Unit,
-    onClimate: () -> Unit,
-    onFind: () -> Unit,
-    onMain: () -> Unit
-) {
-    val colors = MaterialTheme.colorScheme
-    val locked = snapshot.locked.value
-    // 主按钮显示下一步动作，与 Hero 的 lockText 逻辑一致：已锁→解锁，未锁→落锁，未知→解锁
-    val mainLabel = stringResource(
-        when (locked) {
-            true -> R.string.home_action_unlock
-            false -> R.string.home_action_lock_verb
-            null -> R.string.home_action_unlock
-        }
-    )
-
-    Box(
-        modifier = Modifier
-            .align(Alignment.BottomCenter)
-            .fillMaxWidth()
-            .padding(horizontal = RoadbookTheme.Spacing.lg)
-            .padding(bottom = RoadbookTheme.Spacing.lg)
-            .liquidGlass(
-                thickness = GlassThickness.Thick,
-                shape = RoundedCornerShape(GlassRadius.pill)
-            )
-            .height(HomeDockHeight)
-            .padding(RoadbookTheme.Spacing.sm)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(HomeDockHeight - RoadbookTheme.Spacing.sm * 2),
-            horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.xs)
-        ) {
-            // 第一个 tile 固定「车门」，图标/语义随锁状态，与主按钮的下一步动作区分，避免文案重复
-            DockAction(
-                label = stringResource(R.string.home_dock_door),
-                onClick = onLock
-            )
-            DockAction(
-                label = stringResource(R.string.home_action_ac),
-                onClick = onClimate
-            )
-            DockAction(
-                label = stringResource(R.string.home_action_find),
-                onClick = onFind
-            )
-            DockPrimaryAction(label = mainLabel, onClick = onMain)
-        }
-    }
-}
-
-@Composable
-private fun RowScope.DockAction(label: String, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Button(
-        onClick = onClick,
-        modifier = Modifier
-            .weight(1f)
-            .heightIn(min = RoadbookTheme.Size.touchMin),
-        shape = RoundedCornerShape(GlassRadius.control),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = colors.surface.copy(alpha = 0.25f),
-            contentColor = colors.onSurface
-        ),
-        border = null
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun RowScope.DockPrimaryAction(label: String, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Button(
-        onClick = onClick,
-        modifier = Modifier
-            .weight(1.3f)
-            .heightIn(min = RoadbookTheme.Size.touchMin),
-        shape = RoundedCornerShape(GlassRadius.control),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = colors.primary,
-            contentColor = colors.onPrimary
-        ),
-        border = null
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun ModeNotice(real: Boolean, onToggle: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val roadbookColors = RoadbookTheme.colors
-    val accent = if (real) roadbookColors.success else roadbookColors.warning
-    val background = if (real) roadbookColors.successSoft else roadbookColors.warningSoft
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.small,
-        color = background,
-        contentColor = colors.onSurface,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = RoadbookTheme.Spacing.lg, vertical = RoadbookTheme.Spacing.md),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(RoadbookTheme.Spacing.sm)
-                    .background(accent, CircleShape)
-            )
-            Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.sm))
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.xs)
-            ) {
-                Text(
-                    text = if (real) "真实车控已开启" else stringResource(R.string.home_demo_mode),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = colors.onSurface
-                )
-                Text(
-                    text = if (real) {
-                        "操作会真实下发到车辆；车况数值来自本机缓存。"
-                    } else {
-                        stringResource(R.string.home_demo_caption)
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = roadbookColors.textSecondary
-                )
-            }
-            androidx.compose.material3.TextButton(onClick = onToggle) {
-                Text(text = if (real) "切回本机" else "切到真实")
-            }
-        }
     }
 }
 
@@ -603,59 +405,19 @@ private fun VehicleHero(snapshot: VehicleSnapshot) {
         else -> StatusTone.Neutral
     }
 
-    val gridColor = colors.outlineVariant.copy(alpha = 0.22f)
-    val glowColor = colors.primary.copy(alpha = 0.06f)
-
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = colors.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = RoadbookTheme.Elevation.card),
-        border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.28f))
+        border = BorderStroke(1.dp, colors.outlineVariant)
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(MaterialTheme.shapes.large)
-                .drawBehind {
-                    val step = RoadbookTheme.Spacing.xl.toPx()
-                    val hairline = 1.dp.toPx()
-
-                    var x = step
-                    while (x < size.width) {
-                        drawLine(
-                            color = gridColor,
-                            start = Offset(x, 0f),
-                            end = Offset(x, size.height),
-                            strokeWidth = hairline
-                        )
-                        x += step
-                    }
-
-                    var y = step
-                    while (y < size.height) {
-                        drawLine(
-                            color = gridColor,
-                            start = Offset(0f, y),
-                            end = Offset(size.width, y),
-                            strokeWidth = hairline
-                        )
-                        y += step
-                    }
-
-                    drawCircle(
-                        color = glowColor,
-                        radius = size.width * 0.55f,
-                        center = Offset(size.width * 1.02f, size.height * 0.02f)
-                    )
-                }
+                .padding(RoadbookTheme.Spacing.xl),
+            verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.lg)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(RoadbookTheme.Spacing.xl),
-                verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.lg)
-            ) {
                 Column(verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.xs)) {
                     Text(
                         text = stringResource(R.string.home_current_vehicle),
@@ -723,7 +485,6 @@ private fun VehicleHero(snapshot: VehicleSnapshot) {
                         )
                     }
                 }
-            }
         }
     }
 }
