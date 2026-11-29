@@ -12,7 +12,6 @@ import com.dphonor.roadbook.core.domain.CommandResult
 import com.dphonor.roadbook.core.domain.Confirmation
 import com.dphonor.roadbook.core.error.AppError
 import com.dphonor.roadbook.core.model.AcState
-import com.dphonor.roadbook.core.model.Cycle
 import com.dphonor.roadbook.core.model.Field
 import com.dphonor.roadbook.core.model.Source
 import com.dphonor.roadbook.core.model.VehicleField
@@ -33,16 +32,27 @@ import java.util.UUID
  *
  * 会话来自 WatchQrService.saveKey() 落盘的 `ble_watch_session` JSON（prefs "guard"），
  * login() 时 restore 到 [WatchApiClient]；execute() 映射 ActionId → 云端 commandType，
- * 走 remoteControl → 轮询 remoteControlResult；fetchSnapshot() 走 P_RT_REQ/P_RT_RES。
+ * 走 remoteControl → 轮询 remoteControlResult；fetchSnapshot() 走 WatchVehicleFetcher +
+ * [CloudStatusBridge.toPatch]，字段名全部来自 qinl 原版逆向，不做任何猜测。
+ *
+ * qinl 语义对齐（全部有 qinl 源 file:line 背书，照抄不猜）：
+ *  - commandType 见 [commandTypeOf]；VPDREMOTEPOWER 在 qinl watch 通道不存在、属未验证假设，
+ *    保持「已发送/未确认」三态，绝不把受理当成功。
+ *  - Ac 参数为官方 5 键集（WatchCloud.java:86-117）。
+ *  - tbox_version / auto_type 取自会话（CloudControl.java:197-203），不硬编码。
+ *  - 轮询成功判定 controlState==2 或 res==1（CloudControl.java:282-289），废外层 "result"。
+ *  - 轮询节奏 10×1500ms，终态即返。
+ *  - remoteAwake 失败仍尝试发送，code=2 二次唤醒重试（CloudControl.java:214-250）。
+ *  - commandPwd 取 client.getPassWord()。
  */
 class CloudControlChannel(
     private val prefs: SharedPreferences,
     private val vin: String,
     private val energyType: String = ENERGY_TYPE_EV,
-    /** 控车 PIN：仅 CLEAR_PIN 需要时传，其余指令 qinl 语义下为空串。 */
+    /** 控车 PIN：仅 CLEAR_PIN 需要时传；qinl 语义下实际取 client.getPassWord()。 */
     private val commandPwd: String = "",
-    private val pollIntervalMs: Long = 2000,
-    private val pollAttempts: Int = 8,
+    private val pollIntervalMs: Long = 1500,
+    private val pollAttempts: Int = 10,
     private val client: WatchApiClient = WatchApiClient(),
     /** 仅测试注入用；生产路径传 null，init 用 null 时跳过（WatchChan 由调用方负责）。 */
     private val appContext: Context? = null,
@@ -57,6 +67,11 @@ class CloudControlChannel(
 
     private val _state = MutableStateFlow<CloudState>(CloudState.LoggedOut)
     override val state: StateFlow<CloudState> = _state.asStateFlow()
+
+    /** 会话里的 tbox_version；缺省 "1"（与 CloudControl.java:197-199 一致）。 */
+    private var tboxVersion: String = DEFAULT_TBOX_VERSION
+    /** 会话里的 auto_type；可空串（qinl 拿不到时传空串，不是 "0"）。 */
+    private var autoType: String = ""
 
     // ---- 登录 / 会话恢复 ----
 
@@ -85,6 +100,9 @@ class CloudControlChannel(
                 s.optString(KEY_PASS_WORD),
                 s.optString(KEY_SUPPORT),
             )
+            // tbox_version / auto_type 来自会话（CloudControl.java:197-203），不硬编码。
+            tboxVersion = s.optString(KEY_TBOX_VERSION).ifBlank { DEFAULT_TBOX_VERSION }
+            autoType = s.optString(KEY_AUTO_TYPE)
             !client.getEncryToken().isNullOrBlank()
         } catch (e: Exception) {
             false
@@ -103,23 +121,45 @@ class CloudControlChannel(
         val commandType = commandTypeOf(request.action)
             ?: return CommandResult.Failed(request.id, Channel.CLOUD, AppError.Unsupported, retryable = false)
         val params = controlParamsFor(request)
-        val serial = UUID.randomUUID().toString()
+        // requestSerial 去横线大写（CloudControl.java:169）。
+        val serial = UUID.randomUUID().toString().replace("-", "").uppercase()
         val startedAt = System.currentTimeMillis()
         return withContext(Dispatchers.IO) {
             try {
-                // 发控车指令前先唤醒 T-Box：车机休眠时直接发会回 code=2。
-                client.remoteAwake(vin)
-                client.remoteControl(
-                    vin,
-                    TBOX_VERSION,
-                    serial,
-                    AUTO_TYPE,
-                    commandPwd,
-                    commandType,
-                    params,
-                    PROTOCOL_VERSION,
-                    DEVICE_TYPE,
-                )
+                // 发控车指令前先唤醒 T-Box：失败仍尝试发送（车机可能已在线）。
+                runCatching { client.remoteAwake(vin) }
+                try {
+                    client.remoteControl(
+                        vin,
+                        tboxVersion,
+                        serial,
+                        autoType,
+                        client.getPassWord().orEmpty(),
+                        commandType,
+                        params,
+                        PROTOCOL_VERSION,
+                        DEVICE_TYPE,
+                    )
+                } catch (e: WatchApiError) {
+                    // code=2 网络繁忙：二次唤醒后重试一次（CloudControl.java:214-250）。
+                    if (isBusyError(e)) {
+                        runCatching { client.remoteAwake(vin) }
+                        delay(RETRY_WAKE_MS)
+                        client.remoteControl(
+                            vin,
+                            tboxVersion,
+                            serial,
+                            autoType,
+                            client.getPassWord().orEmpty(),
+                            commandType,
+                            params,
+                            PROTOCOL_VERSION,
+                            DEVICE_TYPE,
+                        )
+                    } else {
+                        throw e
+                    }
+                }
             } catch (e: WatchApiError) {
                 return@withContext CommandResult.Failed(
                     request.id, Channel.CLOUD,
@@ -130,20 +170,22 @@ class CloudControlChannel(
                 return@withContext CommandResult.Failed(request.id, Channel.CLOUD, AppError.CloudOffline, retryable = true)
             }
 
-            // 轮询 P_CONTROL_RESULT 拿执行结果
+            // 轮询 P_CONTROL_RESULT 拿执行结果：10×1500ms，终态即返。
+            // 成功判定 controlState==2 或 res==1（CloudControl.java:282-289），废外层 "result" 字段。
             repeat(pollAttempts) {
                 delay(pollIntervalMs)
                 try {
                     val r = client.remoteControlResult(
-                        vin, TBOX_VERSION, serial, commandType, PROTOCOL_VERSION, DEVICE_TYPE,
+                        vin, tboxVersion, serial, commandType, PROTOCOL_VERSION, DEVICE_TYPE,
                     )
-                    val result = r.optInt("result", -1)
-                    when (result) {
-                        RESULT_SUCCESS -> return@withContext CommandResult.Confirmed(
+                    val controlState = r.optInt("controlState", -1)
+                    val res = r.optInt("res", -1)
+                    when {
+                        controlState == 2 || res == 1 -> return@withContext CommandResult.Confirmed(
                             request.id, Channel.CLOUD, Confirmation.CLOUD_RESULT,
                             System.currentTimeMillis() - startedAt,
                         )
-                        RESULT_REJECTED -> return@withContext CommandResult.Failed(
+                        controlState > 2 -> return@withContext CommandResult.Failed(
                             request.id, Channel.CLOUD, AppError.CloudRejected, retryable = false,
                         )
                     }
@@ -156,6 +198,7 @@ class CloudControlChannel(
                     // 网络抖动继续轮询
                 }
             }
+            // 指令已受理但未等到终态：保持「已发送/未确认」语义，绝不把受理当成功。
             CommandResult.Failed(request.id, Channel.CLOUD, AppError.NoAck, retryable = true)
         }
     }
@@ -163,56 +206,34 @@ class CloudControlChannel(
     // ---- 实时车况 ----
 
     override suspend fun fetchSnapshot(): Result<VehiclePatch> = withContext(Dispatchers.IO) {
-        val now = System.currentTimeMillis()
-        try {
-            // 先发起实时请求（P_RT_REQ），再轮询 P_RT_RES 拿真实车况，最后 getStatusNow 补充。
-            val rt = client.vehicleRealTimeRequest(vin, energyType, PROTOCOL_VERSION, TBOX_VERSION)
-            val serial = rt.optString("requestSerial", "").ifBlank { rt.optString("uuid", "") }
-            var merged = JSONObject()
-            if (serial.isNotBlank()) {
-                repeat(RT_RES_POLL_TIMES) {
-                    delay(RT_RES_POLL_MS)
-                    runCatching {
-                        val res = client.vehicleRealTimeResult(
-                            vin, energyType, TBOX_VERSION, serial,
-                            PROTOCOL_VERSION, SUPPORT,
-                        )
-                        val fields = res.optJSONObject("vehicleStatus")
-                            ?: res.optJSONObject("status")
-                            ?: res
-                        for (k in fields.keys()) {
-                            if (!merged.has(k)) merged.put(k, fields.opt(k))
-                        }
-                    }
-                    if (merged.length() > 5) return@repeat
-                }
-            }
-            // statusNow 的 AC/座椅等字段总是回，作为兜底合并（不覆盖已有真实值）。
-            runCatching {
-                val now = client.statusNow(vin)
-                for (k in now.keys()) {
-                    if (!merged.has(k)) merged.put(k, now.opt(k))
-                }
-            }
-            Result.success(mapPatch(merged, now))
-        } catch (e: WatchApiError) {
-            val err = if (isAuthError(e)) AppError.CloudAuth else AppError.CloudOffline
-            _state.value = CloudState.Degraded(err)
-            Result.failure(e)
+        // 走 qinl 移植的 WatchVehicleFetcher 解析 + CloudStatusBridge.toPatch，字段名原版逆向，不猜。
+        // WatchVehicleFetcher.fetch 内部已处理会话恢复/轮询/落盘，失败返回 null。
+        val appCtx = appContext
+        if (appCtx == null) {
+            _state.value = CloudState.Degraded(AppError.CloudOffline)
+            return@withContext Result.failure(IllegalStateException("fetchSnapshot 需要 Context"))
+        }
+        val status = try {
+            com.dphonor.bydguard.watch.WatchVehicleFetcher.fetch(appCtx)
         } catch (e: Exception) {
             _state.value = CloudState.Degraded(AppError.CloudOffline)
-            Result.failure(e)
+            return@withContext Result.failure(e)
         }
+        if (status == null) {
+            _state.value = CloudState.Degraded(AppError.CloudOffline)
+            return@withContext Result.failure(IllegalStateException("云端车况未就绪或会话失效"))
+        }
+        Result.success(CloudStatusBridge.toPatch(status))
     }
 
     // ---- 动作映射 ----
 
-    /** 调试用：把 P_STATUS_NOW 原始解密响应落盘，用于车况字段名标定。 */
+    /** 调试用：把 P_RT_REQ/P_RT_RES×3/P_STATUS_NOW 原始解密响应落盘，用于录制真实响应 fixture。 */
     suspend fun dumpRawStatus(vin: String, out: java.io.File) = withContext(Dispatchers.IO) {
-        runCatching {
-            val rt = client.vehicleRealTimeRequest(vin, energyType, PROTOCOL_VERSION, TBOX_VERSION)
+        val sb = StringBuilder()
+        try {
+            val rt = client.vehicleRealTimeRequest(vin, energyType, PROTOCOL_VERSION, tboxVersion)
             val serial = rt.optString("requestSerial", "").ifBlank { rt.optString("uuid", "") }
-            val sb = StringBuilder()
             sb.append("== P_RT_REQ ==\n").append(rt.toString(2)).append('\n')
             if (serial.isNotBlank()) {
                 repeat(3) {
@@ -221,7 +242,7 @@ class CloudControlChannel(
                     runCatching {
                         sb.append(
                             client.vehicleRealTimeResult(
-                                vin, energyType, TBOX_VERSION, serial,
+                                vin, energyType, tboxVersion, serial,
                                 PROTOCOL_VERSION, SUPPORT,
                             ).toString(2)
                         ).append('\n')
@@ -229,102 +250,82 @@ class CloudControlChannel(
                 }
             }
             sb.append("== P_STATUS_NOW ==\n").append(client.statusNow(vin).toString(2)).append('\n')
-            out.writeText(sb.toString())
+        } catch (e: Exception) {
+            sb.append("== DUMP_ERR ==\n").append(e).append('\n')
         }
+        out.writeText(sb.toString())
     }
 
+    /**
+     * ActionId → 云端 commandType（qinl WatchCloud 语义，全部有源 file:line 背书）。
+     * VPDREMOTEPOWER 在 qinl watch 通道不存在、属未验证假设：调用方必须按「已发送/未确认」处理。
+     */
     fun commandTypeOf(action: ActionId): String? = when (action) {
         ActionId.UNLOCK -> "OPENDOOR"
         ActionId.LOCK -> "LOCKDOOR"
         ActionId.AC_ON -> "OPENAIR"
         ActionId.AC_OFF -> "CLOSEAIR"
         ActionId.TRUNK_OPEN -> "OPENTRUNK"
+        ActionId.TRUNK_CLOSE -> "CLOSETRUNK"
         ActionId.FLASH -> "FLASHLIGHTNOWHISTLE"
         ActionId.FIND -> "FINDCAR"
         ActionId.WINDOWS_CLOSE -> "CLOSEWINDOW"
+        ActionId.WINDOWS_VENT -> "DOWNWINDOW"
+        ActionId.ENGINE_START -> "RUNENGINENODRIVE"
+        ActionId.ENGINE_STOP -> "VPDREMOTEPOWER"
         else -> null
     }
 
+    /**
+     * Ac 参数：官方 5 键集（WatchCloud.java:86-117）。
+     * t = coerce(tempC, 17, 33) - 16；档位 1~5 = 10/15/20/25/30 分钟。
+     * cycleMode=2、remoteMode=4 为固定值。
+     */
     private fun controlParamsFor(request: CommandRequest): String = when (val args = request.args) {
         is CommandArgs.Ac -> JSONObject()
-            .put("temp", args.tempC)
-            .put("duration", args.minutes)
+            .put("copilotSettingTemp", acTempCode(args.tempC))
+            .put("mainSettingTemp", acTempCode(args.tempC))
+            .put("cycleMode", 2)
+            .put("remoteMode", 4)
+            .put("timeSpan", acTimeSpan(args.minutes))
             .toString()
         else -> "{}"
     }
 
-    // ---- 车况字段映射 ----
+    /** 温度 → 云端编码：coerce(tempC,17,33)-16。 */
+    private fun acTempCode(tempC: Double): Int =
+        tempC.coerceIn(17.0, 33.0).toInt() - 16
 
-    internal fun mapPatch(o: JSONObject, at: Long): VehiclePatch {
-        val fields = LinkedHashMap<VehicleField, Field<*>>()
-        fun put(field: VehicleField, value: Any?) {
-            if (value != null) fields[field] = Field(value, Source.CLOUD, at)
-        }
-
-        put(VehicleField.LOCKED, optBool(o, "doorLockStatus"))
-        put(VehicleField.ENGINE_ON, optBool(o, "engineStatus"))
-        put(VehicleField.CHARGING, optBool(o, "chargingState"))
-        put(VehicleField.TRUNK, optBool(o, "trunkStatus"))
-        put(VehicleField.SKYLIGHT, optBool(o, "skylightStatus"))
-        put(VehicleField.BATTERY, optInt(o, "batteryPercent"))
-        put(VehicleField.EV_RANGE, optInt(o, "evBatteryRange"))
-        put(VehicleField.FUEL, optInt(o, "fuelPercent"))
-        put(VehicleField.SPEED, optInt(o, "velocity"))
-        put(VehicleField.MILEAGE, optInt(o, "odometer"))
-        put(VehicleField.INSIDE_TEMP, optDouble(o, "interiorTemperature"))
-        put(VehicleField.OUTSIDE_TEMP, optDouble(o, "externalTemperature"))
-
-        optInt(o, "tirePressureFL")?.let { fields[VehicleField.TIRE_0] = Field(it, Source.CLOUD, at) }
-        optInt(o, "tirePressureFR")?.let { fields[VehicleField.TIRE_1] = Field(it, Source.CLOUD, at) }
-        optInt(o, "tirePressureRL")?.let { fields[VehicleField.TIRE_2] = Field(it, Source.CLOUD, at) }
-        optInt(o, "tirePressureRR")?.let { fields[VehicleField.TIRE_3] = Field(it, Source.CLOUD, at) }
-
-        val acOn = optBool(o, "acStatus")
-        if (acOn != null) {
-            fields[VehicleField.AC] = Field(
-                AcState(on = acOn, targetC = optDouble(o, "acTargetTemp")),
-                Source.CLOUD, at,
-            )
-        }
-        return VehiclePatch(fields)
+    /** 时长分钟 → 云端档位 1~5 = 10/15/20/25/30min；其余就近映射。 */
+    private fun acTimeSpan(minutes: Int): Int = when {
+        minutes <= 10 -> 1
+        minutes <= 15 -> 2
+        minutes <= 20 -> 3
+        minutes <= 25 -> 4
+        else -> 5
     }
-
-    private fun optBool(o: JSONObject, key: String): Boolean? = when (o.optString(key, "")) {
-        "1" -> true
-        "0" -> false
-        else -> null
-    }
-
-    private fun optInt(o: JSONObject, key: String): Int? =
-        if (o.has(key) && !o.isNull(key)) {
-            val v = o.optInt(key, Int.MIN_VALUE)
-            if (v != Int.MIN_VALUE) v else null
-        } else null
-
-    private fun optDouble(o: JSONObject, key: String): Double? =
-        if (o.has(key) && !o.isNull(key)) {
-            val v = o.optDouble(key, Double.NaN)
-            if (!v.isNaN()) v else null
-        } else null
 
     private fun isAuthError(e: WatchApiError): Boolean =
         e.message?.contains("code=3") == true || e.message?.contains("token", ignoreCase = true) == true
+
+    /** 服务端「网络繁忙」多半是 T-Box 未就绪，可唤醒后重试（CloudControl.java:326-328）。 */
+    private fun isBusyError(e: WatchApiError): Boolean {
+        val m = e.message ?: ""
+        return m.contains("code=2") || m.contains("网络繁忙") || m.contains("稍后再试")
+    }
 
     companion object {
         /** 与 WatchQrService.saveKey() 落盘键一致。 */
         const val SESSION_KEY = "ble_watch_session"
         const val ENERGY_TYPE_EV = "0"
-        const val TBOX_VERSION = "3.3.3"
+        /** tbox_version 缺省值（CloudControl.java:198-199）。 */
+        const val DEFAULT_TBOX_VERSION = "1"
         const val PROTOCOL_VERSION = "1.1.0"
-        const val AUTO_TYPE = "1"
         const val DEVICE_TYPE = "0"
         const val SUPPORT = "0"
-        const val RT_RES_POLL_TIMES = 6
         const val RT_RES_POLL_MS = 2000L
-
-        /** remoteControlResult result 语义：0=成功，其他=拒绝/失败。 */
-        const val RESULT_SUCCESS = 0
-        const val RESULT_REJECTED = 1
+        /** code=2 二次唤醒后等待重试的间隔（CloudControl.java:246）。 */
+        private const val RETRY_WAKE_MS = 1200L
 
         private const val KEY_WATCH_IMEI = "watch_imei"
         private const val KEY_SIGN_TOKEN = "sign_token"
@@ -340,12 +341,15 @@ class CloudControlChannel(
         private const val KEY_PASS_WORD = "pass_word"
         private const val KEY_SUPPORT = "support"
         private const val KEY_TIME_BASE = "time_base"
+        private const val KEY_TBOX_VERSION = "tbox_version"
+        private const val KEY_AUTO_TYPE = "auto_type"
 
         /** 便捷构造：从 Context 拿 "guard" prefs。 */
         fun from(context: Context, vin: String): CloudControlChannel =
             CloudControlChannel(
                 context.getSharedPreferences("guard", Context.MODE_PRIVATE),
                 vin,
+                appContext = context.applicationContext,
             )
     }
 }
