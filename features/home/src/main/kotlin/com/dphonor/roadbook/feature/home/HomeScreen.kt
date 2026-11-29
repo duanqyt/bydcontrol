@@ -5,21 +5,27 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -60,6 +66,9 @@ import com.dphonor.roadbook.designsystem.components.actions.ValueTile
 import com.dphonor.roadbook.designsystem.components.feedback.ResultRibbon
 import com.dphonor.roadbook.designsystem.components.feedback.ResultRibbonTone
 import com.dphonor.roadbook.designsystem.components.forms.SwitchRow
+import com.dphonor.roadbook.designsystem.components.glass.liquidGlass
+import com.dphonor.roadbook.designsystem.theme.GlassRadius
+import com.dphonor.roadbook.designsystem.theme.GlassThickness
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import kotlinx.coroutines.delay
 import kotlin.math.round
@@ -73,6 +82,9 @@ private const val ACTION_FIND = "find"
 private const val ACTION_START = "start"
 private const val ACTION_FLAMEOUT = "flameout"
 private const val NOTICE_CLEAR_MS = 3_000L
+
+/** 悬浮操作台高度，用于给内容列预留底部空间，避免操作台遮挡最后一条内容。 */
+private val HomeDockHeight = 88.dp
 
 /**
  * Vehicle Home for the demo build.
@@ -210,7 +222,7 @@ private fun HomeContent(
                 start = RoadbookTheme.Spacing.lg,
                 top = RoadbookTheme.Spacing.lg,
                 end = RoadbookTheme.Spacing.lg,
-                bottom = RoadbookTheme.Spacing.xxl
+                bottom = RoadbookTheme.Spacing.xxxl + HomeDockHeight
             ),
             verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.xl)
         ) {
@@ -248,6 +260,15 @@ private fun HomeContent(
             }
             item(key = "condition") { VehicleCondition(snapshot = snapshot) }
         }
+
+        // 悬浮操作台：Regular 档玻璃，悬浮于内容之上。与顶栏共同构成同屏两层玻璃预算。
+        VehicleActionDock(
+            snapshot = snapshot,
+            onLock = { perform(ACTION_LOCK) },
+            onClimate = { perform(ACTION_AC) },
+            onFind = { perform(ACTION_FIND) },
+            onMain = { perform(ACTION_LOCK) }
+        )
     }
 
     confirmStart?.let { kind ->
@@ -286,6 +307,110 @@ private fun HomeContent(
                     Text("取消")
                 }
             },
+        )
+    }
+}
+
+/**
+ * 首页悬浮操作台：Regular 档玻璃胶囊，承载最高频的遥控动作。
+ *
+ * 玻璃纪律：这是首页唯一与顶栏并列的悬浮功能层，同屏玻璃层数控制在 2 层内。
+ * 快捷动作用 Thin 档内嵌、主操作用品牌主色实色按钮，状态语义色不被玻璃白化。
+ */
+@Composable
+private fun BoxScope.VehicleActionDock(
+    snapshot: VehicleSnapshot,
+    onLock: () -> Unit,
+    onClimate: () -> Unit,
+    onFind: () -> Unit,
+    onMain: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val locked = snapshot.locked.value
+    val mainLabel = stringResource(
+        if (locked == true) R.string.home_action_unlock else R.string.home_action_lock
+    )
+
+    Box(
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .padding(horizontal = RoadbookTheme.Spacing.lg)
+            .padding(bottom = RoadbookTheme.Spacing.lg)
+            .liquidGlass(
+                thickness = GlassThickness.Regular,
+                shape = RoundedCornerShape(GlassRadius.pill)
+            )
+            .height(HomeDockHeight)
+            .padding(RoadbookTheme.Spacing.sm)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(HomeDockHeight - RoadbookTheme.Spacing.sm * 2),
+            horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.xs)
+        ) {
+            DockAction(
+                label = stringResource(
+                    if (locked == true) R.string.home_action_unlock else R.string.home_action_lock
+                ),
+                onClick = onLock
+            )
+            DockAction(
+                label = stringResource(R.string.home_action_ac),
+                onClick = onClimate
+            )
+            DockAction(
+                label = stringResource(R.string.home_action_find),
+                onClick = onFind
+            )
+            DockPrimaryAction(label = mainLabel, onClick = onMain)
+        }
+    }
+}
+
+@Composable
+private fun RowScope.DockAction(label: String, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Button(
+        onClick = onClick,
+        modifier = Modifier
+            .weight(1f)
+            .heightIn(min = RoadbookTheme.Size.touchMin),
+        shape = RoundedCornerShape(GlassRadius.control),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = colors.surface.copy(alpha = 0.25f),
+            contentColor = colors.onSurface
+        ),
+        border = null
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun RowScope.DockPrimaryAction(label: String, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Button(
+        onClick = onClick,
+        modifier = Modifier
+            .weight(1.3f)
+            .heightIn(min = RoadbookTheme.Size.touchMin),
+        shape = RoundedCornerShape(GlassRadius.control),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = colors.primary,
+            contentColor = colors.onPrimary
+        ),
+        border = null
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1
         )
     }
 }
