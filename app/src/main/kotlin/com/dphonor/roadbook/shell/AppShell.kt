@@ -3,6 +3,9 @@
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
@@ -28,7 +31,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -38,9 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.dphonor.roadbook.R
 import com.dphonor.roadbook.designsystem.components.actions.RoadbookIcon
-import com.dphonor.roadbook.designsystem.components.glass.liquidGlass
 import com.dphonor.roadbook.designsystem.theme.GlassRadius
-import com.dphonor.roadbook.designsystem.theme.GlassThickness
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import com.dphonor.roadbook.feature.account.AccountScreen
 import com.dphonor.roadbook.feature.account.KeyProvisioningController
@@ -215,6 +220,13 @@ fun AppShell(
  * 玻璃纪律：顶栏/底栏是悬浮在内容之上的功能层，使用 Regular 档玻璃。
  * [topPadding]/[bottomPadding] 由 Scaffold 的栏高度决定，左右内缩对应 HTML 顶栏/操作台的 12px 内边距。
  * 栏本身不承载内容底色，由玻璃材质与发丝描边承担边缘分离。
+ *
+ * 终局实现说明：此前走 designsystem 的 `liquidGlass`（graphicsLayer + drawWithContent 自绘），
+ * 在当前 Compose 版本上存在节点级捕获陈旧——重组发生、TopAppBar 标题色已跟随主题，
+ * 但 graphicsLayer 节点持有的绘制 lambda 永远用首次捕获的浅色值，导致「内容已暗、玻璃仍浅」。
+ * 这里改用**声明式修饰符链**：填充/高光/描边/阴影颜色全部在组合期直接取
+ * [MaterialTheme.colorScheme]（内容区已证明该路径 100% 跟随主题），机制上不存在捕获陈旧。
+ * designsystem 的 liquidGlass 公共 API 保留给其它调用点，本容器不再走那条自绘路径。
  */
 @Composable
 private fun GlassBarContainer(
@@ -223,16 +235,41 @@ private fun GlassBarContainer(
     bottomPadding: Dp = 0.dp,
     content: @Composable () -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(GlassRadius.component)
+    // 玻璃底色直接取主题 surface（日夜不同色），alpha 沿用 Regular 档语义（夜 0.65 / 日 0.57），
+    // 无需按日夜区分——surface 本身已日夜不同色。
+    val fill = cs.surface.copy(alpha = 0.65f)
+    // 发丝描边：取 outlineVariant 低 alpha，强化边缘分离感。
+    val edge = cs.outlineVariant.copy(alpha = 0.35f)
+    // 顶部内高光色：surface 低 alpha，向下渐变到透明，模拟受光面亮弧（仅顶部一段，不压低内容对比）。
+    val highlight = cs.surface.copy(alpha = 0.35f)
     Box(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = GlassBarInset)
             .padding(top = topPadding, bottom = bottomPadding)
-            .liquidGlass(
-                thickness = GlassThickness.Regular,
-                shape = RoundedCornerShape(GlassRadius.component)
+            .shadow(
+                elevation = 18.dp,
+                shape = shape,
+                ambientColor = cs.scrim,
+                spotColor = cs.scrim
             )
+            .clip(shape)
+            .background(fill)
+            .border(1.dp, edge, shape)
     ) {
+        // 顶部内高光：Canvas 画一段从 highlight 到透明的垂直渐变（高 30%）。
+        // Canvas 作为 Box 子项，被上方 .clip(shape) 裁切，不溢出圆角。
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(highlight, Color.Transparent),
+                    startY = 0f,
+                    endY = size.height * 0.3f
+                )
+            )
+        }
         content()
     }
 }
