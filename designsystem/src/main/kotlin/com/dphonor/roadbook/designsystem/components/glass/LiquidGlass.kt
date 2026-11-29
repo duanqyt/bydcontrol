@@ -1,15 +1,12 @@
 package com.dphonor.roadbook.designsystem.components.glass
 
-import android.os.Build
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -22,22 +19,27 @@ import com.dphonor.roadbook.designsystem.theme.glassToken
 /**
  * Liquid Glass 材质背景绘制工具。
  *
- * API 31+：通过 [BlurEffect]（[TileMode.Clamp] 边缘）作用于 graphicsLayer，对玻璃表面
- * 自身渲染做真实模糊，得到磨砂质感；描边与顶部内高光仍为实色绘制。
+ * 材质统一走**静态绘制**：半透明填充 + 顶部内高光渐变 + 发丝描边 + 品牌墨色阴影，
+ * 不挂载任何 RenderEffect 背景模糊。
  *
- * API 26–30：无背景模糊能力，回退为「半透明底 + 渐变描边」近似——即只绘制半透明填充、
- * 顶部高光渐变与发丝描边，观感为一层带高光的半透明面板（skill §14 的降级基线）。
+ * 为什么不做 RenderEffect 模糊（skill §6 铁律「Never blur content itself」、§16 blur-cost 测试、
+ * 反模式 #14/#21）：
+ * - Compose 的 `graphicsLayer.renderEffect` 只能模糊该节点**自身的渲染**，无法采样节点背后的内容。
+ *   `drawContent()` 与材质绘制在同一层里执行，`BlurEffect` 会把层内的**文字与图标一并糊掉**，
+ *   导致标题、按钮文字、导航图标不可读（API 31+ 实测复现）。
+ * - 对纯色半透明填充做自模糊收益为零：平色糊完仍是平色，像素差异≈0（skill §16 的 blur-cost 测试），
+ *   纯付出可读性代价。玻璃的「磨砂感」若要成立，需要的是**背后有结构可透出**，而非对自身做模糊。
+ * - 因此玻璃的观感来自「半透明填充 + 顶部高光 + 发丝描边 + 阴影」的组合，配合有内容（环境光斑/车景）
+ *   可透出的背景；玻璃层必须放在背景之上，全灰底上等同脏玻璃（skill §17.4）。
  *
- * 注意：Compose 的 RenderEffect 模糊的是该节点自身渲染，不能采样节点背后的内容，
- * 因此玻璃的磨砂感来自「半透明填充 + 自身边缘模糊 + 高光描边」的组合，而非真正的背景模糊。
- * 玻璃层必须放在有内容可透出的背景之上（车景/渐变），否则全灰底上等同脏玻璃。
+ * API 31+ 与 API 26-30 从此无视觉分歧——都走同一静态绘制路径。
  *
  * @param thickness 材质档位（Thin/Regular/Thick）。
  * @param shape 玻璃表面形状，默认中型组件圆角；玻璃材质按此形状填充，不溢出圆角。
  * @param tint 语义着色。提供时用它替换玻璃底色（保留原 token 的 alpha），
  *   使充电中/告警等状态语义色不被玻璃白化；默认 null 表示使用 token 的中性底色。
- * @param blur true 时启用 RenderEffect 模糊（API 31+）；false 时为静态玻璃变体
- *   ——保留填充/高光/描边但不做逐帧模糊，适合位于滚动内容中的表面（skill §11，零逐帧成本）。
+ * @param blur 保留用于调用点签名稳定，**已无效**：任何取值都不改变渲染，始终走静态绘制。
+ *   新代码无需传入；传 true 不产生模糊（历史兼容，见上文为何不模糊）。
  * @param enabled false 时不绘制任何玻璃材质（保留调用方已有的底色），用于降级开关。
  */
 @Composable
@@ -45,7 +47,7 @@ fun Modifier.liquidGlass(
     thickness: GlassThickness,
     shape: Shape = RoundedCornerShape(GlassRadius.component),
     tint: Color? = null,
-    blur: Boolean = true,
+    blur: Boolean = false,
     enabled: Boolean = true
 ): Modifier = if (!enabled) {
     this
@@ -53,21 +55,12 @@ fun Modifier.liquidGlass(
     val token = thickness.glassToken()
     // 语义着色：用 tint 替换底色（保留 token 填充的 alpha），状态色不被白化
     val fill = if (tint != null) tint.copy(alpha = token.fill.alpha) else token.fill
-    val radiusPx = token.blur.value
     this.graphicsLayer {
         // 阴影：品牌墨色，非纯黑，低 alpha 大气阴影
         shadowElevation = token.shadowBlur.value
         ambientShadowColor = token.shadowColor
         spotShadowColor = token.shadowColor
-        renderEffect = if (blur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            BlurEffect(
-                radiusX = radiusPx,
-                radiusY = radiusPx,
-                edgeTreatment = TileMode.Clamp
-            )
-        } else {
-            null
-        }
+        // 不设置 renderEffect：见类文档，RenderEffect 会连内容一起糊掉且对平色填充零收益
         drawWithContent {
             drawGlassMaterial(token, shape, fill)
             drawContent()
@@ -77,7 +70,7 @@ fun Modifier.liquidGlass(
 
 /**
  * 绘制玻璃材质本身：半透明填充 + 顶部内高光 + 发丝描边，全部按 shape 填充不溢出圆角。
- * 内容（[DrawContent]）随后叠加绘制，保持可读。
+ * 内容（[DrawContent]）随后叠加绘制，均为实色，保持锐利可读。
  */
 private fun DrawScope.drawGlassMaterial(token: GlassTokens, shape: Shape, fill: Color) {
     val outline = shape.createOutline(size, layoutDirection, this)
