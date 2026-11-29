@@ -368,44 +368,49 @@ private fun VehicleHero(snapshot: VehicleSnapshot) {
         false -> stringResource(R.string.home_online_offline)
         null -> missing
     }
-    val lockText = when (locked) {
-        true -> stringResource(R.string.home_status_locked)
-        false -> stringResource(R.string.home_status_unlocked)
-        null -> stringResource(R.string.home_status_lock_unknown)
-    }
     val lockTone = when (locked) {
         true -> StatusTone.Success
         false -> StatusTone.Info
         null -> StatusTone.Neutral
     }
-    val windowText = when {
-        !windowsKnown -> stringResource(R.string.home_status_windows_unknown)
-        anyWindowOpen -> stringResource(R.string.home_status_windows_open)
-        else -> stringResource(R.string.home_status_windows_closed)
+    // chip 短标签 + 状态副文案（未知态仅「--」）
+    val lockChipLabel = stringResource(R.string.home_chip_lock)
+    val lockChipStatus = when (locked) {
+        true -> stringResource(R.string.home_chip_lock_locked)
+        false -> stringResource(R.string.home_chip_lock_unlocked)
+        null -> stringResource(R.string.home_value_missing)
     }
     val windowTone = when {
         !windowsKnown -> StatusTone.Neutral
         anyWindowOpen -> StatusTone.Warning
         else -> StatusTone.Success
     }
-    val trunkText = when (trunkOpen) {
-        true -> stringResource(R.string.home_status_trunk_open)
-        false -> stringResource(R.string.home_status_trunk_closed)
-        null -> stringResource(R.string.home_status_trunk_unknown)
+    val windowChipLabel = stringResource(R.string.home_chip_windows)
+    val windowChipStatus = when {
+        !windowsKnown -> stringResource(R.string.home_value_missing)
+        anyWindowOpen -> stringResource(R.string.home_chip_windows_open)
+        else -> stringResource(R.string.home_chip_windows_closed)
     }
     val trunkTone = when (trunkOpen) {
         true -> StatusTone.Warning
         false -> StatusTone.Success
         null -> StatusTone.Neutral
     }
-    val chargingText = when (charging) {
-        true -> stringResource(R.string.home_status_charging)
-        false -> stringResource(R.string.home_status_not_charging)
-        null -> stringResource(R.string.home_status_charging_unknown)
+    val trunkChipLabel = stringResource(R.string.home_chip_trunk)
+    val trunkChipStatus = when (trunkOpen) {
+        true -> stringResource(R.string.home_chip_trunk_open)
+        false -> stringResource(R.string.home_chip_trunk_closed)
+        null -> stringResource(R.string.home_value_missing)
     }
     val chargingTone = when (charging) {
         true -> StatusTone.Info
         else -> StatusTone.Neutral
+    }
+    val chargingChipLabel = stringResource(R.string.home_chip_charging)
+    val chargingChipStatus = when (charging) {
+        true -> stringResource(R.string.home_chip_charging_on)
+        false -> stringResource(R.string.home_chip_charging_off)
+        null -> stringResource(R.string.home_value_missing)
     }
 
     Card(
@@ -464,25 +469,29 @@ private fun VehicleHero(snapshot: VehicleSnapshot) {
             ) {
                 StatusChip(
                     icon = RoadbookIcon.Lock,
-                    text = lockText,
+                    label = lockChipLabel,
+                    status = lockChipStatus,
                     tone = lockTone,
                     modifier = Modifier.weight(1f)
                 )
                 StatusChip(
                     icon = RoadbookIcon.Windows,
-                    text = windowText,
+                    label = windowChipLabel,
+                    status = windowChipStatus,
                     tone = windowTone,
                     modifier = Modifier.weight(1f)
                 )
                 StatusChip(
                     icon = RoadbookIcon.Trunk,
-                    text = trunkText,
+                    label = trunkChipLabel,
+                    status = trunkChipStatus,
                     tone = trunkTone,
                     modifier = Modifier.weight(1f)
                 )
                 StatusChip(
                     icon = RoadbookIcon.Bolt,
-                    text = chargingText,
+                    label = chargingChipLabel,
+                    status = chargingChipStatus,
                     tone = chargingTone,
                     modifier = Modifier.weight(1f)
                 )
@@ -537,12 +546,16 @@ private fun OnlinePill(online: Boolean?, text: String) {
 }
 
 /**
- * 状态 chip：图标 + 短文案。语义色仅在已知态，未知态中性灰。
+ * 状态 chip：图标 + 短标签 + 状态副文案（单行，溢出省略，禁止折行）。
+ *
+ * 短标签（锁车/车窗/尾门/充电）承载类别，副文案承载状态（已锁/未锁/开/关/充电中…）。
+ * 未知态副文案仅「--」，语义色仅在已知态，未知态中性灰。
  */
 @Composable
 private fun StatusChip(
     icon: Int,
-    text: String,
+    label: String,
+    status: String,
     tone: StatusTone,
     modifier: Modifier = Modifier
 ) {
@@ -587,10 +600,14 @@ private fun StatusChip(
                 tint = accent,
                 modifier = Modifier.size(RoadbookTheme.Spacing.md)
             )
+            // 短标签 + 状态副文案在同一行内，单行不折行，溢出省略
             Text(
-                text = text,
+                text = "$label $status",
+                modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.labelMedium,
-                color = content
+                color = content,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
             )
         }
     }

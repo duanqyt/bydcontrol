@@ -23,7 +23,8 @@ fun RoadbookTheme(
 
     CompositionLocalProvider(
         LocalRoadbookColors provides roadbookColors,
-        LocalGlassTokens provides glassTokens
+        LocalGlassTokens provides glassTokens,
+        LocalGlassNight provides darkTheme
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
