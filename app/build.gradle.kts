@@ -38,6 +38,7 @@ dependencies {
     implementation(libs.androidx.activity.compose)
 
     implementation(project(":core"))
+    implementation(libs.kotlinx.coroutines.core)
     implementation(project(":data"))
     implementation(project(":protocol"))
     implementation(project(":designsystem"))
