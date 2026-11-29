@@ -22,3 +22,4 @@ guard.csv
 watch_qr.txt
 */build/
 dist/
+[a-z][0-9]*.xml
