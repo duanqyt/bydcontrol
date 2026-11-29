@@ -69,6 +69,8 @@ import com.dphonor.roadbook.designsystem.components.feedback.ResultRibbon
 import com.dphonor.roadbook.designsystem.components.feedback.ResultRibbonTone
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import com.dphonor.roadbook.designsystem.theme.RoadbookTypeScale
+import com.dphonor.roadbook.feature.ble.BleLiveController
+import com.dphonor.roadbook.feature.ble.BleLogEntry
 import kotlinx.coroutines.delay
 
 private const val IdleProgress = -1
@@ -123,7 +125,10 @@ private val DemoOperationLogs = listOf(
  * to BLE, cloud or a real account.
  */
 @Composable
-fun AccountScreen(keyProvisioner: KeyProvisioningController? = null) {
+fun AccountScreen(
+    keyProvisioner: KeyProvisioningController? = null,
+    ble: BleLiveController? = null,
+) {
     var keyAuthorized by rememberSaveable { mutableStateOf(true) }
     var showScanSheet by rememberSaveable { mutableStateOf(false) }
     var showRemoveDialog by rememberSaveable { mutableStateOf(false) }
@@ -134,6 +139,7 @@ fun AccountScreen(keyProvisioner: KeyProvisioningController? = null) {
     var passedChecks by rememberSaveable { mutableIntStateOf(IdleProgress) }
 
     val keyUi = keyProvisioner?.ui?.collectAsStateWithLifecycle()?.value
+    val bleUi = ble?.ui?.collectAsStateWithLifecycle()?.value
 
     LaunchedEffect(keyProvisioner) {
         keyProvisioner?.refresh()
@@ -159,6 +165,7 @@ fun AccountScreen(keyProvisioner: KeyProvisioningController? = null) {
             keyAuthorized = keyAuthorized,
             keyMasked = keyUi?.keyMasked.orEmpty(),
             boundMac = keyUi?.boundMac.orEmpty(),
+            logs = bleUi?.log.orEmpty(),
             accountId = accountId,
             onAccountIdChange = { accountId = it },
             password = password,
@@ -212,6 +219,7 @@ private fun AccountContent(
     keyAuthorized: Boolean,
     keyMasked: String,
     boundMac: String,
+    logs: List<BleLogEntry>,
     accountId: String,
     onAccountIdChange: (String) -> Unit,
     password: String,
@@ -263,7 +271,7 @@ private fun AccountContent(
                     passedChecks = passedChecks,
                     onSaveAndTest = onSaveAndTest
                 )
-                OperationLogCard()
+                OperationLogCard(logs = logs)
             }
         }
     }
@@ -583,7 +591,7 @@ private fun AccountCheckRow(
 }
 
 @Composable
-private fun OperationLogCard() {
+private fun OperationLogCard(logs: List<BleLogEntry> = emptyList()) {
     val roadbookColors = RoadbookTheme.colors
 
     AccountCard {
@@ -594,13 +602,45 @@ private fun OperationLogCard() {
             color = roadbookColors.textMuted
         )
         Column(modifier = Modifier.fillMaxWidth()) {
-            DemoOperationLogs.forEachIndexed { index, entry ->
-                if (index > 0) {
-                    HorizontalDivider(color = roadbookColors.line)
+            if (logs.isNotEmpty()) {
+                logs.take(8).forEachIndexed { index, entry ->
+                    if (index > 0) HorizontalDivider(color = roadbookColors.line)
+                    RealLogRow(entry = entry)
                 }
-                OperationLogRow(entry = entry)
+            } else {
+                DemoOperationLogs.forEachIndexed { index, entry ->
+                    if (index > 0) {
+                        HorizontalDivider(color = roadbookColors.line)
+                    }
+                    OperationLogRow(entry = entry)
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun RealLogRow(entry: BleLogEntry) {
+    val roadbookColors = RoadbookTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = RoadbookTheme.Spacing.sm)
+            .semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = entry.at,
+            style = RoadbookTypeScale.mono,
+            color = roadbookColors.textMuted
+        )
+        Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.md))
+        Text(
+            text = entry.text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (entry.error) roadbookColors.danger else roadbookColors.textSecondary,
+            modifier = Modifier.weight(1f)
+        )
     }
 }
 

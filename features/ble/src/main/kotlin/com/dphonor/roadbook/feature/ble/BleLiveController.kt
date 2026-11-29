@@ -13,10 +13,10 @@ import com.dphonor.roadbook.protocol.real.LegacyBleCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -34,6 +34,7 @@ data class BleAutomation(
     val cloudFallback: Boolean = false,
     val enterThreshold: Int = -65,
     val leaveThreshold: Int = -80,
+    val pausedUntil: Long = 0L,
 )
 
 data class BleLogEntry(val at: String, val text: String, val error: Boolean = false)
@@ -90,6 +91,10 @@ class BleLiveController(context: Context) {
     )
     val automation: StateFlow<BleAutomation> = _automation.asStateFlow()
 
+    private val _rssiHistory = MutableStateFlow<List<Int>>(emptyList())
+    /** 最近 60 个 RSSI 采样，供蓝牙页波形使用。 */
+    val rssiHistory: StateFlow<List<Int>> = _rssiHistory.asStateFlow()
+
     /** 已绑定的车机 MAC；空串表示尚未绑定。 */
     val boundMac: StateFlow<String> = _boundMac
 
@@ -122,6 +127,25 @@ class BleLiveController(context: Context) {
 
     init {
         scope.launch { presenceLoop() }
+        scope.launch {
+            coordinator.rssi.collect { value ->
+                if (value != Int.MIN_VALUE) {
+                    _rssiHistory.value = (_rssiHistory.value + value).takeLast(RSSI_HISTORY)
+                }
+            }
+        }
+    }
+
+    /** 临时下车：暂停自动解锁/锁车 30 分钟，手动控制不受影响。 */
+    fun pauseAutomation(minutes: Int = 30) {
+        val until = System.currentTimeMillis() + minutes * 60_000L
+        _automation.value = _automation.value.copy(pausedUntil = until)
+        log("自动化已暂停 $minutes 分钟")
+    }
+
+    fun resumeAutomation() {
+        _automation.value = _automation.value.copy(pausedUntil = 0L)
+        log("自动化已恢复")
     }
 
     fun updateAutomation(transform: (BleAutomation) -> BleAutomation) {
@@ -172,6 +196,9 @@ class BleLiveController(context: Context) {
             }
 
             val now = System.currentTimeMillis()
+            if (now < cfg.pausedUntil) {
+                return@collect
+            }
             if (above >= SAMPLES_TO_SWITCH) {
                 if (inside != true) {
                     inside = true
@@ -303,6 +330,44 @@ class BleLiveController(context: Context) {
         }
     }
 
+    /** 锁车链：锁车 → 800ms → 关窗；任一步失败都会记录并保留已完成项。 */
+    fun lockChain() {
+        if (_busyAction.value != null) return
+        scope.launch {
+            _busyAction.value = "锁车链"
+            try {
+                log("锁车链：锁车")
+                val lock = coordinator.execute(request(ActionId.LOCK))
+                if (lock !is CommandResult.Confirmed) {
+                    log(
+                        "锁车链中止：${(lock as? CommandResult.Failed)?.error?.userMessage ?: "未确认"}",
+                        error = true,
+                    )
+                    return@launch
+                }
+                DemoGarage.setLocked(true)
+                log("锁车链：锁车已确认，关窗")
+                delay(800)
+                val windows = coordinator.execute(request(ActionId.WINDOWS_CLOSE))
+                if (windows is CommandResult.Confirmed) {
+                    DemoGarage.setWindowsClosed()
+                    log("锁车链：车窗已关")
+                } else {
+                    log("锁车链：锁车完成，关窗未确认", error = true)
+                }
+            } finally {
+                _busyAction.value = null
+            }
+        }
+    }
+
+    private fun request(action: ActionId) = CommandRequest(
+        action = action,
+        policy = ChannelPolicy.BLE_ONLY,
+        trigger = TriggerSource.UI,
+        createdAt = System.currentTimeMillis(),
+    )
+
     private fun log(text: String, error: Boolean = false) {
         val at = TIME.format(Date())
         _log.value = (listOf(BleLogEntry(at, text, error)) + _log.value).take(LOG_LIMIT)
@@ -329,6 +394,7 @@ class BleLiveController(context: Context) {
         private const val AUTO_LEAVE_RSSI = "auto_leave_rssi"
         private const val SAMPLES_TO_SWITCH = 3
         private const val AUTO_COOLDOWN_MS = 20_000L
+        private const val RSSI_HISTORY = 60
         private val TIME = SimpleDateFormat("HH:mm:ss", Locale.CHINA)
     }
 }

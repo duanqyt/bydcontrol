@@ -30,12 +30,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -44,6 +47,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dphonor.roadbook.designsystem.components.actions.SectionHeader
 import com.dphonor.roadbook.designsystem.components.actions.StatusPill
 import com.dphonor.roadbook.designsystem.components.actions.StatusTone
@@ -54,10 +58,36 @@ import com.dphonor.roadbook.designsystem.components.forms.SliderRow
 import com.dphonor.roadbook.designsystem.components.forms.SwitchRow
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import com.dphonor.roadbook.designsystem.theme.RoadbookTypeScale
+import com.dphonor.roadbook.feature.ble.BleLiveController
+import com.dphonor.roadbook.service.BydControlService
 
 private const val INITIAL_HEALTH_MASK = 0b1100
 private const val DEFAULT_LOCK_VERIFY_SECONDS = 5f
 private val LOCK_VERIFY_RANGE = 1f..10f
+
+/** 脱敏诊断：不含 DK/VIN/令牌，只保留可定位问题的状态与最近日志。 */
+private fun buildDiagnostics(
+    context: android.content.Context,
+    ble: BleLiveController?,
+): String {
+    val ui = ble?.ui?.value
+    val version = runCatching {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName
+    }.getOrNull() ?: "?"
+    val mac = ble?.boundMac?.value.orEmpty()
+    val maskedMac = if (mac.length >= 8) mac.take(5) + "…" + mac.takeLast(2) else mac
+    return buildString {
+        appendLine("BYD控车 诊断")
+        appendLine("版本: $version")
+        appendLine("钥匙: ${if (ui?.hasKey == true) "已授权 ${ui.keyMasked}" else "未授权"}")
+        appendLine("车机MAC: ${maskedMac.ifBlank { "未绑定" }}")
+        appendLine("模式: ${ui?.mode}")
+        appendLine("状态: ${ui?.connStateRaw} / auth=${ui?.authDetail.orEmpty()}")
+        appendLine("RSSI: ${ui?.rssi?.takeIf { it != Int.MIN_VALUE } ?: "--"}")
+        appendLine("最近日志:")
+        ui?.log?.take(10)?.forEach { appendLine("  ${it.at} ${it.text}") }
+    }
+}
 
 /**
  * B3 settings skeleton with local-only demo state.
@@ -69,13 +99,40 @@ private val LOCK_VERIFY_RANGE = 1f..10f
  * page body and never owns app chrome.
  */
 @Composable
-fun SettingsScreen() {
+fun SettingsScreen(ble: BleLiveController? = null) {
     val colors = RoadbookTheme.colors
     val focusManager = LocalFocusManager.current
+    val context = LocalContext.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val prefs = context.getSharedPreferences("roadbook_ble", android.content.Context.MODE_PRIVATE)
 
     var query by rememberSaveable { mutableStateOf("") }
     var hint by rememberSaveable { mutableStateOf("") }
-    var healthMask by rememberSaveable { mutableStateOf(INITIAL_HEALTH_MASK) }
+    var healthMask by rememberSaveable { mutableIntStateOf(INITIAL_HEALTH_MASK) }
+    var background by rememberSaveable {
+        mutableStateOf(prefs.getBoolean("bg_service_enabled", false))
+    }
+    val bleUi = ble?.ui?.collectAsStateWithLifecycle()?.value
+
+    LaunchedEffect(bleUi?.hasKey) {
+        var mask = 0
+        val adapter = (context.getSystemService(android.content.Context.BLUETOOTH_SERVICE)
+            as? android.bluetooth.BluetoothManager)?.adapter
+        val blePerm = if (android.os.Build.VERSION.SDK_INT >= 31) {
+            context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_SCAN) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED &&
+                context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        } else {
+            context.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        }
+        if (blePerm && adapter?.isEnabled == true) mask = mask or 1
+        val nm = context.getSystemService(android.app.NotificationManager::class.java)
+        if (nm?.areNotificationsEnabled() == true) mask = mask or 2
+        if (bleUi?.hasKey == true) mask = mask or 8
+        healthMask = mask
+    }
 
     var followSystemTheme by rememberSaveable { mutableStateOf(true) }
     var confirmActions by rememberSaveable { mutableStateOf(true) }
@@ -94,6 +151,15 @@ fun SettingsScreen() {
     )
 
     val dailyEntries = listOf(
+        SettingsEntry.Toggle(
+            title = "后台常驻（走近解锁）",
+            checked = background,
+            onCheckedChange = { on ->
+                background = on
+                prefs.edit().putBoolean("bg_service_enabled", on).apply()
+                if (on) BydControlService.start(context) else BydControlService.stop(context)
+            }
+        ),
         SettingsEntry.Toggle(
             title = stringResource(R.string.settings_daily_theme),
             checked = followSystemTheme,
@@ -146,7 +212,9 @@ fun SettingsScreen() {
         SettingsEntry.Action(
             title = stringResource(R.string.settings_diagnostics_export),
             onClick = {
-                hint = exportHint
+                val text = buildDiagnostics(context, ble)
+                clipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
+                hint = "诊断已复制到剪贴板（${text.length} 字）"
                 focusManager.clearFocus()
             }
         )

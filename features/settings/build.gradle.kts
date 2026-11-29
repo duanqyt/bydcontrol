@@ -28,6 +28,8 @@ android {
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":features:ble"))
+    implementation(project(":service"))
     implementation(project(":designsystem"))
 
     implementation(platform(libs.androidx.compose.bom))

@@ -30,6 +30,7 @@ import com.dphonor.roadbook.R
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import com.dphonor.roadbook.feature.account.AccountScreen
 import com.dphonor.roadbook.feature.account.KeyProvisioningController
+import com.dphonor.roadbook.feature.ble.BleControllerProvider
 import com.dphonor.roadbook.feature.ble.BleLiveController
 import com.dphonor.roadbook.feature.ble.BleScreen
 import com.dphonor.roadbook.feature.home.HomeScreen
@@ -81,7 +82,7 @@ fun AppShell(
     var selectedTab by rememberSaveable { mutableStateOf(initialTab) }
     var settingsOpen by rememberSaveable { mutableStateOf(openSettings) }
     val appContext = LocalContext.current.applicationContext
-    val bleController = remember { BleLiveController(appContext) }
+    val bleController = BleControllerProvider.get(appContext)
     val keyProvisioner = remember { KeyProvisioningController(appContext) }
 
     BackHandler(enabled = settingsOpen) {
@@ -142,13 +143,16 @@ fun AppShell(
     ) { innerPadding ->
         Box(modifier = Modifier.padding(innerPadding).clipToBounds()) {
             if (settingsOpen) {
-                SettingsScreen()
+                SettingsScreen(ble = bleController)
             } else {
                 when (selectedTab) {
                     AppTab.VEHICLE -> HomeScreen(ble = bleController)
                     AppTab.BLE -> BleScreen(controller = bleController)
                     AppTab.TRIPS -> TripsScreen()
-                    AppTab.ACCOUNT -> AccountScreen(keyProvisioner = keyProvisioner)
+                    AppTab.ACCOUNT -> AccountScreen(
+                        keyProvisioner = keyProvisioner,
+                        ble = bleController,
+                    )
                 }
             }
         }

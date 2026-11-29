@@ -6,11 +6,13 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -29,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,6 +53,7 @@ import com.dphonor.roadbook.protocol.real.LegacyBleCoordinator
 fun BleLiveCard(controller: BleLiveController, modifier: Modifier = Modifier) {
     val ui by controller.ui.collectAsStateWithLifecycle()
     val boundMac by controller.boundMac.collectAsStateWithLifecycle()
+    val rssiHistory by controller.rssiHistory.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var showKeySheet by remember { mutableStateOf(false) }
     var showScanSheet by remember { mutableStateOf(false) }
@@ -178,6 +182,15 @@ fun BleLiveCard(controller: BleLiveController, modifier: Modifier = Modifier) {
                 Text(text = stringResource(R.string.ble_action_scan))
             }
 
+            OutlinedButton(
+                onClick = { controller.lockChain() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = RoadbookTheme.Size.touchMin)
+            ) {
+                Text(text = "锁车并关窗")
+            }
+
             Row(horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)) {
                 ActionButton(stringResource(R.string.ble_action_unlock), Modifier.weight(1f)) {
                     controller.run(ActionId.UNLOCK, "解锁")
@@ -207,6 +220,7 @@ fun BleLiveCard(controller: BleLiveController, modifier: Modifier = Modifier) {
                     style = MaterialTheme.typography.labelMedium,
                     color = colors.textMuted
                 )
+                RssiSparkline(values = rssiHistory, modifier = Modifier.fillMaxWidth())
             }
             ui.busyAction?.let { busy ->
                 Text(
@@ -273,6 +287,26 @@ fun BleLiveCard(controller: BleLiveController, modifier: Modifier = Modifier) {
                 showScanSheet = false
             }
         )
+    }
+}
+
+@Composable
+private fun RssiSparkline(values: List<Int>, modifier: Modifier = Modifier) {
+    val color = RoadbookTheme.colors.accent
+    Canvas(modifier = modifier.height(48.dp)) {
+        if (values.size < 2) return@Canvas
+        val min = -100f
+        val max = -40f
+        val step = size.width / (values.size - 1)
+        var previous: Offset? = null
+        values.forEachIndexed { index, value ->
+            val ratio = ((value - min) / (max - min)).coerceIn(0f, 1f)
+            val point = Offset(index * step, size.height * (1f - ratio))
+            previous?.let { start ->
+                drawLine(color = color, start = start, end = point, strokeWidth = 3f)
+            }
+            previous = point
+        }
     }
 }
 

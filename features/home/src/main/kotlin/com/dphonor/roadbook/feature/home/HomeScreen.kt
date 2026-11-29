@@ -70,6 +70,8 @@ private const val ACTION_FLASH = "flash"
 private const val ACTION_WINDOWS = "windows"
 private const val ACTION_AC = "ac"
 private const val ACTION_FIND = "find"
+private const val ACTION_START = "start"
+private const val ACTION_FLAMEOUT = "flameout"
 private const val DEMO_NOTICE_MS = 3_000L
 
 /**
@@ -98,6 +100,7 @@ private fun HomeContent(
     ble: BleLiveController? = null,
 ) {
     var localNotice by remember { mutableStateOf<String?>(null) }
+    var confirmStart by remember { mutableStateOf<String?>(null) }
     val flashNotice = stringResource(R.string.home_demo_flash)
     val windowsNotice = stringResource(R.string.home_demo_windows)
     val findNotice = stringResource(R.string.home_demo_find)
@@ -118,6 +121,8 @@ private fun HomeContent(
                 ACTION_FLASH -> localNotice = flashNotice
                 ACTION_WINDOWS -> localNotice = windowsNotice
                 ACTION_FIND -> localNotice = findNotice
+                ACTION_START -> localNotice = "演示：启动未接入"
+                ACTION_FLAMEOUT -> localNotice = "演示：熄火未接入"
             }
         } else {
             when (id) {
@@ -138,14 +143,21 @@ private fun HomeContent(
                         }
                     }
                 }
-                ACTION_TRUNK -> controller.run(ActionId.TRUNK_OPEN, "开后备箱") { result ->
-                    when (result) {
-                        is CommandResult.Confirmed -> {
-                            DemoGarage.setTrunk(true)
-                            localNotice = "后备箱已开"
+                ACTION_TRUNK -> {
+                    val open = snapshot.trunkOpen.value == true
+                    controller.run(
+                        if (open) ActionId.TRUNK_CLOSE else ActionId.TRUNK_OPEN,
+                        if (open) "关后备箱" else "开后备箱",
+                    ) { result ->
+                        when (result) {
+                            is CommandResult.Confirmed -> {
+                                DemoGarage.setTrunk(!open)
+                                localNotice = if (open) "后备箱已关" else "后备箱已开"
+                            }
+                            is CommandResult.Failed ->
+                                localNotice = "失败：${result.error.userMessage}"
+                            else -> Unit
                         }
-                        is CommandResult.Failed -> localNotice = "失败：${result.error.userMessage}"
-                        else -> Unit
                     }
                 }
                 ACTION_AC -> {
@@ -189,6 +201,8 @@ private fun HomeContent(
                         "寻车已下发"
                     }
                 }
+                ACTION_START -> confirmStart = "start"
+                ACTION_FLAMEOUT -> confirmStart = "flameout"
             }
         }
     }
@@ -237,6 +251,7 @@ private fun HomeContent(
             item(key = "quick") {
                 QuickActions(
                     locked = snapshot.locked.value,
+                    trunkOpen = snapshot.trunkOpen.value,
                     onAction = perform
                 )
             }
@@ -245,6 +260,45 @@ private fun HomeContent(
             }
             item(key = "condition") { VehicleCondition(snapshot = snapshot) }
         }
+    }
+
+    confirmStart?.let { kind ->
+        val isStart = kind == "start"
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmStart = null },
+            title = { Text(if (isStart) "启动车辆？" else "熄火？") },
+            text = {
+                Text(
+                    if (isStart) {
+                        "会真实下发启动指令。请确认车辆处于 P 挡、周围安全。"
+                    } else {
+                        "会真实下发熄火指令，车辆将下电。"
+                    }
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        confirmStart = null
+                        ble?.run(
+                            if (isStart) ActionId.ENGINE_START else ActionId.ENGINE_STOP,
+                            if (isStart) "启动" else "熄火",
+                        ) { result ->
+                            localNotice = when (result) {
+                                is CommandResult.Confirmed -> if (isStart) "已启动" else "已熄火"
+                                is CommandResult.Failed -> "失败：${result.error.userMessage}"
+                                else -> null
+                            }
+                        }
+                    }
+                ) { Text("确认") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { confirmStart = null }) {
+                    Text("取消")
+                }
+            },
+        )
     }
 }
 
@@ -661,6 +715,7 @@ private fun PrimaryVehicleAction(snapshot: VehicleSnapshot, onClick: () -> Unit)
 @Composable
 private fun QuickActions(
     locked: Boolean?,
+    trunkOpen: Boolean?,
     onAction: (String) -> Unit
 ) {
     val unlockLabel = stringResource(R.string.home_action_unlock)
@@ -671,11 +726,16 @@ private fun QuickActions(
             label = if (locked == true) unlockLabel else lockLabel,
             enabled = locked != null
         ),
-        QuickAction(id = ACTION_TRUNK, label = stringResource(R.string.home_action_trunk)),
+        QuickAction(
+            id = ACTION_TRUNK,
+            label = if (trunkOpen == true) "关后备箱" else stringResource(R.string.home_action_trunk)
+        ),
         QuickAction(id = ACTION_FLASH, label = stringResource(R.string.home_action_flash)),
         QuickAction(id = ACTION_WINDOWS, label = stringResource(R.string.home_action_windows)),
         QuickAction(id = ACTION_AC, label = stringResource(R.string.home_action_ac)),
-        QuickAction(id = ACTION_FIND, label = stringResource(R.string.home_action_find))
+        QuickAction(id = ACTION_FIND, label = stringResource(R.string.home_action_find)),
+        QuickAction(id = ACTION_START, label = "启动"),
+        QuickAction(id = ACTION_FLAMEOUT, label = "熄火"),
     )
 
     Column(verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)) {

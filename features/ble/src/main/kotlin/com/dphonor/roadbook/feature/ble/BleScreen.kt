@@ -205,7 +205,10 @@ fun BleScreen(controller: BleLiveController? = null) {
                         onPauseScheduleChange = { pauseSchedule = it },
                         pauseCharging = pauseCharging,
                         onPauseChargingChange = { pauseCharging = it },
-                        onTempPark = { tempParkNoticeVisible = true }
+                        onTempPark = {
+                            tempParkNoticeVisible = true
+                            controller?.pauseAutomation(30)
+                        }
                     )
                 }
 

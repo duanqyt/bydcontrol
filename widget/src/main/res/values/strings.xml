@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_title">BYD 控车</string>
+    <string name="widget_status_idle">打开 App 连接车辆</string>
+    <string name="widget_unlock">解锁</string>
+    <string name="widget_lock">锁车</string>
+    <string name="widget_flash">闪灯</string>
+    <string name="widget_find">寻车</string>
+</resources>
