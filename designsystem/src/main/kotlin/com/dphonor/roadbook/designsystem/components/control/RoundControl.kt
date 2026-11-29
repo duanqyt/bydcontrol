@@ -1,0 +1,192 @@
+package com.dphonor.roadbook.designsystem.components.control
+
+import androidx.annotation.DrawableRes
+import android.content.res.Configuration
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.dphonor.roadbook.designsystem.components.glass.liquidGlass
+import com.dphonor.roadbook.designsystem.modifiers.pressable
+import com.dphonor.roadbook.designsystem.theme.GlassThickness
+import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
+
+/**
+ * 圆形控制按钮（对齐 qinl 参考：白圆/玻璃圆底 + 细线图标 + 下方标签）。
+ *
+ * 规格：
+ * - 圆底 64dp，玻璃化（Thin 档），白/玻璃底。
+ * - 细线图标 24dp 居中。
+ * - 下方 11sp 标签。
+ * - enabled=false 全灰（灰描边 + 灰图标 + 灰标签），不响应按压。
+ * - 按压 scale 0.96 + 高光 alpha 提升（复用 [Modifier.pressable]），仅作用于圆底。
+ * - 危险态（熄火等破坏性操作）：描边用 warning 色，图标/标签保持 warning，
+ *   使危险不只靠形状/颜色单一信号，符合无障碍原则。
+ *
+ * 点击由 [onClick] 处理；[enabled]=false 时不触发回调。
+ *
+ * @property label 按钮下方标签，11sp。
+ * @property onClick 点击回调。
+ * @property modifier 外层修饰符。
+ * @property iconRes drawable 图标资源；0 表示无图标。
+ * @property iconVector 矢量图标；与 [iconRes] 二选一，[iconVector] 优先。
+ * @property enabled 是否可用；false 全灰禁用。
+ * @property danger 危险态（描边 warning 色）。
+ */
+@Composable
+fun RoundControl(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    @DrawableRes iconRes: Int = 0,
+    iconVector: ImageVector? = null,
+    enabled: Boolean = true,
+    danger: Boolean = false
+) {
+    val colors = RoadbookTheme.colors
+    val iconColor: Color = when {
+        !enabled -> colors.disabled
+        danger -> colors.warning
+        else -> colors.textSecondary
+    }
+    val labelColor: Color = when {
+        !enabled -> colors.disabled
+        danger -> colors.warning
+        else -> colors.textSecondary
+    }
+
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
+    ) {
+        Surface(
+            onClick = { if (enabled) onClick() },
+            enabled = enabled,
+            shape = CircleShape,
+            color = Color.Transparent,
+            contentColor = iconColor,
+            modifier = Modifier
+                .size(64.dp)
+                .pressable(
+                    enabled = enabled,
+                    pressedScale = 0.96f,
+                    // 正常态按压叠加白色高光；危险/禁用态不叠加（由语义色表达状态）
+                    highlightColor = if (enabled && !danger) Color.White else null,
+                    restHighlightAlpha = 0f,
+                    pressedHighlightAlpha = 0.18f
+                )
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    contentDescription = label
+                },
+            // 危险态 warning 描边，禁用态灰边；正常态玻璃材质自带 edge，描边置空避免双线
+            border = when {
+                !enabled -> BorderStroke(1.dp, colors.lineStrong)
+                danger -> BorderStroke(1.dp, colors.warning)
+                else -> null
+            }
+        ) {
+            Box(
+                modifier = if (enabled && !danger) {
+                    Modifier.liquidGlass(
+                        thickness = GlassThickness.Thin,
+                        shape = CircleShape
+                    )
+                } else {
+                    // 危险/禁用态用实色底，不叠加玻璃
+                    Modifier
+                },
+                contentAlignment = Alignment.Center
+            ) {
+                if (iconVector != null) {
+                    Icon(
+                        imageVector = iconVector,
+                        contentDescription = null,
+                        modifier = Modifier.size(24.dp),
+                        tint = iconColor
+                    )
+                } else if (iconRes != 0) {
+                    Icon(
+                        painter = painterResource(iconRes),
+                        contentDescription = null,
+                        modifier = Modifier.size(24.dp),
+                        tint = iconColor
+                    )
+                }
+            }
+        }
+
+        Text(
+            text = label,
+            style = TextStyle(fontSize = 11.sp),
+            color = labelColor
+        )
+    }
+}
+
+@Preview(name = "RoundControl light", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_NO)
+@Composable
+private fun RoundControlLightPreview() {
+    RoadbookTheme(darkTheme = false) {
+        Surface(color = RoadbookTheme.colors.bg) {
+            RoundControlPreviewContent()
+        }
+    }
+}
+
+@Preview(name = "RoundControl dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun RoundControlDarkPreview() {
+    RoadbookTheme(darkTheme = true) {
+        Surface(color = RoadbookTheme.colors.bg) {
+            RoundControlPreviewContent()
+        }
+    }
+}
+
+@Composable
+private fun RoundControlPreviewContent() {
+    Column(
+        modifier = Modifier.size(180.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)
+    ) {
+        RoundControl(
+            label = "解锁",
+            onClick = {},
+            iconRes = com.dphonor.roadbook.designsystem.R.drawable.ic_unlock
+        )
+        RoundControl(
+            label = "熄火",
+            onClick = {},
+            iconRes = com.dphonor.roadbook.designsystem.R.drawable.ic_power,
+            danger = true
+        )
+        RoundControl(
+            label = "锁定",
+            onClick = {},
+            iconRes = com.dphonor.roadbook.designsystem.R.drawable.ic_lock,
+            enabled = false
+        )
+    }
+}
