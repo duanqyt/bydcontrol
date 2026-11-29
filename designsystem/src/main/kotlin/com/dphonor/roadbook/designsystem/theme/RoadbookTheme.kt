@@ -19,8 +19,12 @@ fun RoadbookTheme(
 ) {
     val colorScheme = if (darkTheme) DarkRoadbookColorScheme else LightRoadbookColorScheme
     val roadbookColors = if (darkTheme) DarkRoadbookColors else LightRoadbookColors
+    val glassTokens = if (darkTheme) DarkGlassTokens else LightGlassTokens
 
-    CompositionLocalProvider(LocalRoadbookColors provides roadbookColors) {
+    CompositionLocalProvider(
+        LocalRoadbookColors provides roadbookColors,
+        LocalGlassTokens provides glassTokens
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = RoadbookTypography,
