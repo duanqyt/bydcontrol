@@ -108,7 +108,7 @@ class ActionFeedback(
     fun finish(
         id: String,
         ok: Boolean,
-        detail: String,
+        detail: String = "",
         verifiedLock: Boolean = false,
         verifiedPowerOff: Boolean = false,
     ) {

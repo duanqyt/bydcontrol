@@ -52,7 +52,7 @@ class MiniJsonTest {
                 "action" to "LOCK",
                 "ok" to true,
                 "pending" to false,
-                "rssi" to -70,
+                "rssi" to -70L,
                 "verifiedLock" to true,
             ),
         )

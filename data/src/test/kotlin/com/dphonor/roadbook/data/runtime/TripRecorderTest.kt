@@ -30,8 +30,8 @@ class TripRecorderTest {
         val base = VehicleSnapshot(
             power = Field(power, Source.CLOUD, now),
             totalMileageKm = totalKm.takeIf { it > 0 }?.let {
-                Field(it, Source.CLOUD, now)
-            },
+                Field<Int>(it, Source.CLOUD, now)
+            } ?: Field(),
             batteryPercent = soc?.let { Field(it, Source.CLOUD, now) } ?: Field(),
             fuelPercent = oil?.let { Field(it, Source.CLOUD, now) } ?: Field(),
             observedAt = now,
@@ -102,8 +102,8 @@ class TripRecorderTest {
             recorder.onStatus(snapshot(PowerState.OFF, totalKm = 1000 + i + 1))
         }
         assertEquals(200, recorder.trips.size)
-        // 最新行程在最前。
-        assertEquals(205L, recorder.trips.first().endTotalKm)
+        // 最新行程在最前：i=204 时 endTotalKm=1000+204+1。
+        assertEquals(1205L, recorder.trips.first().endTotalKm)
     }
 
     @Test

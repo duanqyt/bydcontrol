@@ -57,9 +57,7 @@ class TripRecorder(
         val fuelL100: Float?,
     )
 
-    /** 宋 L DM-i 25 款常用容量；仅用于把 SOC/油量差换算成能耗，可在后续版本做车型配置。 */
-    const val BATTERY_KWH = 18.3f
-    const val TANK_L = 60f
+    /** 宋 L DM-i 25 款常用容量；仅用于把 SOC/油量差换算成能耗，常量见 companion。 */
 
     /** 最近行程（新的在前）。 */
     var trips: List<Trip> = emptyList()
@@ -279,6 +277,10 @@ class TripRecorder(
         (map[key] as? Number)?.toLong() ?: 0L
 
     companion object {
+        /** 宋 L DM-i 25 款常用容量；仅用于把 SOC/油量差换算成能耗，可在后续版本做车型配置。 */
+        const val BATTERY_KWH = 18.3f
+        const val TANK_L = 60f
+
         private const val KEY_LIST = "trip_list"
         private const val KEY_OPEN = "trip_open"
         private const val MAX_KEEP = 200

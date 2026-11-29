@@ -17,11 +17,14 @@ object MiniJson {
     /** 解析 JSON 文本；失败（含空串/非法内容）返回 null。 */
     fun decode(text: String?): Any? {
         if (text.isNullOrBlank()) return null
-        val p = Parser(text)
-        val v = p.parseValue()
-        p.skipWs()
-        if (!p.eof()) return null
-        return v
+        return try {
+            val p = Parser(text)
+            val v = p.parseValue()
+            p.skipWs()
+            if (!p.eof()) null else v
+        } catch (t: Throwable) {
+            null
+        }
     }
 
     private fun StringBuilder.write(value: Any?) {
