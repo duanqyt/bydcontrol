@@ -5,6 +5,7 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,6 +34,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.dphonor.roadbook.R
+import com.dphonor.roadbook.designsystem.components.glass.AmbientBlobsBackdrop
 import com.dphonor.roadbook.designsystem.components.glass.liquidGlass
 import com.dphonor.roadbook.designsystem.theme.GlassRadius
 import com.dphonor.roadbook.designsystem.theme.GlassThickness
@@ -101,8 +103,14 @@ fun AppShell(
         settingsOpen = false
     }
 
-    Scaffold(
-        topBar = {
+    // 环境光底：画在内容层之下，玻璃悬浮层（顶栏/底栏）透过它取色，呈现玻璃质感（skill §17.4）。
+    // Scaffold 容器透明，使顶栏/底栏玻璃背后的光斑不被遮挡；内容卡片仍各自实色铺底，保持可读。
+    Box(modifier = Modifier.fillMaxSize()) {
+        AmbientBlobsBackdrop(modifier = Modifier.fillMaxSize())
+
+        Scaffold(
+            containerColor = androidx.compose.ui.graphics.Color.Transparent,
+            topBar = {
             GlassBarContainer(bottomPadding = 0.dp) {
                 if (settingsOpen) {
                     TopAppBar(
@@ -189,12 +197,13 @@ fun AppShell(
             }
         }
     }
+    }
 }
 
 /**
  * 悬浮玻璃栏容器：用于顶栏与底部导航，Regular 档玻璃、左右内缩。
  *
- * 玻璃纪律：顶栏/底栏是悬浮在内容之上的功能层，使用 Regular 档玻璃（带背景模糊）。
+ * 玻璃纪律：顶栏/底栏是悬浮在内容之上的功能层，使用 Regular 档玻璃。
  * [topPadding]/[bottomPadding] 由 Scaffold 的栏高度决定，左右内缩对应 HTML 顶栏/操作台的 12px 内边距。
  * 栏本身不承载内容底色，由玻璃材质与发丝描边承担边缘分离。
  */
