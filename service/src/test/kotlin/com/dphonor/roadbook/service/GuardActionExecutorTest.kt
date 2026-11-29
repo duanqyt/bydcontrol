@@ -163,10 +163,11 @@ class GuardActionExecutorTest {
         assertEquals("云端兜底应走云通道", 1, sender.cloudSent)
     }
 
-    /** 轮询等待反馈记录写入（发帧协程异步完成）。 */
+    /** 轮询等待反馈记录完成（发帧协程异步完成，条目非 pending）。 */
     private suspend fun waitFor(feedback: ActionFeedback) {
         for (i in 0 until 200) {
-            if (feedback.entries.isNotEmpty()) return
+            val e = feedback.entries.firstOrNull()
+            if (e != null && !e.pending) return
             kotlinx.coroutines.delay(10)
         }
     }

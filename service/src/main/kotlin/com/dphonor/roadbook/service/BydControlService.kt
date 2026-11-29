@@ -242,6 +242,34 @@ class BydControlService : Service() {
         super.onDestroy()
     }
 
+    /** 守护自检导出文本（阶段 4：供设置页导出，不碰 UI）。 */
+    fun guardDiagnosticsText(): String {
+        val d = guardEngine.diagnostics()
+        val sw = guardEngine.switches()
+        val sb = StringBuilder()
+        sb.appendLine("== BYD 控车守护自检 ==")
+        sb.appendLine("样本数: ${d.sampleCount}")
+        sb.appendLine("最近判定: ${d.lastJudgment}")
+        sb.appendLine("在场判定: ${d.lastZone}")
+        sb.appendLine("融合区域: ${d.lastFusion}")
+        sb.appendLine("拦截原因: ${d.lastBlockReason.ifEmpty { "（无）" }}")
+        sb.appendLine("最近决策: ${d.lastDecision}")
+        sb.appendLine("最近 tick: ${d.lastTickAt}")
+        sb.appendLine("-- 开关 --")
+        sb.appendLine("走近解锁: ${sw.autoUnlock}")
+        sb.appendLine("离开锁车: ${sw.autoLock}")
+        sb.appendLine("锁车熄火: ${sw.flameoutOnLock}")
+        sb.appendLine("锁车关窗: ${sw.autoCloseWindowsOnLock}")
+        sb.appendLine("云端兜底: ${sw.cloudFallback}")
+        sb.appendLine("充电暂停: ${sw.pauseWhenCharging}")
+        sb.appendLine("临时下车: ${sw.tempPark}")
+        sb.appendLine("洗车模式: ${sw.washMode}")
+        sb.append("-- 动作反馈 --")
+        sb.append("\n")
+        sb.append(guardFeedback.exportText())
+        return sb.toString()
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun notify(ui: BleLiveUi) {

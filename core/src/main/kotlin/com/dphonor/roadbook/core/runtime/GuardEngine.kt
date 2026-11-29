@@ -384,6 +384,11 @@ class GuardEngine(
         }
 
         lastDecision = decision
+        if (judged != Int.MIN_VALUE) sampleCount++
+        lastTickZone = presence.zone.name
+        lastTickFusion = fusion.zone.name
+        lastTickBlockReason = blockReason
+        lastTickAt = now
         RssiBus.setJudgment(judgment)
         return Tick(
             at = now,
@@ -468,6 +473,52 @@ class GuardEngine(
     /** 当前时刻（内部子决策使用；由 [tick] 传入的 now 同步）。 */
     @Volatile
     private var slotNow: Long = 0L
+
+    /** 累计有效样本数（诊断自检）。 */
+    @Volatile
+    private var sampleCount = 0L
+
+    /**
+     * 守护自检快照（阶段 4：供设置页导出）。
+     *
+     * @param sampleCount 累计有效 RSSI 样本数
+     * @param lastJudgment 最近一次判定文案
+     * @param lastZone 最近在场判定
+     * @param lastFusion 最近融合区域
+     * @param lastBlockReason 最近拦截原因
+     * @param lastDecision 最近决策
+     * @param lastTickAt 最近 tick 时刻
+     */
+    data class Diagnostics(
+        val sampleCount: Long,
+        val lastJudgment: String,
+        val lastZone: String,
+        val lastFusion: String,
+        val lastBlockReason: String,
+        val lastDecision: String,
+        val lastTickAt: Long,
+    )
+
+    /** 生成自检快照（只读，供设置页导出/诊断）。 */
+    @Synchronized
+    fun diagnostics(): Diagnostics = Diagnostics(
+        sampleCount = sampleCount,
+        lastJudgment = RssiBus.lastJudgment,
+        lastZone = lastTickZone,
+        lastFusion = lastTickFusion,
+        lastBlockReason = lastTickBlockReason,
+        lastDecision = lastDecision.name,
+        lastTickAt = lastTickAt,
+    )
+
+    @Volatile
+    private var lastTickZone = "--"
+    @Volatile
+    private var lastTickFusion = "--"
+    @Volatile
+    private var lastTickBlockReason = ""
+    @Volatile
+    private var lastTickAt = 0L
 
     /** 服务停止时复位（断链重连后重置滞回，照 qinl reset 语义）。 */
     fun reset() {
