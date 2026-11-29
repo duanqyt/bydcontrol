@@ -145,19 +145,22 @@ val LocalGlassTokens = staticCompositionLocalOf { LightGlassTokens }
 /**
  * 当前主题的夜间标志，由 [RoadbookTheme] 注入。
  *
- * 玻璃材质的日夜切换**以此为唯一依据**：组合时按此标志在 [DarkGlassTokens]/[LightGlassTokens]
- * 之间选择整套 token（填充/描边/高光/阴影），不再依赖 [LocalGlassTokens] 的隐式兜底。
- * 这样深浅色下玻璃必然跟随主题，杜绝「内容已暗、玻璃仍用日间浅色」的 token 丢失。
+ * 仅作为主题昼夜状态的冗余标志保留，**不用于玻璃 token 的选择**。
+ * 玻璃材质的日夜切换以 [LocalGlassTokens] 为准——[RoadbookTheme] 已按 darkTheme
+ * 提供好整套日/夜 token，[currentGlassTokens] 直接读取即可。
+ *
+ * 历史教训：曾改用「按此标志在日/夜 map 间二选一」，但 staticCompositionLocalOf
+ * 不触发子项重组，深色切换时玻璃修饰符工厂读取到的仍是初始值，导致「内容已暗、
+ * 玻璃仍浅」的 token 丢失。直接读已切换好的 [LocalGlassTokens] 是实测可靠的路径。
  */
 val LocalGlassNight = staticCompositionLocalOf { false }
 
-/** 取当前主题的玻璃 token 集（按夜间标志显式选择日/夜）。 */
+/** 取当前主题的玻璃 token 集（直接读 [RoadbookTheme] 已切换好的整套 token）。 */
 @Composable
 @ReadOnlyComposable
-fun currentGlassTokens(): Map<GlassThickness, GlassTokens> =
-    if (LocalGlassNight.current) DarkGlassTokens else LightGlassTokens
+fun currentGlassTokens(): Map<GlassThickness, GlassTokens> = LocalGlassTokens.current
 
-/** 便捷访问：取指定档位的玻璃 token（按夜间标志显式选择日/夜）。 */
+/** 便捷访问：取指定档位的玻璃 token（直接读 [RoadbookTheme] 已切换好的整套 token）。 */
 @Composable
 @ReadOnlyComposable
 fun GlassThickness.glassToken(): GlassTokens =
