@@ -45,7 +45,11 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dphonor.roadbook.core.demo.DemoGarage
+import com.dphonor.roadbook.core.domain.ActionId
+import com.dphonor.roadbook.core.domain.CommandResult
 import com.dphonor.roadbook.core.model.VehicleSnapshot
+import com.dphonor.roadbook.feature.ble.BleLiveController
+import com.dphonor.roadbook.feature.ble.BleMode
 import com.dphonor.roadbook.designsystem.components.actions.PrimaryActionCard
 import com.dphonor.roadbook.designsystem.components.actions.QuickAction
 import com.dphonor.roadbook.designsystem.components.actions.QuickActionGrid
@@ -76,13 +80,23 @@ private const val DEMO_NOTICE_MS = 3_000L
  * local to the demo.
  */
 @Composable
-fun HomeScreen() {
+fun HomeScreen(ble: BleLiveController? = null) {
     val snapshot by DemoGarage.state.collectAsStateWithLifecycle()
-    HomeContent(snapshot = snapshot)
+    val fallback = remember { kotlinx.coroutines.flow.MutableStateFlow(BleMode.DEMO) }
+    val mode by (ble?.mode ?: fallback).collectAsStateWithLifecycle()
+    HomeContent(
+        snapshot = snapshot,
+        real = ble != null && mode == BleMode.REAL,
+        ble = ble,
+    )
 }
 
 @Composable
-private fun HomeContent(snapshot: VehicleSnapshot) {
+private fun HomeContent(
+    snapshot: VehicleSnapshot,
+    real: Boolean = false,
+    ble: BleLiveController? = null,
+) {
     var localNotice by remember { mutableStateOf<String?>(null) }
     val flashNotice = stringResource(R.string.home_demo_flash)
     val windowsNotice = stringResource(R.string.home_demo_windows)
@@ -92,6 +106,91 @@ private fun HomeContent(snapshot: VehicleSnapshot) {
         if (localNotice == null) return@LaunchedEffect
         delay(DEMO_NOTICE_MS)
         localNotice = null
+    }
+
+    val perform: (String) -> Unit = { id ->
+        val controller = ble
+        if (!real || controller == null) {
+            when (id) {
+                ACTION_LOCK -> DemoGarage.toggleLock()
+                ACTION_TRUNK -> DemoGarage.toggleTrunk()
+                ACTION_AC -> DemoGarage.toggleAc()
+                ACTION_FLASH -> localNotice = flashNotice
+                ACTION_WINDOWS -> localNotice = windowsNotice
+                ACTION_FIND -> localNotice = findNotice
+            }
+        } else {
+            when (id) {
+                ACTION_LOCK -> {
+                    val unlock = snapshot.locked.value == true
+                    controller.run(
+                        if (unlock) ActionId.UNLOCK else ActionId.LOCK,
+                        if (unlock) "解锁" else "锁车",
+                    ) { result ->
+                        when (result) {
+                            is CommandResult.Confirmed -> {
+                                DemoGarage.setLocked(!unlock)
+                                localNotice = if (unlock) "已解锁" else "已锁车"
+                            }
+                            is CommandResult.Failed ->
+                                localNotice = "失败：${result.error.userMessage}"
+                            else -> Unit
+                        }
+                    }
+                }
+                ACTION_TRUNK -> controller.run(ActionId.TRUNK_OPEN, "开后备箱") { result ->
+                    when (result) {
+                        is CommandResult.Confirmed -> {
+                            DemoGarage.setTrunk(true)
+                            localNotice = "后备箱已开"
+                        }
+                        is CommandResult.Failed -> localNotice = "失败：${result.error.userMessage}"
+                        else -> Unit
+                    }
+                }
+                ACTION_AC -> {
+                    val turnOff = snapshot.ac.value?.on == true
+                    controller.run(
+                        if (turnOff) ActionId.AC_OFF else ActionId.AC_ON,
+                        if (turnOff) "关空调" else "开空调",
+                    ) { result ->
+                        when (result) {
+                            is CommandResult.Confirmed -> {
+                                DemoGarage.setAc(!turnOff)
+                                localNotice = if (turnOff) "空调已关" else "空调已开"
+                            }
+                            is CommandResult.Failed ->
+                                localNotice = "失败：${result.error.userMessage}"
+                            else -> Unit
+                        }
+                    }
+                }
+                ACTION_FLASH -> controller.run(ActionId.FLASH, "闪灯") { result ->
+                    localNotice = if (result is CommandResult.Failed) {
+                        "失败：${result.error.userMessage}"
+                    } else {
+                        "闪灯已下发"
+                    }
+                }
+                ACTION_WINDOWS -> controller.run(ActionId.WINDOWS_CLOSE, "关车窗") { result ->
+                    when (result) {
+                        is CommandResult.Confirmed -> {
+                            DemoGarage.setWindowsClosed()
+                            localNotice = "车窗已关"
+                        }
+                        is CommandResult.Failed -> localNotice = "失败：${result.error.userMessage}"
+                        else -> Unit
+                    }
+                }
+                ACTION_FIND -> controller.run(ActionId.FIND, "寻车") { result ->
+                    localNotice = if (result is CommandResult.Failed) {
+                        "失败：${result.error.userMessage}"
+                    } else {
+                        "寻车已下发"
+                    }
+                }
+            }
+        }
     }
 
     Box(
@@ -115,7 +214,12 @@ private fun HomeContent(snapshot: VehicleSnapshot) {
         ) {
             item(key = "demo-notice") {
                 Column(verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)) {
-                    DemoNotice()
+                    ModeNotice(
+                        real = real,
+                        onToggle = {
+                            ble?.setMode(if (real) BleMode.DEMO else BleMode.REAL)
+                        }
+                    )
                     ResultRibbon(
                         text = localNotice.orEmpty(),
                         tone = ResultRibbonTone.Info,
@@ -124,17 +228,74 @@ private fun HomeContent(snapshot: VehicleSnapshot) {
                 }
             }
             item(key = "hero") { VehicleHero(snapshot = snapshot) }
-            item(key = "primary") { PrimaryVehicleAction(snapshot = snapshot) }
+            item(key = "primary") {
+                PrimaryVehicleAction(
+                    snapshot = snapshot,
+                    onClick = { perform(ACTION_LOCK) }
+                )
+            }
             item(key = "quick") {
                 QuickActions(
                     locked = snapshot.locked.value,
-                    onFlash = { localNotice = flashNotice },
-                    onWindows = { localNotice = windowsNotice },
-                    onFind = { localNotice = findNotice }
+                    onAction = perform
                 )
             }
-            item(key = "climate") { ClimateCard(snapshot = snapshot) }
+            item(key = "climate") {
+                ClimateCard(snapshot = snapshot, onToggleAc = { perform(ACTION_AC) })
+            }
             item(key = "condition") { VehicleCondition(snapshot = snapshot) }
+        }
+    }
+}
+
+@Composable
+private fun ModeNotice(real: Boolean, onToggle: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val roadbookColors = RoadbookTheme.colors
+    val accent = if (real) roadbookColors.success else roadbookColors.warning
+    val background = if (real) roadbookColors.successSoft else roadbookColors.warningSoft
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.small,
+        color = background,
+        contentColor = colors.onSurface,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = RoadbookTheme.Spacing.lg, vertical = RoadbookTheme.Spacing.md),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(RoadbookTheme.Spacing.sm)
+                    .background(accent, CircleShape)
+            )
+            Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.sm))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.xs)
+            ) {
+                Text(
+                    text = if (real) "真实车控已开启" else stringResource(R.string.home_demo_mode),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.onSurface
+                )
+                Text(
+                    text = if (real) {
+                        "操作会真实下发到车辆；车况数值仍为演示占位。"
+                    } else {
+                        stringResource(R.string.home_demo_caption)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = roadbookColors.textSecondary
+                )
+            }
+            androidx.compose.material3.TextButton(onClick = onToggle) {
+                Text(text = if (real) "切回演示" else "切到真实")
+            }
         }
     }
 }
@@ -470,7 +631,7 @@ private fun BatteryRouteBar(percent: Int?) {
 }
 
 @Composable
-private fun PrimaryVehicleAction(snapshot: VehicleSnapshot) {
+private fun PrimaryVehicleAction(snapshot: VehicleSnapshot, onClick: () -> Unit) {
     val locked = snapshot.locked.value
     val titleRes = when (locked) {
         true -> R.string.home_primary_title_locked
@@ -493,16 +654,14 @@ private fun PrimaryVehicleAction(snapshot: VehicleSnapshot) {
         subtitle = stringResource(subtitleRes),
         actionLabel = stringResource(actionRes),
         enabled = locked != null,
-        onClick = DemoGarage::toggleLock
+        onClick = onClick
     )
 }
 
 @Composable
 private fun QuickActions(
     locked: Boolean?,
-    onFlash: () -> Unit,
-    onWindows: () -> Unit,
-    onFind: () -> Unit
+    onAction: (String) -> Unit
 ) {
     val unlockLabel = stringResource(R.string.home_action_unlock)
     val lockLabel = stringResource(R.string.home_action_lock)
@@ -523,22 +682,13 @@ private fun QuickActions(
         SectionHeader(title = stringResource(R.string.home_quick_section))
         QuickActionGrid(
             items = items,
-            onAction = { action ->
-                when (action.id) {
-                    ACTION_LOCK -> DemoGarage.toggleLock()
-                    ACTION_TRUNK -> DemoGarage.toggleTrunk()
-                    ACTION_AC -> DemoGarage.toggleAc()
-                    ACTION_FLASH -> onFlash()
-                    ACTION_WINDOWS -> onWindows()
-                    ACTION_FIND -> onFind()
-                }
-            }
+            onAction = { action -> onAction(action.id) }
         )
     }
 }
 
 @Composable
-private fun ClimateCard(snapshot: VehicleSnapshot) {
+private fun ClimateCard(snapshot: VehicleSnapshot, onToggleAc: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val acState = snapshot.ac.value
     val target = acState?.targetC ?: 24.0
@@ -565,7 +715,7 @@ private fun ClimateCard(snapshot: VehicleSnapshot) {
                 subtitle = subtitle,
                 checked = isOn,
                 enabled = acState?.on != null,
-                onCheckedChange = { DemoGarage.toggleAc() }
+                onCheckedChange = { onToggleAc() }
             )
             HorizontalDivider(color = colors.outlineVariant)
             Row(

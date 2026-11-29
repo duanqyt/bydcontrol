@@ -1,0 +1,141 @@
+package com.dphonor.roadbook.feature.account
+
+import android.content.Context
+import com.dphonor.roadbook.core.protocol.KeyState
+import com.dphonor.roadbook.protocol.real.LegacyKeyProvisioner
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+enum class QrStage { IDLE, PREPARING, WAITING, SUCCESS, ERROR }
+
+data class KeyProvisioningUi(
+    val stage: QrStage = QrStage.IDLE,
+    val payload: String? = null,
+    val message: String = "",
+    val hasKey: Boolean = false,
+    val keyMasked: String = "",
+    val keyNo: String = "0",
+    val boundMac: String = "",
+) {
+    val busy: Boolean get() = stage == QrStage.PREPARING || stage == QrStage.WAITING
+}
+
+/**
+ * 账户页扫码授权的 UI 状态机：
+ * 准备通道 → 出码等待官方 App 确认 → 换取 DK/keyNo/MAC → 落盘成功。
+ */
+class KeyProvisioningController(context: Context) {
+
+    private val provisioner = LegacyKeyProvisioner(context)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val _ui = MutableStateFlow(
+        KeyProvisioningUi(
+            hasKey = provisioner.hasKey,
+            keyMasked = provisioner.keyMasked,
+            keyNo = provisioner.keyNumber,
+            boundMac = provisioner.boundMac,
+        )
+    )
+    val ui: StateFlow<KeyProvisioningUi> = _ui.asStateFlow()
+
+    private var job: Job? = null
+
+    init {
+        scope.launch {
+            provisioner.phase.collect { phase ->
+                if (_ui.value.stage == QrStage.PREPARING || _ui.value.stage == QrStage.WAITING) {
+                    if (phase.isNotBlank()) _ui.update { it.copy(message = phase) }
+                }
+            }
+        }
+        scope.launch {
+            provisioner.state.collect { state ->
+                when (state) {
+                    is KeyState.Ready -> _ui.update {
+                        it.copy(
+                            stage = QrStage.SUCCESS,
+                            message = "钥匙已写入本机",
+                            hasKey = true,
+                            keyMasked = provisioner.keyMasked,
+                            keyNo = provisioner.keyNumber,
+                            boundMac = provisioner.boundMac,
+                        )
+                    }
+                    is KeyState.None -> _ui.update {
+                        it.copy(hasKey = false, keyMasked = "", boundMac = "")
+                    }
+                    else -> Unit
+                }
+            }
+        }
+    }
+
+    fun start() {
+        if (_ui.value.busy) return
+        job?.cancel()
+        _ui.update {
+            it.copy(stage = QrStage.PREPARING, payload = null, message = "正在准备加密通道…")
+        }
+        job = scope.launch {
+            runCatching { provisioner.createQr() }
+                .onSuccess { session ->
+                    _ui.update {
+                        it.copy(
+                            stage = QrStage.WAITING,
+                            payload = session.payload,
+                            message = "请用比亚迪官方 App 扫码并在手机上确认",
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _ui.update {
+                        it.copy(
+                            stage = QrStage.ERROR,
+                            message = error.message ?: "扫码授权失败",
+                        )
+                    }
+                }
+        }
+    }
+
+    fun retry() = start()
+
+    fun reset() {
+        job?.cancel()
+        _ui.update { KeyProvisioningUi(hasKey = it.hasKey, keyMasked = it.keyMasked, keyNo = it.keyNo, boundMac = it.boundMac) }
+    }
+
+    fun revoke() {
+        job?.cancel()
+        scope.launch {
+            provisioner.revoke()
+            _ui.update {
+                KeyProvisioningUi(
+                    stage = QrStage.IDLE,
+                    hasKey = false,
+                    message = "已移除本机车钥匙",
+                )
+            }
+        }
+    }
+
+    fun refresh() {
+        provisioner.refreshState()
+        _ui.update {
+            it.copy(
+                hasKey = provisioner.hasKey,
+                keyMasked = provisioner.keyMasked,
+                keyNo = provisioner.keyNumber,
+                boundMac = provisioner.boundMac,
+            )
+        }
+    }
+}

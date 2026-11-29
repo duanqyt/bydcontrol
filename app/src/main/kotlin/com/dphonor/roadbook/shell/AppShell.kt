@@ -29,6 +29,7 @@ import androidx.compose.ui.zIndex
 import com.dphonor.roadbook.R
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import com.dphonor.roadbook.feature.account.AccountScreen
+import com.dphonor.roadbook.feature.account.KeyProvisioningController
 import com.dphonor.roadbook.feature.ble.BleLiveController
 import com.dphonor.roadbook.feature.ble.BleScreen
 import com.dphonor.roadbook.feature.home.HomeScreen
@@ -81,6 +82,7 @@ fun AppShell(
     var settingsOpen by rememberSaveable { mutableStateOf(openSettings) }
     val appContext = LocalContext.current.applicationContext
     val bleController = remember { BleLiveController(appContext) }
+    val keyProvisioner = remember { KeyProvisioningController(appContext) }
 
     BackHandler(enabled = settingsOpen) {
         settingsOpen = false
@@ -143,10 +145,10 @@ fun AppShell(
                 SettingsScreen()
             } else {
                 when (selectedTab) {
-                    AppTab.VEHICLE -> HomeScreen()
+                    AppTab.VEHICLE -> HomeScreen(ble = bleController)
                     AppTab.BLE -> BleScreen(controller = bleController)
                     AppTab.TRIPS -> TripsScreen()
-                    AppTab.ACCOUNT -> AccountScreen()
+                    AppTab.ACCOUNT -> AccountScreen(keyProvisioner = keyProvisioner)
                 }
             }
         }

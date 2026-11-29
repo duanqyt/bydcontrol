@@ -3,6 +3,7 @@ package com.dphonor.roadbook.feature.account
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,6 +48,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -57,6 +59,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dphonor.roadbook.designsystem.components.actions.SectionHeader
 import com.dphonor.roadbook.designsystem.components.actions.StatusPill
 import com.dphonor.roadbook.designsystem.components.actions.StatusTone
@@ -120,7 +123,7 @@ private val DemoOperationLogs = listOf(
  * to BLE, cloud or a real account.
  */
 @Composable
-fun AccountScreen() {
+fun AccountScreen(keyProvisioner: KeyProvisioningController? = null) {
     var keyAuthorized by rememberSaveable { mutableStateOf(true) }
     var showScanSheet by rememberSaveable { mutableStateOf(false) }
     var showRemoveDialog by rememberSaveable { mutableStateOf(false) }
@@ -129,6 +132,16 @@ fun AccountScreen() {
     var pin by remember { mutableStateOf("") }
     var testRun by rememberSaveable { mutableIntStateOf(0) }
     var passedChecks by rememberSaveable { mutableIntStateOf(IdleProgress) }
+
+    val keyUi = keyProvisioner?.ui?.collectAsStateWithLifecycle()?.value
+
+    LaunchedEffect(keyProvisioner) {
+        keyProvisioner?.refresh()
+        if (keyProvisioner != null) keyAuthorized = keyProvisioner.ui.value.hasKey
+    }
+    LaunchedEffect(keyUi?.hasKey) {
+        keyUi?.let { keyAuthorized = it.hasKey }
+    }
 
     val totalChecks = DemoAccountCheck.entries.size
 
@@ -144,6 +157,8 @@ fun AccountScreen() {
     Box(modifier = Modifier.fillMaxSize()) {
         AccountContent(
             keyAuthorized = keyAuthorized,
+            keyMasked = keyUi?.keyMasked.orEmpty(),
+            boundMac = keyUi?.boundMac.orEmpty(),
             accountId = accountId,
             onAccountIdChange = { accountId = it },
             password = password,
@@ -166,12 +181,23 @@ fun AccountScreen() {
         )
 
         if (showScanSheet) {
-            AccountScanSheet(onClose = { showScanSheet = false })
+            if (keyProvisioner != null) {
+                RealScanSheet(
+                    controller = keyProvisioner,
+                    onClose = {
+                        keyProvisioner.reset()
+                        showScanSheet = false
+                    }
+                )
+            } else {
+                AccountScanSheet(onClose = { showScanSheet = false })
+            }
         }
 
         if (showRemoveDialog) {
             RemoveKeyDialog(
                 onConfirm = {
+                    keyProvisioner?.revoke()
                     keyAuthorized = false
                     showRemoveDialog = false
                 },
@@ -184,6 +210,8 @@ fun AccountScreen() {
 @Composable
 private fun AccountContent(
     keyAuthorized: Boolean,
+    keyMasked: String,
+    boundMac: String,
     accountId: String,
     onAccountIdChange: (String) -> Unit,
     password: String,
@@ -220,6 +248,8 @@ private fun AccountContent(
                 AccountHeader()
                 AccountKeyCard(
                     keyAuthorized = keyAuthorized,
+                    keyMasked = keyMasked,
+                    boundMac = boundMac,
                     onScanKey = onScanKey,
                     onRemoveKey = onRemoveKey
                 )
@@ -283,6 +313,8 @@ private fun AccountCard(
 @Composable
 private fun AccountKeyCard(
     keyAuthorized: Boolean,
+    keyMasked: String,
+    boundMac: String,
     onScanKey: () -> Unit,
     onRemoveKey: () -> Unit
 ) {
@@ -301,6 +333,13 @@ private fun AccountKeyCard(
             ),
             tone = if (keyAuthorized) StatusTone.Success else StatusTone.Warning
         )
+        if (keyMasked.isNotBlank()) {
+            Text(
+                text = "DK $keyMasked" + if (boundMac.isNotBlank()) " · 车机 $boundMac" else "",
+                style = RoadbookTypeScale.mono,
+                color = roadbookColors.textSecondary
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
@@ -603,6 +642,119 @@ private fun OperationLogRow(entry: DemoLogEntry) {
             style = MaterialTheme.typography.labelLarge,
             color = roadbookColors.success
         )
+    }
+}
+
+@Composable
+private fun RealScanSheet(
+    controller: KeyProvisioningController,
+    onClose: () -> Unit,
+) {
+    val ui by controller.ui.collectAsStateWithLifecycle()
+    val qr = remember(ui.payload) { ui.payload?.let { renderQr(it) } }
+    val colors = RoadbookTheme.colors
+
+    LaunchedEffect(Unit) { controller.start() }
+
+    BottomSheet(
+        title = "扫码授权车钥匙",
+        onClose = onClose,
+        closeLabel = stringResource(R.string.account_close)
+    ) {
+        Text(
+            text = "用比亚迪官方 App 扫描下方二维码，并在手机上点「确认」。授权成功后钥匙会自动写入本机。",
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.textSecondary
+        )
+        Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.lg))
+
+        when (ui.stage) {
+            QrStage.PREPARING -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(22.dp))
+                    Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.sm))
+                    Text(text = ui.message.ifBlank { "正在准备加密通道…" })
+                }
+            }
+
+            QrStage.WAITING -> {
+                if (qr != null) {
+                    Image(
+                        bitmap = qr,
+                        contentDescription = "车钥匙授权二维码",
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .size(220.dp),
+                        contentScale = ContentScale.Fit
+                    )
+                }
+                Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.sm))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.sm))
+                    Text(
+                        text = ui.message.ifBlank { "等待官方 App 确认…" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textMuted
+                    )
+                }
+            }
+
+            QrStage.SUCCESS -> {
+                Text(
+                    text = "钥匙已授权",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = colors.success
+                )
+                Text(
+                    text = "DK ${ui.keyMasked}" +
+                        if (ui.boundMac.isNotBlank()) " · 车机 ${ui.boundMac}" else "",
+                    style = RoadbookTypeScale.mono,
+                    color = colors.textSecondary
+                )
+                Text(
+                    text = "回到「蓝牙」页切到真实模式，点「连接车辆」即可。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textMuted
+                )
+            }
+
+            QrStage.ERROR -> {
+                Text(
+                    text = ui.message.ifBlank { "扫码授权失败" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.danger
+                )
+                Button(
+                    onClick = { controller.retry() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = RoadbookTheme.Size.touchMin)
+                ) {
+                    Text(text = "重新出码")
+                }
+            }
+
+            QrStage.IDLE -> Unit
+        }
+
+        Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.lg))
+        OutlinedButton(
+            onClick = onClose,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = RoadbookTheme.Size.touchMin)
+        ) {
+            Text(text = stringResource(R.string.account_close))
+        }
     }
 }
 

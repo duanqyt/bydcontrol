@@ -1,6 +1,7 @@
 package com.dphonor.roadbook.feature.ble
 
 import android.content.Context
+import com.dphonor.roadbook.core.demo.DemoGarage
 import com.dphonor.roadbook.core.domain.ActionId
 import com.dphonor.roadbook.core.domain.ChannelPolicy
 import com.dphonor.roadbook.core.domain.CommandRequest
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -23,6 +25,16 @@ import java.util.Date
 import java.util.Locale
 
 enum class BleMode { DEMO, REAL }
+
+/** 存在感自动化参数；默认全关，只有用户显式打开才生效。 */
+data class BleAutomation(
+    val approachUnlock: Boolean = false,
+    val leaveLock: Boolean = false,
+    val cloudOnly: Boolean = false,
+    val cloudFallback: Boolean = false,
+    val enterThreshold: Int = -65,
+    val leaveThreshold: Int = -80,
+)
 
 data class BleLogEntry(val at: String, val text: String, val error: Boolean = false)
 
@@ -51,13 +63,32 @@ class BleLiveController(context: Context) {
 
     private val coordinator = LegacyBleCoordinator(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val prefs = context.getSharedPreferences(
+        LegacyBleCoordinator.PREFS_NAME, Context.MODE_PRIVATE,
+    )
 
-    private val _mode = MutableStateFlow(BleMode.DEMO)
+    private val _mode = MutableStateFlow(
+        runCatching {
+            BleMode.valueOf(prefs.getString(KEY_MODE, BleMode.DEMO.name) ?: BleMode.DEMO.name)
+        }.getOrDefault(BleMode.DEMO)
+    )
+    /** 全局控车模式：首页与蓝牙页共用。 */
+    val mode: StateFlow<BleMode> = _mode.asStateFlow()
     private val _busyAction = MutableStateFlow<String?>(null)
     private val _log = MutableStateFlow<List<BleLogEntry>>(emptyList())
     private val _keyMasked = MutableStateFlow(coordinator.dkMasked)
     private val _keyNumber = MutableStateFlow(coordinator.keyNumber)
     private val _boundMac = MutableStateFlow(coordinator.boundMac)
+
+    private val _automation = MutableStateFlow(
+        BleAutomation(
+            approachUnlock = prefs.getBoolean(AUTO_APPROACH, false),
+            leaveLock = prefs.getBoolean(AUTO_LEAVE, false),
+            enterThreshold = prefs.getInt(AUTO_ENTER, -65),
+            leaveThreshold = prefs.getInt(AUTO_LEAVE_RSSI, -80),
+        )
+    )
+    val automation: StateFlow<BleAutomation> = _automation.asStateFlow()
 
     /** 已绑定的车机 MAC；空串表示尚未绑定。 */
     val boundMac: StateFlow<String> = _boundMac
@@ -89,8 +120,92 @@ class BleLiveController(context: Context) {
 
     val ui: StateFlow<BleLiveUi> = _ui
 
+    init {
+        scope.launch { presenceLoop() }
+    }
+
+    fun updateAutomation(transform: (BleAutomation) -> BleAutomation) {
+        val next = transform(_automation.value)
+        _automation.value = next
+        prefs.edit()
+            .putBoolean(AUTO_APPROACH, next.approachUnlock)
+            .putBoolean(AUTO_LEAVE, next.leaveLock)
+            .putInt(AUTO_ENTER, next.enterThreshold)
+            .putInt(AUTO_LEAVE_RSSI, next.leaveThreshold)
+            .apply()
+        log(
+            "自动化：走近${if (next.approachUnlock) "开" else "关"} / " +
+                "离开${if (next.leaveLock) "开" else "关"} " +
+                "(${next.enterThreshold}/${next.leaveThreshold} dBm)"
+        )
+    }
+
+    /**
+     * 前台存在感自动化：连接就绪后按 RSSI 回差判定近/远场。
+     * 连续 3 个采样（约 2.4s）才切换，成功后 20s 冷却，避免边界抖动。
+     * 只在 App 存活时运行；后台常驻在后续服务化里补。
+     */
+    private suspend fun presenceLoop() {
+        var inside: Boolean? = null
+        var above = 0
+        var below = 0
+        var lastUnlock = 0L
+        var lastLock = 0L
+
+        combine(coordinator.state, coordinator.rssi, _automation) { state, rssi, cfg ->
+            Triple(state, rssi, cfg)
+        }.collect { (state, rssi, cfg) ->
+            if (state !is BleState.Ready || rssi == Int.MIN_VALUE) {
+                above = 0
+                below = 0
+                return@collect
+            }
+            if (rssi >= cfg.enterThreshold) {
+                above += 1
+                below = 0
+            } else if (rssi <= cfg.leaveThreshold) {
+                below += 1
+                above = 0
+            } else {
+                above = 0
+                below = 0
+            }
+
+            val now = System.currentTimeMillis()
+            if (above >= SAMPLES_TO_SWITCH) {
+                if (inside != true) {
+                    inside = true
+                    log("进入近场（$rssi dBm）")
+                }
+                val locked = DemoGarage.state.value.locked.value
+                if (cfg.approachUnlock && locked == true && now - lastUnlock > AUTO_COOLDOWN_MS) {
+                    lastUnlock = now
+                    log("自动化：走近解锁")
+                    run(ActionId.UNLOCK, "走近解锁") { result ->
+                        if (result is CommandResult.Confirmed) DemoGarage.setLocked(false)
+                    }
+                }
+            }
+            if (below >= SAMPLES_TO_SWITCH) {
+                if (inside != false) {
+                    inside = false
+                    log("离开近场（$rssi dBm）")
+                }
+                val locked = DemoGarage.state.value.locked.value
+                if (cfg.leaveLock && locked == false && now - lastLock > AUTO_COOLDOWN_MS) {
+                    lastLock = now
+                    log("自动化：离开锁车")
+                    run(ActionId.LOCK, "离开锁车") { result ->
+                        if (result is CommandResult.Confirmed) DemoGarage.setLocked(true)
+                    }
+                }
+            }
+        }
+    }
+
     fun setMode(mode: BleMode) {
         _mode.value = mode
+        prefs.edit().putString(KEY_MODE, mode.name).apply()
         if (mode == BleMode.DEMO) {
             coordinator.disconnect()
         }
@@ -140,6 +255,14 @@ class BleLiveController(context: Context) {
         log("已绑定车机 ${coordinator.boundMac}")
     }
 
+    /** 扫码授权成功后调用：把新钥匙与车机 MAC 同步进当前通道。 */
+    fun refreshKey() {
+        coordinator.reloadKey()
+        _keyMasked.value = coordinator.dkMasked
+        _keyNumber.value = coordinator.keyNumber
+        _boundMac.value = coordinator.boundMac
+    }
+
     suspend fun scanVehicles(): List<LegacyBleCoordinator.BleCandidate> {
         log("扫描附近车辆…")
         val list = coordinator.scanVehicles()
@@ -149,7 +272,11 @@ class BleLiveController(context: Context) {
 
     fun frames(): List<String> = coordinator.recentFrames()
 
-    fun run(action: ActionId, label: String) {
+    fun run(
+        action: ActionId,
+        label: String,
+        onResult: ((CommandResult) -> Unit)? = null,
+    ) {
         if (_busyAction.value != null) return
         scope.launch {
             _busyAction.value = label
@@ -172,6 +299,7 @@ class BleLiveController(context: Context) {
                 )
             }
             _busyAction.value = null
+            onResult?.invoke(result)
         }
     }
 
@@ -194,6 +322,13 @@ class BleLiveController(context: Context) {
 
     companion object {
         private const val LOG_LIMIT = 40
+        private const val KEY_MODE = "control_mode"
+        private const val AUTO_APPROACH = "auto_approach_unlock"
+        private const val AUTO_LEAVE = "auto_leave_lock"
+        private const val AUTO_ENTER = "auto_enter_rssi"
+        private const val AUTO_LEAVE_RSSI = "auto_leave_rssi"
+        private const val SAMPLES_TO_SWITCH = 3
+        private const val AUTO_COOLDOWN_MS = 20_000L
         private val TIME = SimpleDateFormat("HH:mm:ss", Locale.CHINA)
     }
 }

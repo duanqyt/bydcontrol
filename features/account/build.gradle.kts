@@ -28,7 +28,9 @@ android {
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":protocol"))
     implementation(project(":designsystem"))
+    implementation(files("libs/zxing-core-3.5.3.jar"))
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

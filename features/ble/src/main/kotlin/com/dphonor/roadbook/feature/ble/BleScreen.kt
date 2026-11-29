@@ -47,6 +47,7 @@ import com.dphonor.roadbook.designsystem.components.forms.SegmentedControl
 import com.dphonor.roadbook.designsystem.components.forms.SliderRow
 import com.dphonor.roadbook.designsystem.components.forms.SwitchRow
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /**
  * BLE presence page for the demo build.
@@ -61,10 +62,12 @@ import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 fun BleScreen(controller: BleLiveController? = null) {
     var selectedScene by remember { mutableStateOf(BleScene.Approach) }
     var showSignalDiagnosis by remember { mutableStateOf(false) }
-    var mode by remember { mutableStateOf(BleMode.DEMO) }
+    val fallbackMode = remember { kotlinx.coroutines.flow.MutableStateFlow(BleMode.DEMO) }
+    val mode by (controller?.mode ?: fallbackMode)
+        .collectAsStateWithLifecycle()
     val realMode = controller != null && mode == BleMode.REAL
 
-    androidx.compose.runtime.LaunchedEffect(mode) { controller?.setMode(mode) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { controller?.refreshKey() }
 
     var approachUnlock by remember { mutableStateOf(false) }
     var cloudOnly by remember { mutableStateOf(false) }
@@ -81,6 +84,15 @@ fun BleScreen(controller: BleLiveController? = null) {
 
     var enterThreshold by remember { mutableStateOf(-65f) }
     var leaveThreshold by remember { mutableStateOf(-80f) }
+
+    androidx.compose.runtime.LaunchedEffect(controller) {
+        controller?.automation?.collect { config ->
+            approachUnlock = config.approachUnlock
+            leaveAutoLock = config.leaveLock
+            enterThreshold = config.enterThreshold.toFloat()
+            leaveThreshold = config.leaveThreshold.toFloat()
+        }
+    }
 
     val colors = RoadbookTheme.colors
     val sceneLabels = BleScene.entries.map { stringResource(it.labelRes) }
@@ -116,7 +128,9 @@ fun BleScreen(controller: BleLiveController? = null) {
                             options = listOf(demoLabel, realLabel),
                             selected = if (mode == BleMode.REAL) realLabel else demoLabel,
                             onSelect = { label ->
-                                mode = if (label == realLabel) BleMode.REAL else BleMode.DEMO
+                                controller?.setMode(
+                                    if (label == realLabel) BleMode.REAL else BleMode.DEMO
+                                )
                             }
                         )
                     }
@@ -160,7 +174,12 @@ fun BleScreen(controller: BleLiveController? = null) {
                 when (selectedScene) {
                     BleScene.Approach -> ApproachScene(
                         approachUnlock = approachUnlock,
-                        onApproachUnlockChange = { approachUnlock = it },
+                        onApproachUnlockChange = {
+                            approachUnlock = it
+                            controller?.updateAutomation { config ->
+                                config.copy(approachUnlock = it)
+                            }
+                        },
                         cloudOnly = cloudOnly,
                         onCloudOnlyChange = { cloudOnly = it },
                         cloudFallback = cloudFallback,
@@ -169,7 +188,10 @@ fun BleScreen(controller: BleLiveController? = null) {
 
                     BleScene.Leave -> LeaveScene(
                         autoLock = leaveAutoLock,
-                        onAutoLockChange = { leaveAutoLock = it },
+                        onAutoLockChange = {
+                            leaveAutoLock = it
+                            controller?.updateAutomation { config -> config.copy(leaveLock = it) }
+                        },
                         wifiRelock = wifiRelock,
                         onWifiRelockChange = { wifiRelock = it },
                         lockCheckSeconds = lockCheckSeconds,
@@ -220,6 +242,12 @@ fun BleScreen(controller: BleLiveController? = null) {
                         leaveThreshold = (next - THRESHOLD_HYSTERESIS)
                             .coerceIn(LEAVE_THRESHOLD_RANGE)
                     }
+                    controller?.updateAutomation { config ->
+                        config.copy(
+                            enterThreshold = enterThreshold.toInt(),
+                            leaveThreshold = leaveThreshold.toInt(),
+                        )
+                    }
                 }
             )
             SliderRow(
@@ -232,6 +260,12 @@ fun BleScreen(controller: BleLiveController? = null) {
                     if (enterThreshold < next + THRESHOLD_HYSTERESIS) {
                         enterThreshold = (next + THRESHOLD_HYSTERESIS)
                             .coerceIn(ENTER_THRESHOLD_RANGE)
+                    }
+                    controller?.updateAutomation { config ->
+                        config.copy(
+                            enterThreshold = enterThreshold.toInt(),
+                            leaveThreshold = leaveThreshold.toInt(),
+                        )
                     }
                 }
             )

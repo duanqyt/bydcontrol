@@ -162,6 +162,13 @@ class LegacyBleCoordinator(
         channel.setDk("", "0")
     }
 
+    /** 扫码授权后重新把落盘的 DK/keyNo 注入底层通道。 */
+    fun reloadKey() {
+        val dk = prefs.getString(KEY_DK, "").orEmpty()
+        val no = prefs.getString(KEY_NO, "0") ?: "0"
+        channel.setDk(dk, no)
+    }
+
     override suspend fun connect(reason: ConnectReason): Result<Unit> {
         if (!hasKey) {
             _state.value = BleState.Degraded(AppError.NoKey)

@@ -54,6 +54,16 @@ object DemoGarage {
         it.copy(ac = field((it.ac.value ?: AcState()).copy(on = on)))
     }
 
+    /** 真实控车确认后乐观回写，避免页面继续显示旧状态。 */
+    fun setLocked(locked: Boolean) = _state.update { it.copy(locked = field(locked)) }
+    fun setTrunk(open: Boolean) = _state.update { it.copy(trunkOpen = field(open)) }
+    fun setAc(on: Boolean) = _state.update {
+        it.copy(ac = field((it.ac.value ?: AcState()).copy(on = on)))
+    }
+    fun setWindowsClosed() = _state.update {
+        it.copy(windowsOpen = it.windowsOpen.mapValues { entry -> field(false) })
+    }
+
     fun refresh() = _state.update { it.copy(observedAt = now(), stale = false) }
 
     private fun initial(): VehicleSnapshot {
