@@ -28,6 +28,7 @@
     <string name="home_channel_unauthorized">未授权</string>
     <string name="home_channel_key_authed">钥匙已认证</string>
     <string name="home_channel_connecting">连接中</string>
+    <string name="home_channel_cloud_ready">云端已就绪</string>
     <string name="home_channel_cloud_needs_net">云端需网络</string>
 
     <!-- 车辆控制区 -->

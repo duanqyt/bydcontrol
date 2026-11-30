@@ -383,7 +383,8 @@ class BleLiveController(context: Context) {
         createdAt = System.currentTimeMillis(),
     )
 
-    private fun log(text: String, error: Boolean = false) {
+    /** 写一条操作日志（账户页操作日志卡直接消费 _log 流）。云端控车路径也经此落日志。 */
+    fun log(text: String, error: Boolean = false) {
         val at = TIME.format(Date())
         _log.value = (listOf(BleLogEntry(at, text, error)) + _log.value).take(LOG_LIMIT)
     }

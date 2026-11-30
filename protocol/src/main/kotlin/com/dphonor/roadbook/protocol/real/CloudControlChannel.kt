@@ -2,6 +2,7 @@ package com.dphonor.roadbook.protocol.real
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.util.Log
 import com.dphonor.bydguard.watch.WatchApiClient
 import com.dphonor.bydguard.watch.WatchApiError
 import com.dphonor.roadbook.core.domain.ActionId
@@ -121,9 +122,39 @@ class CloudControlChannel(
         val commandType = commandTypeOf(request.action)
             ?: return CommandResult.Failed(request.id, Channel.CLOUD, AppError.Unsupported, retryable = false)
         val params = controlParamsFor(request)
-        // requestSerial 去横线大写（CloudControl.java:169）。
-        val serial = UUID.randomUUID().toString().replace("-", "").uppercase()
         val startedAt = System.currentTimeMillis()
+
+        // T027 语义对齐：App 进程（有 Context）时直接委托 CloudControl.send——
+        // 它是真车验证过的 qinl 忠实移植（唤醒→400ms→下发→读回 requestSerial→先密后疏轮询
+        // {0,500,600,700,800,900,1000,1000}→controlState==2||res==1→pending 语义）。
+        // 之前的自实现丢了「读回 requestSerial 再轮询」这条关键语义，导致轮询永远查不到终态。
+        val appCtx = appContext
+        if (appCtx != null) {
+            val r = withContext(Dispatchers.IO) {
+                com.dphonor.bydguard.watch.CloudControl.send(appCtx, commandType, params)
+            }
+            return when {
+                r.ok -> CommandResult.Confirmed(
+                    request.id, Channel.CLOUD, Confirmation.CLOUD_RESULT,
+                    System.currentTimeMillis() - startedAt,
+                )
+                r.sent && r.pending -> CommandResult.Failed(
+                    request.id, Channel.CLOUD, AppError.NoAck, retryable = true,
+                )
+                r.sent -> CommandResult.Failed(
+                    request.id, Channel.CLOUD, AppError.CloudRejected, retryable = false,
+                )
+                else -> CommandResult.Failed(
+                    request.id, Channel.CLOUD,
+                    if (r.message.contains("code=9001") || r.message.contains("会话")) AppError.CloudAuth
+                    else AppError.CloudOffline,
+                    retryable = true,
+                )
+            }
+        }
+
+        // 纯测试路径（无 Context，注入 client 的单测）：保留原实现。
+        val serial = UUID.randomUUID().toString().replace("-", "").uppercase()
         return withContext(Dispatchers.IO) {
             try {
                 // 发控车指令前先唤醒 T-Box：失败仍尝试发送（车机可能已在线）。
@@ -161,6 +192,8 @@ class CloudControlChannel(
                     }
                 }
             } catch (e: WatchApiError) {
+                // 诊断：把服务端业务 code/message 落 logcat（WatchApiClient.lastInner 为解包后业务内容）
+                Log.i("CloudControlChannel", "云控被拒 $commandType serial=$serial err=${e.message} inner=${WatchApiClient.lastInner.take(200)}")
                 return@withContext CommandResult.Failed(
                     request.id, Channel.CLOUD,
                     if (isAuthError(e)) AppError.CloudAuth else AppError.CloudRejected,

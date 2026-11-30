@@ -59,6 +59,24 @@ object VehicleStatusRefresher {
     }
 
     /**
+     * 取云端控车通道（进程内单例）：Home 页「云端」模式控制按钮共用，
+     * 与 refresh() 的 fetchSnapshot 同一通道实现（CloudControlChannel）。
+     * 未授权返回 null（调用方提示去扫码）。
+     */
+    fun cloudChannel(context: Context): CloudControlChannel? {
+        val appCtx = context.applicationContext
+        val prefs: SharedPreferences = appCtx.getSharedPreferences(GUARD_PREFS, Context.MODE_PRIVATE)
+        val vin = prefs.getString(VIN_KEY, "").orEmpty()
+        val session = prefs.getString(SESSION_KEY, "").orEmpty()
+        if (session.isBlank() || vin.isBlank()) return null
+        return cloudChannelSingleton ?: CloudControlChannel(prefs, vin, appContext = appCtx)
+            .also { cloudChannelSingleton = it }
+    }
+
+    @Volatile
+    private var cloudChannelSingleton: CloudControlChannel? = null
+
+    /**
      * 拉取一次真实车况。防并发：正在拉取时直接返回 false，不重复发起。
      *
      * @return true=本轮成功落盘；false=失败或并发被拒或未授权。
@@ -79,7 +97,7 @@ object VehicleStatusRefresher {
                 return false
             }
 
-            val channel = CloudControlChannel(prefs, vin, appContext = appCtx)
+            val channel = cloudChannel(context) ?: CloudControlChannel(prefs, vin, appContext = appCtx)
             val result = channel.fetchSnapshot()
             if (result.isFailure) {
                 // 失败只记 statusError，不清缓存；code=9001 会话被顶单独映射文案。
