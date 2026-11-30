@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "protocol": "byd-ble-digital-key",
+  "evidence_level": "reverse-engineered-reference",
+  "gatt": {
+    "service_uuid": "42594420-4155-544f-e0a9-e50e24dcca9e",
+    "write_characteristic_uuid": "42590002-4155-544f-e0a9-e50e24dcca9e",
+    "notify_characteristic_uuid": "42590003-4155-544f-e0a9-e50e24dcca9e",
+    "cccd_uuid": "00002902-0000-1000-8000-00805f9b34fb",
+    "write_chunk_bytes": 20,
+    "adv_service_uuids_16bit": ["0x0888", "0x0889", "0x0666", "0x0667"],
+    "adv_service_data_first_byte": 1
+  },
+  "framing": {
+    "fixed_magic": "A55A",
+    "fixed_length": 20,
+    "tail": "F5FA",
+    "crc8_poly": "0x07",
+    "crc8_init": "0x00",
+    "var_magic_encrypted": "5BB5",
+    "var_magic_plain": "C55C"
+  },
+  "commands": [
+    {
+      "name": "unlock_four_doors",
+      "code": 5,
+      "hex": "0x05",
+      "confidence": "high",
+      "evidence": ["reference BydControlCommands.CMD_UNLOCK", "official JNI getCtrlCodeUnlockFourDoors"]
+    },
+    {
+      "name": "lock",
+      "code": 7,
+      "hex": "0x07",
+      "confidence": "high",
+      "evidence": ["reference BydControlCommands.CMD_LOCK", "official JNI getCtrlCodeLock"]
+    }
+  ],
+  "commands_named_unverified": [
+    "unlock_rear_door",
+    "open_electric_rear_door",
+    "close_electric_rear_door",
+    "turn_on_ac",
+    "turn_off_ac",
+    "flash_light",
+    "search_vehicle",
+    "start_engine_not_to_drive",
+    "vehicle_stalling",
+    "rise_auto_window",
+    "vehicle_enter_pairing_mode",
+    "vehicle_switch_broadcast",
+    "rpa_unlock_car",
+    "start_tcp_enter",
+    "tcp_exit",
+    "tcp_pause",
+    "tcp_func_turn_on",
+    "tcp_device_ready",
+    "tcp_direction_choose",
+    "uwb_location_report",
+    "wallet_result_feedback"
+  ],
+  "response_codes": {
+    "1": "auth_ok",
+    "96": "auth_cmac_fail",
+    "97": "auth_id_fail"
+  },
+  "rpa_frame_10b": {
+    "source": "assets/ads_ble_protocol/S.json",
+    "length": 10,
+    "signals": [
+      {"alias": "blePhoneRPAOnlineOrNot", "start_bit": 11, "bit_length": 8, "desc": "RPA heartbeat rolling counter"},
+      {"alias": "bleParkAuthnCfm", "start_bit": 23, "bit_length": 2, "values": {"1": "phone_authorized_confirm", "2": "phone_authorized_unconfirm", "3": "phone_authorized_unknown"}},
+      {"alias": "bleReqtPolicyInfo", "start_bit": 34, "bit_length": 4, "values": {"1": "start", "2": "pause", "3": "resume", "4": "return_to_origin", "5": "finish"}},
+      {"alias": "bleParkDirSel", "start_bit": 41, "bit_length": 4, "values": {"1": "parallel_left", "2": "parallel_right", "3": "perpendicular_forward", "4": "perpendicular_left_forward", "5": "perpendicular_right_forward", "6": "perpendicular_left_back", "7": "perpendicular_right_back", "8": "perpendicular_back"}},
+      {"alias": "bleRpaRemDrvgReq", "start_bit": 45, "bit_length": 4, "values": {"1": "forward", "2": "backward", "3": "turn_left", "4": "turn_right", "5": "forward_left", "6": "forward_right", "7": "backward_left", "8": "backward_right", "9": "straighten"}},
+      {"alias": "bleRemPwrOnOffReq", "start_bit": 73, "bit_length": 3, "values": {"1": "power_on", "2": "power_off", "3": "ready_on", "4": "ready_off"}},
+      {"alias": "bleLockRequest", "start_bit": 76, "bit_length": 2, "values": {"1": "lock", "2": "unlock"}}
+    ]
+  }
+}
