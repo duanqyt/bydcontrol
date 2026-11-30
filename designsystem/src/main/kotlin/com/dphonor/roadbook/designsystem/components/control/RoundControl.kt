@@ -59,25 +59,34 @@ fun RoundControl(
     @DrawableRes iconRes: Int = 0,
     iconVector: ImageVector? = null,
     enabled: Boolean = true,
-    danger: Boolean = false
+    danger: Boolean = false,
+    /** 功能分类色（空调青/透气青绿/后备箱橙/寻车紫）；null = 默认灰。 */
+    funcTint: Color? = null,
+    /** 功能色对应的淡底色，与 [funcTint] 成对传入。 */
+    funcTintSoft: Color? = null
 ) {
     val colors = RoadbookTheme.colors
     val cs = MaterialTheme.colorScheme
-    // 激活态：选中/激活才上色；未激活统一灰。危险态用 warning 语义色。
+    // 功能色：调用方传入 tint（分类色）时图标用它、圆底用同系淡色（分类直观可辨）；
+    // 未传时保持默认灰/警告/禁用语义。
+    val hasFuncTint = funcTint != null
     val iconColor: Color = when {
         !enabled -> colors.disabled
         danger -> colors.warning
+        hasFuncTint -> funcTint
         else -> colors.textSecondary
     }
     val labelColor: Color = when {
         !enabled -> colors.disabled
         danger -> colors.warning
+        hasFuncTint -> funcTint
         else -> colors.textSecondary
     }
-    // 圆底：实色 surface（白/暗卡片面），无玻璃；危险态用 warning 淡底，禁用态用灰底。
+    // 圆底：功能色淡底（funcTintSoft）、危险态 warning 淡底、禁用态灰底，默认实色 surface。
     val circleColor: Color = when {
         !enabled -> colors.surfaceSunken
         danger -> colors.warningSoft
+        hasFuncTint -> funcTintSoft ?: colors.surface
         else -> cs.surface
     }
 

@@ -71,7 +71,7 @@ class RealResponseReplayTest {
         assertEquals(42918L, status.totalKm)
         assertTrue("LOCKED known", status.isDoorLockKnown)
         assertTrue("LOCKED=true", status.isDoorLocked)
-        // TIRE=262/257/262/260（bar，顺序 左前/右前/左后/右后）
+        // TIRE=262/257/262/260（kPa，顺序 左前/右前/左后/右后；262 kPa ≈ 2.62 bar 正常胎压）
         val tire = status.tirePressure4
         assertEquals(4, tire.size)
         assertEquals(262f, tire[0], 0.01f)
@@ -88,11 +88,11 @@ class RealResponseReplayTest {
         assertEquals(6, (f[VehicleField.EV_RANGE] as Field<*>).value)
         assertEquals(42918, (f[VehicleField.MILEAGE] as Field<*>).value)
         assertEquals(true, (f[VehicleField.LOCKED] as Field<*>).value)
-        // toPatch 胎压 bar→kPa（×100）
-        assertEquals(26200, (f[VehicleField.TIRE_0] as Field<*>).value)
-        assertEquals(25700, (f[VehicleField.TIRE_1] as Field<*>).value)
-        assertEquals(26200, (f[VehicleField.TIRE_2] as Field<*>).value)
-        assertEquals(26000, (f[VehicleField.TIRE_3] as Field<*>).value)
+        // 云端胎压字段单位已是 kPa，toPatch 直接透传（历史 bug 曾 ×100 显示 26200 kPa）
+        assertEquals(262, (f[VehicleField.TIRE_0] as Field<*>).value)
+        assertEquals(257, (f[VehicleField.TIRE_1] as Field<*>).value)
+        assertEquals(262, (f[VehicleField.TIRE_2] as Field<*>).value)
+        assertEquals(260, (f[VehicleField.TIRE_3] as Field<*>).value)
         // 来源与时间戳
         assertEquals(com.dphonor.roadbook.core.model.Source.CLOUD,
             (f[VehicleField.BATTERY] as Field<*>).source)

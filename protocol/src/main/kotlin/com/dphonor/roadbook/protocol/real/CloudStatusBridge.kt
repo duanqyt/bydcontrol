@@ -43,8 +43,10 @@ object CloudStatusBridge {
         if (v.chargeLeftMin > 0) put(VehicleField.CHARGE_REMAIN, v.chargeLeftMin)
         if (v.totalKm > 0) put(VehicleField.MILEAGE, v.totalKm.toInt())
         if (v.isSpeedKnown) put(VehicleField.SPEED, v.speedKmh.toInt())
+        // 云端胎压字段单位 = kPa（实测 262 kPa ≈ 2.62 bar 正常胎压），直接透传，
+        // 不做 bar→kPa 换算（历史 bug：×100 导致首页显示 26200 kPa）。
         val tire = v.tirePressure4
-        val tireKpa = Array(4) { i -> (tire[i] * 100).toInt().takeIf { tire[i] > 0 } }
+        val tireKpa = Array(4) { i -> tire[i].toInt().takeIf { tire[i] > 0f } }
         tireKpa.forEachIndexed { i, value ->
             put(
                 when (i) {

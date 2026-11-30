@@ -6,6 +6,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -695,14 +696,21 @@ private fun TitleIconButton(
         color = Color.Transparent,
         contentColor = RoadbookTheme.colors.textSecondary,
         modifier = Modifier
-            .size(40.dp)
+            .size(44.dp)
+            .shadow(
+                elevation = 6.dp,
+                shape = CircleShape,
+                ambientColor = Color(0x0F15181D),
+                spotColor = Color(0x1A15181D)
+            )
     ) {
         Box(
             modifier = Modifier
-                .size(40.dp)
+                .size(44.dp)
                 .background(circleColor, CircleShape)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
                 .rotate(if (fetching) rotation else 0f)
-                .padding(10.dp),
+                .padding(11.dp),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -1101,6 +1109,7 @@ private fun ControlGrid(
     trunkOpen: Boolean?,
     onAction: (String) -> Unit
 ) {
+    val colors = RoadbookTheme.colors
     Column(verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.lg)) {
         SectionHeader(
             title = stringResource(R.string.home_control_section),
@@ -1108,37 +1117,50 @@ private fun ControlGrid(
             onAction = {}
         )
         // 4 列 2 行：解锁/锁车（互斥）/关车窗/车窗透气/开后备箱/关后备箱/闪灯/寻车
+        // 每个控件带功能分类色：一眼区分动作类型（蓝=锁控、青=车窗、橙=后备箱、紫=寻车闪灯）
         val controls = listOf(
             ControlItem(
                 id = ACTION_LOCK,
                 label = if (locked == true) stringResource(R.string.home_action_unlock) else stringResource(R.string.home_action_lock),
                 iconRes = if (locked == true) RoadbookIcon.Unlock else RoadbookIcon.Lock,
-                enabled = locked != null
+                enabled = locked != null,
+                funcTint = colors.accent,
+                funcTintSoft = colors.accentSoft
             ),
             ControlItem(
                 id = ACTION_WINDOWS,
                 label = stringResource(R.string.home_action_windows),
-                iconRes = RoadbookIcon.Windows
+                iconRes = RoadbookIcon.Windows,
+                funcTint = colors.funcVent,
+                funcTintSoft = colors.funcVentSoft
             ),
             ControlItem(
                 id = ACTION_VENT,
                 label = stringResource(R.string.home_action_vent),
-                iconRes = RoadbookIcon.Vent
+                iconRes = RoadbookIcon.Vent,
+                funcTint = colors.funcVent,
+                funcTintSoft = colors.funcVentSoft
             ),
             ControlItem(
                 id = ACTION_TRUNK,
                 label = if (trunkOpen == true) stringResource(R.string.home_action_trunk_close) else stringResource(R.string.home_action_trunk),
-                iconRes = RoadbookIcon.Trunk
+                iconRes = RoadbookIcon.Trunk,
+                funcTint = colors.funcTrunk,
+                funcTintSoft = colors.funcTrunkSoft
             ),
             ControlItem(
                 id = ACTION_FLASH,
                 label = stringResource(R.string.home_action_flash),
-                iconRes = RoadbookIcon.Bolt
+                iconRes = RoadbookIcon.Bolt,
+                funcTint = colors.funcFind,
+                funcTintSoft = colors.funcFindSoft
             ),
             ControlItem(
                 id = ACTION_FIND,
                 label = stringResource(R.string.home_action_find),
-                iconRes = RoadbookIcon.Pin
+                iconRes = RoadbookIcon.Pin,
+                funcTint = colors.funcFind,
+                funcTintSoft = colors.funcFindSoft
             ),
         )
         // 4 列布局：第一行 4 个，第二行 2 个（留 2 格空位保持网格对齐）
@@ -1153,6 +1175,8 @@ private fun ControlGrid(
                         onClick = { onAction(control.id) },
                         iconRes = control.iconRes,
                         enabled = control.enabled,
+                        funcTint = control.funcTint,
+                        funcTintSoft = control.funcTintSoft,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -1170,6 +1194,8 @@ private data class ControlItem(
     val label: String,
     val iconRes: Int,
     val enabled: Boolean = true,
+    val funcTint: androidx.compose.ui.graphics.Color? = null,
+    val funcTintSoft: androidx.compose.ui.graphics.Color? = null,
 )
 
 @Composable

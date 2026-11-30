@@ -58,6 +58,15 @@ data class RoadbookColors(
     val chart2: Color,
     val chart3: Color,
     val chart4: Color,
+    /** 功能色板：控件/数据分类的直观色彩语义（空调冷、车窗/通风青、后备箱橙、寻车紫）。 */
+    val funcAc: Color,
+    val funcAcSoft: Color,
+    val funcVent: Color,
+    val funcVentSoft: Color,
+    val funcTrunk: Color,
+    val funcTrunkSoft: Color,
+    val funcFind: Color,
+    val funcFindSoft: Color,
     val overlay: Color
 )
 
@@ -95,6 +104,15 @@ val LightRoadbookColors = RoadbookColors(
     chart2 = Color(0xFF3478F6),
     chart3 = Color(0xFF1A7F4B),
     chart4 = Color(0xFFB45309),
+    // 功能色板（浅色）：低饱和分类色 + 同系淡底，状态与动作一眼可辨
+    funcAc = Color(0xFF0E7490),        // 空调：深青蓝（冷风）
+    funcAcSoft = Color(0xFFE0F2FE),
+    funcVent = Color(0xFF0F766E),      // 车窗/透气：青绿（清风）
+    funcVentSoft = Color(0xFFCCFBF1),
+    funcTrunk = Color(0xFFB45309),     // 后备箱：琥珀橙（储物）
+    funcTrunkSoft = Color(0xFFFEF3C7),
+    funcFind = Color(0xFF7C3AED),      // 寻车/闪灯：紫（提示光）
+    funcFindSoft = Color(0xFFEDE9FE),
     overlay = Color(0x800E1116)
 )
 
@@ -132,6 +150,15 @@ val DarkRoadbookColors = RoadbookColors(
     chart2 = Color(0xFF5A9CFF),
     chart3 = Color(0xFF64D28B),
     chart4 = Color(0xFFFBBF24),
+    // 功能色板（暗色）：提亮分类色 + 深色同系底
+    funcAc = Color(0xFF38BDF8),
+    funcAcSoft = Color(0xFF0C2A3A),
+    funcVent = Color(0xFF2DD4BF),
+    funcVentSoft = Color(0xFF0A2E2B),
+    funcTrunk = Color(0xFFFBBF24),
+    funcTrunkSoft = Color(0xFF2E2408),
+    funcFind = Color(0xFFA78BFA),
+    funcFindSoft = Color(0xFF241A3D),
     overlay = Color(0xA8000000)
 )
 

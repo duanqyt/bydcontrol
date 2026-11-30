@@ -4,9 +4,11 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -227,8 +229,8 @@ fun AppShell(
                 AnimatedContent(
                     targetState = selectedTab,
                     transitionSpec = {
-                        fadeIn(tween(RoadbookTheme.Motion.pageCrossfade)) togetherWith
-                            fadeOut(tween(RoadbookTheme.Motion.pageCrossfade))
+                        // 页面切换：220ms 交叉淡入（400ms 偏慢拖手感，220ms 是「快而不闪」的甜点）。
+                        fadeIn(tween(220)) togetherWith fadeOut(tween(180))
                     },
                     label = "tabCrossfade"
                 ) { tab ->
@@ -386,16 +388,26 @@ private fun StoreBottomBar(
                     }
                 }
 
-                // 拖动中的玻璃液滴：跟随手指 x，垂直居中于栏。
+                // 拖动中的玻璃液滴：弹簧跟随手指（damping 0.8 / stiffness 900，
+                // 液体的「追手感」——快速拖动时液滴轻微滞后再追上，松手弹性归位）。
                 // 真玻璃规格：玻璃填充 + 镜面高光描边（上下亮/左右暗方向性）+ 外发光淡投影，
                 // 与 home indicator（纯深灰实心）拉开材质差异。
                 val bubbleX = dragX
+                val bubbleTarget = bubbleX ?: -1f
+                val springX by animateFloatAsState(
+                    targetValue = bubbleTarget,
+                    animationSpec = spring(
+                        dampingRatio = 0.8f,
+                        stiffness = 900f
+                    ),
+                    label = "bubbleSpring"
+                )
                 if (bubbleX != null) {
                     Box(
                         modifier = Modifier
                             .offset {
                                 IntOffset(
-                                    x = (bubbleX - DragBubbleSize.toPx() / 2).roundToInt(),
+                                    x = (springX - DragBubbleSize.toPx() / 2).roundToInt(),
                                     y = ((FloatingBarHeight - DragBubbleSize) / 2).roundToPx()
                                 )
                             }
