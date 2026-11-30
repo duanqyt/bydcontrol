@@ -11,8 +11,8 @@
     <string name="tab_ble_short">蓝</string>
     <string name="tab_trips">行程</string>
     <string name="tab_trips_short">行</string>
-    <string name="tab_account">账户</string>
-    <string name="tab_account_short">账</string>
+    <string name="tab_account">我的</string>
+    <string name="tab_account_short">我</string>
 
     <string name="settings_title">设置</string>
     <string name="settings_placeholder_subtitle">B2 AppShell OK</string>

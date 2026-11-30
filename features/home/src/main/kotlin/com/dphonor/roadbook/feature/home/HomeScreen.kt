@@ -51,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -664,11 +665,17 @@ private fun OnlinePill(online: Boolean?) {
 private fun AuthorizeCard(onClick: () -> Unit) {
     val colors = RoadbookTheme.colors
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = 8.dp,
+                shape = RoundedCornerShape(GlassRadius.component),
+                ambientColor = Color(0x0F15181D),
+                spotColor = Color(0x1A15181D)
+            ),
         shape = RoundedCornerShape(GlassRadius.component),
         color = colors.surface,
-        contentColor = colors.text,
-        border = BorderStroke(1.dp, colors.line)
+        contentColor = colors.text
     ) {
         Row(
             modifier = Modifier
@@ -716,11 +723,18 @@ private fun HeroCard(
     }
 
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            // 柔和投影：卡片从「贴在灰底上」变为「浮起」，双层（ambient 大范围 + spot 近场）。
+            .shadow(
+                elevation = 10.dp,
+                shape = RoundedCornerShape(GlassRadius.component),
+                ambientColor = Color(0x0F15181D),
+                spotColor = Color(0x1A15181D)
+            ),
         shape = RoundedCornerShape(GlassRadius.component),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = BorderStroke(1.dp, colors.line)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(
             modifier = Modifier
@@ -1064,11 +1078,17 @@ private fun ClimateCard(snapshot: VehicleSnapshot, onToggleAc: () -> Unit) {
     )
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = 8.dp,
+                shape = RoundedCornerShape(GlassRadius.component),
+                ambientColor = Color(0x0F15181D),
+                spotColor = Color(0x1A15181D)
+            ),
         shape = RoundedCornerShape(GlassRadius.component),
         color = colors.surface,
-        contentColor = colors.onSurface,
-        border = BorderStroke(1.dp, colors.outlineVariant)
+        contentColor = colors.onSurface
     ) {
         Column {
             SwitchRow(
