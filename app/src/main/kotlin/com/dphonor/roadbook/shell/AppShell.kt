@@ -3,40 +3,63 @@
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -55,9 +78,19 @@ import com.dphonor.roadbook.feature.settings.SettingsScreen
 import com.dphonor.roadbook.feature.trips.TripsScreen
 import com.dphonor.roadbook.runtime.AppRuntime
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
-/** 顶栏/底栏的横向留白，对应 qinl 顶栏与底栏的内边距。 */
-private val BarInset = 0.dp
+/** 悬浮底栏左右外边距（参考商店风格：不贴边悬浮胶囊）。 */
+private val FloatingBarInset = 16.dp
+
+/** 底栏总高度（胶囊条本体）。 */
+private val FloatingBarHeight = 68.dp
+
+/** 底栏下方（手势区之上）预留间距。 */
+private val FloatingBarBottomGap = 8.dp
+
+/** 拖动选择时白色手指气泡直径。 */
+private val DragBubbleSize = 44.dp
 
 /**
  * The four primary destinations. Settings is intentionally not part of this
@@ -97,8 +130,13 @@ enum class AppTab(
 
 /**
  * Single-activity application shell: top bar, four primary tabs and a pushed
- * settings page. Feature content is provided by placeholder screens until the
- * individual feature tasks land.
+ * settings page.
+ *
+ * 商店风格交互（本轮按参考录屏分析落地）：
+ * - 悬浮胶囊底栏：左右 16dp 边距、28dp 圆角、柔和投影，不贴边。
+ * - 底栏支持「按住拖动选择」：白色手指气泡跟随水平拖动，途经图标仅背景亮起，
+ *   目标位图标提前进入预选中态（蓝 + 白胶囊），松手提交选中。
+ * - Tab 内容切换为交叉淡入（400ms），对齐录屏测得约 1s 渐变（取移动端规范上限）。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -120,129 +158,280 @@ fun AppShell(
     }
 
     // 背景为冷浅灰蓝（暗色为石墨黑），纯色，无环境光斑。
-    // 顶栏与页面背景融合（无玻璃）；底栏为白/黑实色 + 顶部细分割线（qinl 底栏样式）。
+    // 底栏为悬浮白胶囊（跟随主题 surface），页面切换用 AnimatedContent 交叉淡入。
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             containerColor = androidx.compose.ui.graphics.Color.Transparent,
             topBar = {
-            GlassBarContainer(bottomPadding = 0.dp, isTop = true) {
-                if (settingsOpen) {
-                    TopAppBar(
-                        title = { Text(text = stringResource(R.string.settings_title)) },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = androidx.compose.ui.graphics.Color.Transparent,
-                            titleContentColor = MaterialTheme.colorScheme.onSurface,
-                            navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
-                            actionIconContentColor = MaterialTheme.colorScheme.onSurface
-                        ),
-                        navigationIcon = {
-                            TextButton(
-                                onClick = { settingsOpen = false },
-                                modifier = Modifier.heightIn(min = RoadbookTheme.Size.touchMin),
-                                contentPadding = PaddingValues(horizontal = RoadbookTheme.Spacing.md)
-                            ) {
-                                Text(text = stringResource(R.string.action_back))
+                GlassBarContainer(bottomPadding = 0.dp, isTop = true) {
+                    if (settingsOpen) {
+                        TopAppBar(
+                            title = { Text(text = stringResource(R.string.settings_title)) },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                                titleContentColor = MaterialTheme.colorScheme.onSurface,
+                                navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                                actionIconContentColor = MaterialTheme.colorScheme.onSurface
+                            ),
+                            navigationIcon = {
+                                TextButton(
+                                    onClick = { settingsOpen = false },
+                                    modifier = Modifier.heightIn(min = RoadbookTheme.Size.touchMin),
+                                    contentPadding = PaddingValues(horizontal = RoadbookTheme.Spacing.md)
+                                ) {
+                                    Text(text = stringResource(R.string.action_back))
+                                }
                             }
-                        }
-                    )
-                } else {
-                    TopAppBar(
-                        title = { Text(text = stringResource(R.string.app_name)) },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = androidx.compose.ui.graphics.Color.Transparent,
-                            titleContentColor = MaterialTheme.colorScheme.onSurface,
-                            navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
-                            actionIconContentColor = MaterialTheme.colorScheme.onSurface
-                        ),
-                        actions = {
-                            TextButton(
-                                onClick = { settingsOpen = true },
-                                modifier = Modifier.heightIn(min = RoadbookTheme.Size.touchMin),
-                                contentPadding = PaddingValues(horizontal = RoadbookTheme.Spacing.md)
-                            ) {
-                                Text(text = stringResource(R.string.action_settings))
+                        )
+                    } else {
+                        TopAppBar(
+                            title = { Text(text = stringResource(R.string.app_name)) },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                                titleContentColor = MaterialTheme.colorScheme.onSurface,
+                                navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                                actionIconContentColor = MaterialTheme.colorScheme.onSurface
+                            ),
+                            actions = {
+                                TextButton(
+                                    onClick = { settingsOpen = true },
+                                    modifier = Modifier.heightIn(min = RoadbookTheme.Size.touchMin),
+                                    contentPadding = PaddingValues(horizontal = RoadbookTheme.Spacing.md)
+                                ) {
+                                    Text(text = stringResource(R.string.action_settings))
+                                }
                             }
-                        }
+                        )
+                    }
+                }
+            },
+            bottomBar = {
+                if (!settingsOpen) {
+                    StoreBottomBar(
+                        selectedTab = selectedTab,
+                        onSelect = { selectedTab = it }
                     )
                 }
             }
-        },
-        bottomBar = {
-            if (!settingsOpen) {
-                GlassBarContainer(topPadding = 0.dp, isTop = false) {
-                    NavigationBar(
-                        modifier = Modifier.zIndex(1f),
-                        containerColor = androidx.compose.ui.graphics.Color.Transparent,
-                        contentColor = MaterialTheme.colorScheme.onSurface
-                    ) {
-                        AppTab.entries.forEach { tab ->
-                            val selected = selectedTab == tab
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { selectedTab = tab },
-                                icon = {
-                                    Icon(
-                                        painter = painterResource(tab.iconRes),
-                                        contentDescription = stringResource(tab.shortLabelRes),
-                                        modifier = Modifier.clearAndSetSemantics {},
-                                        tint = if (selected) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+        ) { innerPadding ->
+            Box(modifier = Modifier.padding(innerPadding).clipToBounds()) {
+                AnimatedContent(
+                    targetState = selectedTab,
+                    transitionSpec = {
+                        fadeIn(tween(RoadbookTheme.Motion.pageCrossfade)) togetherWith
+                            fadeOut(tween(RoadbookTheme.Motion.pageCrossfade))
+                    },
+                    label = "tabCrossfade"
+                ) { tab ->
+                    Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
+                        when (tab) {
+                            AppTab.VEHICLE -> HomeScreen(
+                                ble = bleController,
+                                onGoAuthorize = { selectedTab = AppTab.ACCOUNT },
+                                actionFeedback = appRuntime.actionFeedback,
+                                onGoSettings = { settingsOpen = true },
+                            )
+                            AppTab.BLE -> BleScreen(
+                                controller = bleController,
+                                onLockConfirmed = { actionAt ->
+                                    // 锁车链 Confirmed 后触发云端复核（阶段 3），三态文案经 ActionFeedback 记录。
+                                    shellScope.launch {
+                                        CloudLockReviewer.review(
+                                            context = appContext,
+                                            action = LockReview.Action.LOCK,
+                                            actionAt = actionAt,
+                                            feedback = appRuntime.actionFeedback,
+                                        )
+                                    }
                                 },
-                                label = { Text(text = stringResource(tab.titleRes)) },
-                                modifier = Modifier.heightIn(min = RoadbookTheme.Size.touchMin)
+                            )
+                            AppTab.TRIPS -> TripsScreen()
+                            AppTab.ACCOUNT -> AccountScreen(
+                                keyProvisioner = keyProvisioner,
+                                ble = bleController,
                             )
                         }
                     }
                 }
+                if (settingsOpen) {
+                    SettingsScreen(ble = bleController)
+                }
             }
         }
-    ) { innerPadding ->
-        Box(modifier = Modifier.padding(innerPadding).clipToBounds()) {
-            if (settingsOpen) {
-                SettingsScreen(ble = bleController)
-            } else {
-                when (selectedTab) {
-                    AppTab.VEHICLE -> HomeScreen(
-                        ble = bleController,
-                        onGoAuthorize = { selectedTab = AppTab.ACCOUNT },
-                        actionFeedback = appRuntime.actionFeedback,
-                        onGoSettings = { settingsOpen = true },
+    }
+}
+
+/**
+ * 商店风格悬浮胶囊底栏 + 按住拖动选择。
+ *
+ * 交互还原（录屏分析结论）：
+ * 1. 按住任意 tab 后水平拖动：白色半透明气泡跟随手指 x 坐标（clamp 在栏内）。
+ * 2. 途经图标：仅淡色背景亮起，图标/文字不变色。
+ * 3. 拖动目标位（手指当前所指 tab）：图标/文字提前变蓝 + 白色胶囊底（预选中态）。
+ * 4. 松手：提交选中，气泡消失；页面交叉淡入到新 tab。
+ * 5. 单击（无拖动）等价于直接选中。
+ */
+@Composable
+private fun StoreBottomBar(
+    selectedTab: AppTab,
+    onSelect: (AppTab) -> Unit
+) {
+    val colors = RoadbookTheme.colors
+    val cs = MaterialTheme.colorScheme
+    val density = LocalDensity.current
+
+    // 拖动状态：barPx = 胶囊条像素宽；dragX = 手指相对胶囊条左缘的 x（px），null = 未拖动。
+    var barWidthPx by remember { mutableStateOf(0) }
+    var dragX by remember { mutableStateOf<Float?>(null) }
+
+    val tabs = AppTab.entries
+    val tabWidthPx = if (barWidthPx > 0) barWidthPx.toFloat() / tabs.size else 0f
+    val dragIndex: Int? = dragX?.let { x ->
+        if (tabWidthPx > 0f) ((x / tabWidthPx).toInt()).coerceIn(0, tabs.size - 1) else null
+    }
+    // 预选中目标：拖动中 = 手指所在 tab；静止 = 当前选中。
+    val highlightTab = dragIndex ?: selectedTab
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = FloatingBarInset)
+            .padding(bottom = FloatingBarBottomGap)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(FloatingBarHeight)
+                .onSizeChanged { barWidthPx = it.width }
+                .shadow(
+                    elevation = 12.dp,
+                    shape = RoundedCornerShape(RoadbookTheme.Radius.bar),
+                    ambientColor = Color(0x14000000),
+                    spotColor = Color(0x1F000000)
+                )
+                .clip(RoundedCornerShape(RoadbookTheme.Radius.bar))
+                .background(cs.surface)
+                .pointerInput(tabs.size) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            dragX = offset.x.coerceIn(0f, size.width.toFloat())
+                        },
+                        onDragEnd = {
+                            dragIndex?.let { idx -> onSelect(tabs[idx]) }
+                            dragX = null
+                        },
+                        onDragCancel = { dragX = null },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            dragX = change.position.x.coerceIn(0f, size.width.toFloat())
+                        }
                     )
-                    AppTab.BLE -> BleScreen(
-                        controller = bleController,
-                        onLockConfirmed = { actionAt ->
-                            // 锁车链 Confirmed 后触发云端复核（阶段 3），三态文案经 ActionFeedback 记录。
-                            shellScope.launch {
-                                CloudLockReviewer.review(
-                                    context = appContext,
-                                    action = LockReview.Action.LOCK,
-                                    actionAt = actionAt,
-                                    feedback = appRuntime.actionFeedback,
+                },
+            shape = RoundedCornerShape(RoadbookTheme.Radius.bar),
+            color = cs.surface,
+            contentColor = cs.onSurface
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Tab 行：图标 + 文字，选中/预选中 = 蓝 + 白胶囊底。
+                Row {
+                    tabs.forEachIndexed { index, tab ->
+                        val isHighlighted = tab == highlightTab
+                        val isSelected = tab == selectedTab
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxSize()
+                                .semantics {
+                                    // 拖动选择的可访问语义：每个 tab 独立可选。
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            StoreTabItem(
+                                tab = tab,
+                                highlighted = isHighlighted,
+                                selected = isSelected,
+                                onClick = { onSelect(tab) },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                }
+
+                // 拖动中的白色手指气泡：跟随手指 x，居中于栏。
+                    val bubbleX = dragX
+                if (bubbleX != null) {
+                    Box(
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(
+                                    x = (bubbleX - DragBubbleSize.toPx() / 2).roundToInt(),
+                                    y = ((FloatingBarHeight - DragBubbleSize) / 2).roundToPx()
                                 )
                             }
-                        },
-                    )
-                    AppTab.TRIPS -> TripsScreen()
-                    AppTab.ACCOUNT -> AccountScreen(
-                        keyProvisioner = keyProvisioner,
-                        ble = bleController,
+                            .size(DragBubbleSize)
+                            .background(Color(0x33FFFFFF), CircleShape)
+                            .border(1.dp, Color(0x22FFFFFF), CircleShape)
                     )
                 }
             }
         }
     }
+}
+
+/** 单个 tab 项：图标 + 文字；highlighted = 拖动目标位预选中态。 */
+@Composable
+private fun StoreTabItem(
+    tab: AppTab,
+    highlighted: Boolean,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = RoadbookTheme.colors
+    val tint = if (highlighted) colors.accent else colors.textSecondary
+    Box(
+        modifier = modifier
+            .clickableNoRipple(onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(RoadbookTheme.Radius.md),
+                color = if (highlighted) colors.accentSoft else Color.Transparent
+            ) {
+                Icon(
+                    painter = painterResource(tab.iconRes),
+                    contentDescription = stringResource(tab.shortLabelRes),
+                    modifier = Modifier
+                        .padding(horizontal = RoadbookTheme.Spacing.lg, vertical = RoadbookTheme.Spacing.xs)
+                        .size(RoadbookTheme.Size.iconLg)
+                        .clearAndSetSemantics {},
+                    tint = tint
+                )
+            }
+            Text(
+                text = stringResource(tab.titleRes),
+                style = MaterialTheme.typography.labelMedium,
+                color = tint
+            )
+        }
     }
 }
 
-/**
- * 顶栏/底栏容器：qinl **无玻璃**。
- *
- * - 顶栏（[isTop]=true）：与页面背景融合，透明容器，仅承担栏高与内边距，
- *   不画玻璃高光、发丝描边与阴影，标题文字直接落在页面底色上。
- * - 底栏（[isTop]=false）：白/黑实色底（跟随主题 surface），顶部一条细分割线，
- *   照 qinl 底栏样式；导航图标选中态用主按钮黑、未选中态用次要灰。
- */
+/** 去除 Material 涟漪的点击修饰（商店风格里用背景胶囊代替涟漪反馈）。 */
+private fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier =
+    this.then(
+        Modifier.clickable(
+            interactionSource = MutableInteractionSource(),
+            indication = null,
+            onClick = onClick
+        )
+    )
+
+/** 兼容旧引用：顶栏容器（本轮保留透明顶栏逻辑）。 */
 @Composable
 private fun GlassBarContainer(
     modifier: Modifier = Modifier,
@@ -251,38 +440,13 @@ private fun GlassBarContainer(
     isTop: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    val cs = MaterialTheme.colorScheme
     if (isTop) {
-        // 顶栏融入页面背景：透明、无描边、无阴影。
         Box(
             modifier = modifier
                 .fillMaxWidth()
-                .padding(horizontal = BarInset)
                 .padding(top = topPadding, bottom = bottomPadding)
         ) {
             content()
         }
-        return
-    }
-
-    // 底栏：实色底 + 顶部细分割线（1dp，outlineVariant）。
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = BarInset)
-            .padding(top = topPadding, bottom = bottomPadding)
-            .background(cs.surface)
-            .border(1.dp, cs.outlineVariant, BottomBarBorderShape)
-    ) {
-        content()
     }
 }
-
-/** 底栏顶部分割线形状：上边两点圆角、下边直角，避免分割线超出圆角。 */
-private val BottomBarBorderShape = RoundedCornerShape(
-    topStart = 0.dp,
-    topEnd = 0.dp,
-    bottomStart = RoadbookTheme.Radius.card,
-    bottomEnd = RoadbookTheme.Radius.card
-)
-

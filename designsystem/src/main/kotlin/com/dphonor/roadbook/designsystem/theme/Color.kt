@@ -10,15 +10,15 @@ import androidx.compose.ui.graphics.Color
 /**
  * Roadbook v2 语义色 token，忠实对齐 BYD 控车（qinl）实际视觉。
  *
- * 本轮按 qinl 参考截图逐像素重定义：**暖纸白 + BYD 红 + 玻璃** 全部退役，改为
- * 冷浅灰蓝底 + 纯白大圆角卡 + 黑主按钮 / iOS 蓝链接 体系。
+ * 本轮按参考截图（vivo 应用商店风格录屏分析）重定义：**黑主按钮**退役，改为
+ * 冷浅灰蓝底 + 纯白大圆角卡 + 品牌蓝主按钮 体系。
  *
  * 关键映射：
  * - [bg] 冷浅灰蓝 #F0F1F5（不再是暖纸白）。
  * - [surface] 纯白；卡片无边框、无可见阴影，靠大圆角（20dp）+ 大留白建立层级。
  * - [text] #1A1A1A 近黑；[textSecondary]/[textMuted] #8A8F99 灰。
- * - [accent] 主按钮黑 #17171A（浅色）；暗色反转为白底黑字，[onAccent] 随之反转。
- * - [link] iOS 蓝 #3478F6 / #5A9CFF：「编辑」「全部」等可点击文字专用，替代旧 BYD 红。
+ * - [accent] 主按钮品牌蓝 #2563EB（浅色）；暗色为亮蓝 #5A8CFF，[onAccent] 统一白。
+ * - [link] iOS 蓝 #3478F6 / #5A9CFF：「编辑」「全部」等可点击文字专用。
  * - [chipSoft] 状态胶囊灰底 #ECEDF0（灰字 + 圆点），对应「未授权 / 待同步 / 最近 200 条」。
  * - [iconDecor] 淡橙黄 #FBF0DC：钥匙授权卡等图标装饰圆底。
  * - 语义态色（success/warning/danger）保留但极少出现，仍与品牌主色分离。
@@ -71,8 +71,8 @@ val LightRoadbookColors = RoadbookColors(
     textMuted = Color(0xFFA8ADB6),
     line = Color(0xFFE4E5EA),
     lineStrong = Color(0xFFCFD1D8),
-    accent = Color(0xFF17171A),
-    accentPressed = Color(0xFF2E2E33),
+    accent = Color(0xFF2563EB),
+    accentPressed = Color(0xFF1D4FD7),
     accentSoft = Color(0xFFE9E9EC),
     onAccent = Color(0xFFFFFFFF),
     link = Color(0xFF3478F6),
@@ -91,7 +91,7 @@ val LightRoadbookColors = RoadbookColors(
     focus = Color(0xFF3478F6),
     disabled = Color(0xFFB3B7BF),
     skeleton = Color(0xFFE9E9EE),
-    chart1 = Color(0xFF17171A),
+    chart1 = Color(0xFF2563EB),
     chart2 = Color(0xFF3478F6),
     chart3 = Color(0xFF1A7F4B),
     chart4 = Color(0xFFB45309),
@@ -108,10 +108,10 @@ val DarkRoadbookColors = RoadbookColors(
     textMuted = Color(0xFF6E727B),
     line = Color(0xFF2A2B31),
     lineStrong = Color(0xFF3A3C44),
-    accent = Color(0xFFFFFFFF),
-    accentPressed = Color(0xFFE6E6EA),
+    accent = Color(0xFF5A8CFF),
+    accentPressed = Color(0xFF7BA5FF),
     accentSoft = Color(0xFF33343B),
-    onAccent = Color(0xFF17171A),
+    onAccent = Color(0xFFFFFFFF),
     link = Color(0xFF5A9CFF),
     linkPressed = Color(0xFF7FB5FF),
     linkSoft = Color(0xFF1C2B45),
@@ -128,7 +128,7 @@ val DarkRoadbookColors = RoadbookColors(
     focus = Color(0xFF5A9CFF),
     disabled = Color(0xFF5B6673),
     skeleton = Color(0xFF232429),
-    chart1 = Color(0xFFF2F2F4),
+    chart1 = Color(0xFF5A8CFF),
     chart2 = Color(0xFF5A9CFF),
     chart3 = Color(0xFF64D28B),
     chart4 = Color(0xFFFBBF24),
@@ -139,8 +139,8 @@ val DarkRoadbookColors = RoadbookColors(
  * 完整 Material3 浅色 scheme。每个槽位都由 Roadbook token 赋值，
  * 保证 Material3 默认紫/灰不会漏进 UI。
  *
- * 注意 [primary] 语义已切换为**主按钮黑**：浅色 primary = 黑、onPrimary = 白；
- * 暗色反转为 primary = 白、onPrimary = 黑（[onAccent] 对应反转）。
+ * 注意 [primary] 语义已切换为**主按钮品牌蓝**：浅色 primary = #2563EB、onPrimary = 白；
+ * 暗色 primary = 亮蓝 #5A8CFF、onPrimary = 白（[onAccent] 统一白）。
  */
 val LightRoadbookColorScheme: ColorScheme = lightColorScheme(
     primary = LightRoadbookColors.accent,
@@ -184,7 +184,7 @@ val LightRoadbookColorScheme: ColorScheme = lightColorScheme(
 /**
  * 完整 Material3 暗色 scheme，由同一套 token 派生。
  *
- * 暗色 [primary] = 白、[onPrimary] = 黑，与浅色主按钮语义相反（白底黑字胶囊）。
+ * 暗色 [primary] = 亮蓝 #5A8CFF、[onPrimary] = 白，与浅色同为蓝底白字胶囊。
  */
 val DarkRoadbookColorScheme: ColorScheme = darkColorScheme(
     primary = DarkRoadbookColors.accent,

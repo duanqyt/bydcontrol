@@ -64,6 +64,8 @@ object RoadbookTheme {
         /** 卡片/弹层统一圆角，对齐 qinl 20dp。 */
         val card = 20.dp
         val xl = 24.dp
+        /** 悬浮底栏胶囊圆角（参考商店风格 28dp）。 */
+        val bar = 28.dp
         val pill = 999.dp
     }
 
@@ -100,5 +102,11 @@ object RoadbookTheme {
         const val fast = 150
         const val normal = 250
         const val slow = 400
+        /** 页面交叉淡入（tab 切换），参考商店约 1s 录屏实测，取移动端规范上限。 */
+        const val pageCrossfade = 400
+        /** 底部导航选中指示胶囊滑动。 */
+        const val navIndicator = 250
+        /** 手指拖动时白色气泡跟随的弹簧/缓动时长。 */
+        const val navDragBubble = 150
     }
 }
