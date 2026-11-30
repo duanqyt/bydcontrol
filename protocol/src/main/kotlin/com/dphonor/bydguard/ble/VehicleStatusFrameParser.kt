@@ -10,8 +10,9 @@ package com.dphonor.bydguard.ble
  * 载荷字段布局现状：仓库内没有任何 0x3D 载荷偏移的确认资料
  * （docs/PARITY-AUDIT.md 明确「0x3D 状态帧未解析」；BleDirectChannel 中唯一确认的门位
  * 常量 0xC0=四门全锁属于 0x24 控车回执 data12[3]，不可移植）。
- * 按「能确认的才解析，不能确认的置 null」原则，本版本只做帧身份识别与原文留存，
- * 全部业务字段置 null，[VehicleStatus.rawHex] / [VehicleStatus.plainHex]
+ * 按「能确认的才解析，不能确认的置 null」原则，默认只做帧身份识别与原文留存，
+ * 全部业务字段置 null；已标定字段通过 [parseStatusPayload] 注入 [FieldOffsets] 启用。
+ * [VehicleStatus.rawHex] / [VehicleStatus.plainHex]
  * 供后续真车抓帧人工标定后逐字段启用。
  *
  * data class 字段与 core VehicleSnapshot 对齐（doorsOpen/windowsOpen/tireKpa/ac
@@ -69,6 +70,8 @@ object VehicleStatusFrameParser {
         val powerState: PowerState? = null,
         override val speedKph: Int? = null,
         val gear: Gear? = null,
+        // ---- TCD 故障（bt_jni_exports.txt isTcdErrorHappen* 分类；位偏移待真车抓帧标定） ----
+        val tcdErrorKind: TcdErrorKind? = null,
     ) : com.dphonor.roadbook.core.state.VehicleStateCache.VehicleStatusFields {
         override val doorOpenMap: Map<com.dphonor.roadbook.core.state.VehicleStateCache.VehicleStatusFields.DoorSlot, Boolean?>
             get() = mapOf(
@@ -133,13 +136,69 @@ object VehicleStatusFrameParser {
     }
 
     /**
-     * 帧身份已确认，载荷布局未标定：只留原文，业务字段全部保持 null。
-     * 后续真车抓帧确认偏移后，在 parseStatusPayload 内逐字段启用。
+     * 帧身份已确认。载荷布局未标定时只留原文；若调用方通过 [parseStatusPayload]
+     * 注入了已标定的 [FieldOffsets]，则按偏移逐字段启用解码。
      */
     private fun build(rawFrame: ByteArray, plainPayload: ByteArray): VehicleStatus {
         return VehicleStatus(
             rawHex = hex(rawFrame),
             plainHex = hex(plainPayload),
+        )
+    }
+
+    /**
+     * 0x3D 载荷字段偏移与解码规则（全部由调用方注入，仓库内无已确认资料）。
+     *
+     * 每个字段独立开关：null = 该字段偏移未标定，不解析（结果保持 null）。
+     * 已确认值表（仅这两项有文档背书）：
+     *  - vehGear 值映射：0 保留/1 P/2 R/3 N/4 D（docs/reverse/05-测试用例与行车安全.md §F），
+     *    由 [VehGearDecoder] 固定解码，无需注入值表；
+     *  - TCD 故障分类命名：bt_jni_exports.txt isTcdErrorHappen* 8 种，由 [TcdErrorKind] 固定。
+     * 其余一切（电源模式原始值语义、TCD 故障字节位偏移）未记载，必须注入映射表，
+     * 缺表即不解析或解码为 UNKNOWN，绝不硬编码猜测。
+     */
+    data class FieldOffsets(
+        /** vehGear 字段在载荷内的字节偏移；null=不解析挡位。 */
+        val gearOffset: Int? = null,
+        /** 电源模式原始值字节偏移；null=不解析电源模式。 */
+        val powerStateOffset: Int? = null,
+        /** 电源模式原始值 → [PowerState] 的映射表；未覆盖的原始值 → UNKNOWN（fail-closed）。 */
+        val powerStateValueMap: Map<Int, PowerState>? = null,
+        /** TCD 故障字节偏移；null=不解析 TCD 故障。 */
+        val tcdErrorByteOffset: Int? = null,
+        /** TCD 故障位 → [TcdErrorKind] 映射表；空表/未覆盖命中位 → UNKNOWN（fail-closed）。 */
+        val tcdBitToKindMap: Map<Int, TcdErrorKind>? = null,
+    )
+
+    /**
+     * 可注入偏移版车况载荷解析入口。
+     *
+     * @param plainPayload 0x3D 明文子载荷（不含 0x3D 类型字节，与 [plainHex] 同一原文）
+     * @param offsets 调用方注入的字段偏移与映射表；null 或全 null 字段=不解析任何业务字段，
+     *   结果与「未标定」状态一致（业务字段全 null，不猜码值）。
+     *   载荷短于某字段偏移所需长度时该字段按未知处理（不抛异常，不猜）。
+     */
+    @JvmStatic
+    fun parseStatusPayload(plainPayload: ByteArray?, offsets: FieldOffsets? = null): VehicleStatus {
+        if (plainPayload == null || offsets == null) {
+            return VehicleStatus(plainHex = plainPayload?.let { hex(it) })
+        }
+        fun byteAt(offset: Int): Int? =
+            if (offset in plainPayload.indices) plainPayload[offset].toInt() and 0xFF else null
+
+        val gear = offsets.gearOffset?.let { byteAt(it) }?.let { VehGearDecoder.decode(it) }
+        val power = offsets.powerStateOffset?.let { byteAt(it) }?.let { raw ->
+            // 电源模式原始值语义未记载：无映射表或值未覆盖 → UNKNOWN（fail-closed）。
+            offsets.powerStateValueMap?.get(raw) ?: PowerState.UNKNOWN
+        }
+        val tcd = offsets.tcdErrorByteOffset?.let { byteAt(it) }?.let { errorByte ->
+            TcdErrorKind.fromErrorByte(errorByte, offsets.tcdBitToKindMap ?: emptyMap())
+        }
+        return VehicleStatus(
+            plainHex = hex(plainPayload),
+            powerState = power,
+            gear = gear,
+            tcdErrorKind = tcd,
         )
     }
 
