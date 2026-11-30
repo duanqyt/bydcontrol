@@ -387,8 +387,8 @@ private fun StoreBottomBar(
                 }
 
                 // 拖动中的玻璃液滴：跟随手指 x，垂直居中于栏。
-                // 材质对齐项目 GlassTokens（半透明填充+顶部高光+rim-light+双层描边），
-                // 40dp 圆形 = 手指接触面的「液体凸透镜」，形成果冻跟随感。
+                // 真玻璃规格：玻璃填充 + 镜面高光描边（上下亮/左右暗方向性）+ 外发光淡投影，
+                // 与 home indicator（纯深灰实心）拉开材质差异。
                 val bubbleX = dragX
                 if (bubbleX != null) {
                     Box(
@@ -400,10 +400,33 @@ private fun StoreBottomBar(
                                 )
                             }
                             .size(DragBubbleSize)
+                            .shadow(
+                                elevation = 8.dp,
+                                shape = CircleShape,
+                                ambientColor = Color(0x1A000000),
+                                spotColor = Color(0x22000000)
+                            )
                             .liquidGlass(
                                 thickness = GlassThickness.Regular,
                                 shape = CircleShape
                             )
+                            .drawBehind {
+                                // 液滴专属方向性描边：顶缘高亮（受光）、底缘暗（背光），
+                                // 左右过渡，玻璃厚度感的核心。
+                                drawCircle(
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color(0xCCFFFFFF),  // 顶缘高光 80%
+                                            Color(0x33FFFFFF),  // 中段淡
+                                            Color(0x1A000000)   // 底缘暗 10%
+                                        ),
+                                        startY = 0f,
+                                        endY = size.height
+                                    ),
+                                    radius = size.minDimension / 2f,
+                                    style = Stroke(width = 2.dp.toPx())
+                                )
+                            }
                     )
                 }
             }
