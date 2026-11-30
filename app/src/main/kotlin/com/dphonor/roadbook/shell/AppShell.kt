@@ -49,8 +49,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -305,10 +312,37 @@ private fun StoreBottomBar(
                 .fillMaxWidth()
                 .height(FloatingBarHeight)
                 .onSizeChanged { barWidthPx = it.width }
+                // 玻璃底栏：阴影（浮起）+ 材质 + 顶边高光描边（玻璃最关键的一条亮边）。
+                .shadow(
+                    elevation = 16.dp,
+                    shape = RoundedCornerShape(RoadbookTheme.Radius.bar),
+                    ambientColor = Color(0x14000000),
+                    spotColor = Color(0x22000000)
+                )
                 .liquidGlass(
                     thickness = GlassThickness.Thick,
                     shape = RoundedCornerShape(RoadbookTheme.Radius.bar)
                 )
+                .drawBehind {
+                    // 顶边 1.5px 高光描边 + 全周发丝分隔线：玻璃厚度与悬浮轮廓的关键。
+                    val radius = RoadbookTheme.Radius.bar.toPx()
+                    val outline = RoundedCornerShape(radius)
+                        .createOutline(size, layoutDirection, this)
+                    drawOutline(outline, Color(0x2E000000), style = Stroke(width = 1f))
+                    val topHighlight = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color(0x00FFFFFF),
+                            Color(0xB8FFFFFF),
+                            Color(0x00FFFFFF)
+                        )
+                    )
+                    drawRoundRect(
+                        brush = topHighlight,
+                        topLeft = Offset(0f, 0f),
+                        size = Size(size.width, 1.5f),
+                        cornerRadius = CornerRadius(radius, radius)
+                    )
+                }
                 .pointerInput(tabs.size) {
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
@@ -353,8 +387,8 @@ private fun StoreBottomBar(
                 }
 
                 // 拖动中的玻璃液滴：跟随手指 x，垂直居中于栏。
-                // 材质对齐项目 GlassTokens（半透明填充+顶部高光+rim-light+双层描边），
-                // 40dp 圆形 = 手指接触面的「液体凸透镜」，形成果冻跟随感。
+                // 真玻璃规格：玻璃填充 + 镜面高光描边（上下亮/左右暗方向性）+ 外发光淡投影，
+                // 与 home indicator（纯深灰实心）拉开材质差异。
                 val bubbleX = dragX
                 if (bubbleX != null) {
                     Box(
@@ -366,10 +400,33 @@ private fun StoreBottomBar(
                                 )
                             }
                             .size(DragBubbleSize)
+                            .shadow(
+                                elevation = 8.dp,
+                                shape = CircleShape,
+                                ambientColor = Color(0x1A000000),
+                                spotColor = Color(0x22000000)
+                            )
                             .liquidGlass(
                                 thickness = GlassThickness.Regular,
                                 shape = CircleShape
                             )
+                            .drawBehind {
+                                // 液滴专属方向性描边：顶缘高亮（受光）、底缘暗（背光），
+                                // 左右过渡，玻璃厚度感的核心。
+                                drawCircle(
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color(0xCCFFFFFF),  // 顶缘高光 80%
+                                            Color(0x33FFFFFF),  // 中段淡
+                                            Color(0x1A000000)   // 底缘暗 10%
+                                        ),
+                                        startY = 0f,
+                                        endY = size.height
+                                    ),
+                                    radius = size.minDimension / 2f,
+                                    style = Stroke(width = 2.dp.toPx())
+                                )
+                            }
                     )
                 }
             }

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="account_page_title">账户</string>
+    <string name="account_page_title">我的</string>
 
     <string name="account_key_section">车辆钥匙</string>
     <string name="account_key_status_authorized">已授权</string>
