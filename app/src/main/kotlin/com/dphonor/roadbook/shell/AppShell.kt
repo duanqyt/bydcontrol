@@ -49,8 +49,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -305,10 +312,37 @@ private fun StoreBottomBar(
                 .fillMaxWidth()
                 .height(FloatingBarHeight)
                 .onSizeChanged { barWidthPx = it.width }
+                // 玻璃底栏：阴影（浮起）+ 材质 + 顶边高光描边（玻璃最关键的一条亮边）。
+                .shadow(
+                    elevation = 16.dp,
+                    shape = RoundedCornerShape(RoadbookTheme.Radius.bar),
+                    ambientColor = Color(0x14000000),
+                    spotColor = Color(0x22000000)
+                )
                 .liquidGlass(
                     thickness = GlassThickness.Thick,
                     shape = RoundedCornerShape(RoadbookTheme.Radius.bar)
                 )
+                .drawBehind {
+                    // 顶边 1.5px 高光描边 + 全周发丝分隔线：玻璃厚度与悬浮轮廓的关键。
+                    val radius = RoadbookTheme.Radius.bar.toPx()
+                    val outline = RoundedCornerShape(radius)
+                        .createOutline(size, layoutDirection, this)
+                    drawOutline(outline, Color(0x2E000000), style = Stroke(width = 1f))
+                    val topHighlight = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color(0x00FFFFFF),
+                            Color(0xB8FFFFFF),
+                            Color(0x00FFFFFF)
+                        )
+                    )
+                    drawRoundRect(
+                        brush = topHighlight,
+                        topLeft = Offset(0f, 0f),
+                        size = Size(size.width, 1.5f),
+                        cornerRadius = CornerRadius(radius, radius)
+                    )
+                }
                 .pointerInput(tabs.size) {
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
