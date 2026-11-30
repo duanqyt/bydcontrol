@@ -219,15 +219,10 @@ private fun HomeContent(
     val showAuthorize = statusError == VehicleStatusRefresher.ERR_NOT_AUTHORIZED
 
     // BLE 实时 UI 态：驱动通道状态行与刷新交互。ble 为 null 时用空态。
-    val bleUi: BleLiveUi by produceState(
-        initialValue = BleLiveUi(),
-        key1 = ble?.hashCode()
-    ) {
-        val controller = ble
-        if (controller != null) {
-            controller.ui.collect { this.value = it }
-        }
-    }
+    // 用 null 兜底的 StateFlow 订阅（lint ProduceStateDoesNotAssignValue：produceState
+    // 内的 collect 回调赋值不被静态分析识别，改用 collectAsState）。
+    val bleUi: BleLiveUi by ble?.ui?.collectAsState()
+        ?: remember { mutableStateOf(BleLiveUi()) }
 
     // 通道切换：UI 占位级（分流逻辑在 BleLiveController，保持不动）
     var selectedChannel by remember { mutableStateOf("蓝牙") }
