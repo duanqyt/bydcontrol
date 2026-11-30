@@ -8,12 +8,20 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
 /**
- * Roadbook v1.1 semantic color tokens, mirrored from `design/tokens.json`.
+ * Roadbook v2 语义色 token，忠实对齐 BYD 控车（qinl）实际视觉。
  *
- * Light/dark accent is the BYD brand red (#C22A26 / #E0483F). The night variant
- * #E0483F is a lifted red chosen for WCAG contrast against the graphite surface;
- * onPrimary stays white in both modes. Semantic state colors (success green,
- * warning amber, danger red) are intentionally distinct from the brand accent.
+ * 本轮按 qinl 参考截图逐像素重定义：**暖纸白 + BYD 红 + 玻璃** 全部退役，改为
+ * 冷浅灰蓝底 + 纯白大圆角卡 + 黑主按钮 / iOS 蓝链接 体系。
+ *
+ * 关键映射：
+ * - [bg] 冷浅灰蓝 #F0F1F5（不再是暖纸白）。
+ * - [surface] 纯白；卡片无边框、无可见阴影，靠大圆角（20dp）+ 大留白建立层级。
+ * - [text] #1A1A1A 近黑；[textSecondary]/[textMuted] #8A8F99 灰。
+ * - [accent] 主按钮黑 #17171A（浅色）；暗色反转为白底黑字，[onAccent] 随之反转。
+ * - [link] iOS 蓝 #3478F6 / #5A9CFF：「编辑」「全部」等可点击文字专用，替代旧 BYD 红。
+ * - [chipSoft] 状态胶囊灰底 #ECEDF0（灰字 + 圆点），对应「未授权 / 待同步 / 最近 200 条」。
+ * - [iconDecor] 淡橙黄 #FBF0DC：钥匙授权卡等图标装饰圆底。
+ * - 语义态色（success/warning/danger）保留但极少出现，仍与品牌主色分离。
  */
 @Immutable
 data class RoadbookColors(
@@ -30,6 +38,11 @@ data class RoadbookColors(
     val accentPressed: Color,
     val accentSoft: Color,
     val onAccent: Color,
+    val link: Color,
+    val linkPressed: Color,
+    val linkSoft: Color,
+    val chipSoft: Color,
+    val iconDecor: Color,
     val success: Color,
     val successSoft: Color,
     val warning: Color,
@@ -49,72 +62,85 @@ data class RoadbookColors(
 )
 
 val LightRoadbookColors = RoadbookColors(
-    bg = Color(0xFFF6F4EE),
+    bg = Color(0xFFF0F1F5),
     surface = Color(0xFFFFFFFF),
-    surfaceAlt = Color(0xFFFBF9F3),
-    surfaceSunken = Color(0xFFF0ECE3),
-    text = Color(0xFF15181D),
-    textSecondary = Color(0xFF3F4652),
-    textMuted = Color(0xFF68707C),
-    line = Color(0xFFE3DED3),
-    lineStrong = Color(0xFFC9C1B2),
-    accent = Color(0xFFC22A26),
-    accentPressed = Color(0xFF9F2220),
-    accentSoft = Color(0xFFF7E6E5),
+    surfaceAlt = Color(0xFFEFEFF3),
+    surfaceSunken = Color(0xFFE6E7EC),
+    text = Color(0xFF1A1A1A),
+    textSecondary = Color(0xFF8A8F99),
+    textMuted = Color(0xFFA8ADB6),
+    line = Color(0xFFE4E5EA),
+    lineStrong = Color(0xFFCFD1D8),
+    accent = Color(0xFF17171A),
+    accentPressed = Color(0xFF2E2E33),
+    accentSoft = Color(0xFFE9E9EC),
     onAccent = Color(0xFFFFFFFF),
-    success = Color(0xFF0F766E),
-    successSoft = Color(0xFFE7F6F3),
+    link = Color(0xFF3478F6),
+    linkPressed = Color(0xFF1E5FC4),
+    linkSoft = Color(0xFFE8F0FE),
+    chipSoft = Color(0xFFECEDF0),
+    iconDecor = Color(0xFFFBF0DC),
+    success = Color(0xFF1A7F4B),
+    successSoft = Color(0xFFE7F5EC),
     warning = Color(0xFFB45309),
     warningSoft = Color(0xFFFDF3E2),
-    danger = Color(0xFFB91C1C),
-    dangerSoft = Color(0xFFFDECEC),
-    info = Color(0xFFC22A26),
-    infoSoft = Color(0xFFF7E6E5),
-    focus = Color(0xFFC22A26),
-    disabled = Color(0xFFA8A399),
-    skeleton = Color(0xFFECE7DC),
-    chart1 = Color(0xFFC22A26),
-    chart2 = Color(0xFF0F766E),
-    chart3 = Color(0xFFB45309),
-    chart4 = Color(0xFF7C3AED),
+    danger = Color(0xFFC0392B),
+    dangerSoft = Color(0xFFFDECEA),
+    info = Color(0xFF3478F6),
+    infoSoft = Color(0xFFE8F0FE),
+    focus = Color(0xFF3478F6),
+    disabled = Color(0xFFB3B7BF),
+    skeleton = Color(0xFFE9E9EE),
+    chart1 = Color(0xFF17171A),
+    chart2 = Color(0xFF3478F6),
+    chart3 = Color(0xFF1A7F4B),
+    chart4 = Color(0xFFB45309),
     overlay = Color(0x800E1116)
 )
 
 val DarkRoadbookColors = RoadbookColors(
-    bg = Color(0xFF0E1116),
-    surface = Color(0xFF161B22),
-    surfaceAlt = Color(0xFF1B222C),
-    surfaceSunken = Color(0xFF11161D),
-    text = Color(0xFFF3F5F8),
-    textSecondary = Color(0xFFC7D0DA),
-    textMuted = Color(0xFF9AA6B2),
-    line = Color(0xFF2A3340),
-    lineStrong = Color(0xFF3A4655),
-    accent = Color(0xFFE0483F),
-    accentPressed = Color(0xFFC22A26),
-    accentSoft = Color(0xFF3A1716),
-    onAccent = Color(0xFFFFFFFF),
-    success = Color(0xFF5EEAD4),
-    successSoft = Color(0xFF0F2E2A),
+    bg = Color(0xFF0F1013),
+    surface = Color(0xFF1B1C20),
+    surfaceAlt = Color(0xFF24252A),
+    surfaceSunken = Color(0xFF15161A),
+    text = Color(0xFFF2F2F4),
+    textSecondary = Color(0xFF8A8F99),
+    textMuted = Color(0xFF6E727B),
+    line = Color(0xFF2A2B31),
+    lineStrong = Color(0xFF3A3C44),
+    accent = Color(0xFFFFFFFF),
+    accentPressed = Color(0xFFE6E6EA),
+    accentSoft = Color(0xFF33343B),
+    onAccent = Color(0xFF17171A),
+    link = Color(0xFF5A9CFF),
+    linkPressed = Color(0xFF7FB5FF),
+    linkSoft = Color(0xFF1C2B45),
+    chipSoft = Color(0xFF26272B),
+    iconDecor = Color(0xFF3A2E1C),
+    success = Color(0xFF64D28B),
+    successSoft = Color(0xFF16301F),
     warning = Color(0xFFFBBF24),
     warningSoft = Color(0xFF33260B),
     danger = Color(0xFFF87171),
     dangerSoft = Color(0xFF351416),
-    info = Color(0xFFE0483F),
-    infoSoft = Color(0xFF3A1716),
-    focus = Color(0xFFE0483F),
+    info = Color(0xFF5A9CFF),
+    infoSoft = Color(0xFF1C2B45),
+    focus = Color(0xFF5A9CFF),
     disabled = Color(0xFF5B6673),
-    skeleton = Color(0xFF232B36),
-    chart1 = Color(0xFFE0483F),
-    chart2 = Color(0xFF5EEAD4),
-    chart3 = Color(0xFFFBBF24),
-    chart4 = Color(0xFFC4B5FD),
+    skeleton = Color(0xFF232429),
+    chart1 = Color(0xFFF2F2F4),
+    chart2 = Color(0xFF5A9CFF),
+    chart3 = Color(0xFF64D28B),
+    chart4 = Color(0xFFFBBF24),
     overlay = Color(0xA8000000)
 )
 
 /**
- * Full Material3 light scheme. Every slot is assigned from a Roadbook token so
- * Material3 defaults (purple/grey) can never leak into the UI.
+ * 完整 Material3 浅色 scheme。每个槽位都由 Roadbook token 赋值，
+ * 保证 Material3 默认紫/灰不会漏进 UI。
+ *
+ * 注意 [primary] 语义已切换为**主按钮黑**：浅色 primary = 黑、onPrimary = 白；
+ * 暗色反转为 primary = 白、onPrimary = 黑（[onAccent] 对应反转）。
  */
 val LightRoadbookColorScheme: ColorScheme = lightColorScheme(
     primary = LightRoadbookColors.accent,
@@ -122,10 +148,10 @@ val LightRoadbookColorScheme: ColorScheme = lightColorScheme(
     primaryContainer = LightRoadbookColors.accentSoft,
     onPrimaryContainer = LightRoadbookColors.accent,
     inversePrimary = DarkRoadbookColors.accent,
-    secondary = LightRoadbookColors.success,
+    secondary = LightRoadbookColors.link,
     onSecondary = LightRoadbookColors.surface,
-    secondaryContainer = LightRoadbookColors.successSoft,
-    onSecondaryContainer = LightRoadbookColors.success,
+    secondaryContainer = LightRoadbookColors.linkSoft,
+    onSecondaryContainer = LightRoadbookColors.link,
     tertiary = LightRoadbookColors.warning,
     onTertiary = LightRoadbookColors.surface,
     tertiaryContainer = LightRoadbookColors.warningSoft,
@@ -156,7 +182,9 @@ val LightRoadbookColorScheme: ColorScheme = lightColorScheme(
 )
 
 /**
- * Full Material3 dark scheme, derived from the same token set as the light one.
+ * 完整 Material3 暗色 scheme，由同一套 token 派生。
+ *
+ * 暗色 [primary] = 白、[onPrimary] = 黑，与浅色主按钮语义相反（白底黑字胶囊）。
  */
 val DarkRoadbookColorScheme: ColorScheme = darkColorScheme(
     primary = DarkRoadbookColors.accent,
@@ -164,10 +192,10 @@ val DarkRoadbookColorScheme: ColorScheme = darkColorScheme(
     primaryContainer = DarkRoadbookColors.accentSoft,
     onPrimaryContainer = DarkRoadbookColors.accent,
     inversePrimary = LightRoadbookColors.accent,
-    secondary = DarkRoadbookColors.success,
+    secondary = DarkRoadbookColors.link,
     onSecondary = DarkRoadbookColors.bg,
-    secondaryContainer = DarkRoadbookColors.successSoft,
-    onSecondaryContainer = DarkRoadbookColors.success,
+    secondaryContainer = DarkRoadbookColors.linkSoft,
+    onSecondaryContainer = DarkRoadbookColors.link,
     tertiary = DarkRoadbookColors.warning,
     onTertiary = DarkRoadbookColors.bg,
     tertiaryContainer = DarkRoadbookColors.warningSoft,

@@ -8,9 +8,8 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.unit.dp
 
 /**
- * Roadbook theme: light/dark Material3 color scheme, Roadbook typography and
- * shapes. Dynamic color is intentionally not used, so the BYD brand red and
- * the warm paper / graphite palette stay intact on every device.
+ * Roadbook 主题：Material3 明暗色板、Roadbook 字体与形状。
+ * 不启用动态取色，qinl 的冷灰底 / 白卡 / 黑主按钮 / 蓝链接体系在每台设备上保持一致。
  */
 @Composable
 fun RoadbookTheme(
@@ -57,11 +56,22 @@ object RoadbookTheme {
     }
 
     object Radius {
-        val sm = 8.dp
-        val md = 12.dp
-        val lg = 16.dp
+        /** 控件内层圆角（嵌套于 20dp 卡片内，保持同心）。 */
+        val control = 14.dp
+        val sm = 10.dp
+        val md = 14.dp
+        val lg = 18.dp
+        /** 卡片/弹层统一圆角，对齐 qinl 20dp。 */
+        val card = 20.dp
         val xl = 24.dp
         val pill = 999.dp
+    }
+
+    /** 卡片间距：qinl 大留白，卡片之间 16dp。 */
+    object CardSpacing {
+        val gap = 16.dp
+        /** 卡片内边距下限，qinl 卡内留白充足，默认 20dp。 */
+        val padding = 20.dp
     }
 
     object Size {
@@ -69,6 +79,10 @@ object RoadbookTheme {
         val iconSm = 16.dp
         val iconMd = 20.dp
         val iconLg = 24.dp
+        /** 主按钮高度：qinl 黑色大胶囊 56dp。 */
+        val primaryButtonHeight = 56.dp
+        /** 主按钮圆角：qinl 胶囊 22dp。 */
+        val primaryButtonRadius = 22.dp
         val buttonHeight = 48.dp
         val topBarHeight = 56.dp
         val bottomBarHeight = 64.dp
