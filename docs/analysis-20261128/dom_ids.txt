@@ -1,0 +1,2 @@
+PAGE content bounds=[0,0][1216,2640] text=
+PAGE page-settings bounds=[49,0][1169,2292] text=
