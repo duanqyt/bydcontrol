@@ -21,19 +21,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
-import com.dphonor.roadbook.designsystem.components.glass.liquidGlass
-import com.dphonor.roadbook.designsystem.theme.GlassRadius
-import com.dphonor.roadbook.designsystem.theme.GlassThickness
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 
 /**
- * Two-column shortcut grid. Tiles share the row height so wrapped labels keep
- * the grid aligned; callers keep the number of items small (the home surface
- * uses ten at most).
- *
- * 玻璃纪律：快捷操作属紧凑次级控件，用 Thin 档（最低模糊、最低填充），控制同屏玻璃成本。
+ * 双列快捷操作网格。各格共享行高，标签换行时整行仍对齐；调用方保持项数较少
+ * （车辆页最多十个）。qinl 无玻璃：白底实色卡 + 大圆角。
  */
 @Composable
 fun QuickActionGrid(
@@ -90,28 +83,13 @@ private fun QuickActionTile(
         action.danger -> colors.error
         else -> colors.onSurface
     }
-    // 语义 tint：危险/禁用态让状态色在玻璃上不被中性底白化
-    val tint: Color? = when {
-        !action.enabled -> roadbookColors.lineStrong
-        action.danger -> colors.error
-        else -> null
-    }
 
     Surface(
         onClick = { onAction(action) },
-        modifier = if (glass) {
-            modifier.liquidGlass(
-                thickness = GlassThickness.Thin,
-                shape = RoundedCornerShape(GlassRadius.component),
-                tint = tint,
-                blur = false
-            )
-        } else {
-            modifier
-        },
+        modifier = modifier,
         enabled = action.enabled,
-        shape = RoundedCornerShape(GlassRadius.component),
-        color = if (glass) containerColor.copy(alpha = 0f) else containerColor,
+        shape = RoundedCornerShape(RoadbookTheme.Radius.card),
+        color = containerColor,
         contentColor = contentColor,
         border = null
     ) {
@@ -120,8 +98,8 @@ private fun QuickActionTile(
                 .fillMaxWidth()
                 .fillMaxHeight()
                 .padding(
-                    horizontal = RoadbookTheme.Spacing.lg,
-                    vertical = RoadbookTheme.Spacing.md
+                    horizontal = RoadbookTheme.CardSpacing.padding,
+                    vertical = RoadbookTheme.CardSpacing.padding
                 )
                 .defaultMinSize(minHeight = RoadbookTheme.Size.touchMin),
             verticalAlignment = Alignment.CenterVertically

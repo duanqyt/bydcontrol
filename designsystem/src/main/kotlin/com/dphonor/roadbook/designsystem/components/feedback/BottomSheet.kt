@@ -28,18 +28,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import com.dphonor.roadbook.designsystem.components.glass.liquidGlass
-import com.dphonor.roadbook.designsystem.theme.GlassRadius
-import com.dphonor.roadbook.designsystem.theme.GlassThickness
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 
 /**
- * Roadbook modal bottom sheet，悬浮玻璃层（Thick 档）。
+ * Roadbook 模态底部弹层，qinl 实色卡（无玻璃）。
  *
- * 玻璃纪律：底部弹层是模态浮层，使用 Thick 档（可读性优先），配合遮罩分隔模态上下文
- * （skill §5/§10）。弹层本身不与内容层玻璃堆叠——内容仍为实色。
- *
- * 调用此 composable 时弹层应可见；通过遮罩、滑动或关闭按钮关闭都走 [onClose]。
+ * 卡片纪律：qinl 无玻璃，弹层用白/黑实色底 + 大圆角；内容与弹层之间以遮罩分隔
+ * 模态上下文，不做玻璃堆叠。调用此 composable 时弹层应可见；
+ * 通过遮罩、滑动或关闭按钮关闭都走 [onClose]。
  * 关闭操作保持 48dp 触摸目标，正文在大字号与键盘上方仍可滚动。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -57,23 +53,13 @@ fun BottomSheet(
 
     ModalBottomSheet(
         onDismissRequest = onClose,
-        modifier = if (glass) {
-            modifier.liquidGlass(
-                thickness = GlassThickness.Thick,
-                shape = RoundedCornerShape(
-                    topStart = GlassRadius.surface,
-                    topEnd = GlassRadius.surface
-                )
-            )
-        } else {
-            modifier
-        },
+        modifier = modifier,
         sheetState = sheetState,
         shape = RoundedCornerShape(
-            topStart = GlassRadius.surface,
-            topEnd = GlassRadius.surface
+            topStart = RoadbookTheme.Radius.card,
+            topEnd = RoadbookTheme.Radius.card
         ),
-        containerColor = if (glass) colors.surface.copy(alpha = 0f) else colors.surface,
+        containerColor = colors.surface,
         contentColor = colors.text,
         scrimColor = colors.overlay,
         dragHandle = {
@@ -105,7 +91,7 @@ fun BottomSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(
-                        horizontal = RoadbookTheme.Spacing.lg,
+                        horizontal = RoadbookTheme.CardSpacing.padding,
                         vertical = RoadbookTheme.Spacing.sm
                     ),
                 verticalAlignment = Alignment.CenterVertically
@@ -135,9 +121,9 @@ fun BottomSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = RoadbookTheme.Spacing.lg)
+                    .padding(horizontal = RoadbookTheme.CardSpacing.padding)
                     .padding(
-                        top = RoadbookTheme.Spacing.lg,
+                        top = RoadbookTheme.CardSpacing.padding,
                         bottom = RoadbookTheme.Spacing.xl
                     )
             ) {

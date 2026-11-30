@@ -1,14 +1,15 @@
 package com.dphonor.roadbook.designsystem.components.control
 
 import androidx.annotation.DrawableRes
-import android.content.res.Configuration
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,20 +26,18 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.dphonor.roadbook.designsystem.components.glass.liquidGlass
 import com.dphonor.roadbook.designsystem.modifiers.pressable
-import com.dphonor.roadbook.designsystem.theme.GlassThickness
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 
 /**
- * 圆形控制按钮（对齐 qinl 参考：白圆/玻璃圆底 + 细线图标 + 下方标签）。
+ * 圆形控制按钮（对齐 qinl 参考：白圆底 + 灰图标 + 下方标签）。
  *
  * 规格：
- * - 圆底 64dp，玻璃化（Thin 档），白/玻璃底。
- * - 细线图标 24dp 居中。
- * - 下方 11sp 标签。
+ * - 圆底 64dp，**实色白底（无玻璃）**，20dp 场景下的同心纯色圆。
+ * - 细线图标 24dp 居中，未连接/未激活态用灰 #8A8F99，仅选中/激活态才上色。
+ * - 下方 11sp 标签，颜色随状态。
  * - enabled=false 全灰（灰描边 + 灰图标 + 灰标签），不响应按压。
- * - 按压 scale 0.96 + 高光 alpha 提升（复用 [Modifier.pressable]），仅作用于圆底。
+ * - 按压 scale 0.96 + 白色高光（复用 [Modifier.pressable]），仅作用于圆底。
  * - 危险态（熄火等破坏性操作）：描边用 warning 色，图标/标签保持 warning，
  *   使危险不只靠形状/颜色单一信号，符合无障碍原则。
  *
@@ -63,6 +62,8 @@ fun RoundControl(
     danger: Boolean = false
 ) {
     val colors = RoadbookTheme.colors
+    val cs = MaterialTheme.colorScheme
+    // 激活态：选中/激活才上色；未激活统一灰。危险态用 warning 语义色。
     val iconColor: Color = when {
         !enabled -> colors.disabled
         danger -> colors.warning
@@ -72,6 +73,12 @@ fun RoundControl(
         !enabled -> colors.disabled
         danger -> colors.warning
         else -> colors.textSecondary
+    }
+    // 圆底：实色 surface（白/暗卡片面），无玻璃；危险态用 warning 淡底，禁用态用灰底。
+    val circleColor: Color = when {
+        !enabled -> colors.surfaceSunken
+        danger -> colors.warningSoft
+        else -> cs.surface
     }
 
     Column(
@@ -99,7 +106,7 @@ fun RoundControl(
                     role = Role.Button
                     contentDescription = label
                 },
-            // 危险态 warning 描边，禁用态灰边；正常态玻璃材质自带 edge，描边置空避免双线
+            // 危险态 warning 描边，禁用态灰边；正常态白底圆无描边，避免双线
             border = when {
                 !enabled -> BorderStroke(1.dp, colors.lineStrong)
                 danger -> BorderStroke(1.dp, colors.warning)
@@ -107,15 +114,9 @@ fun RoundControl(
             }
         ) {
             Box(
-                modifier = if (enabled && !danger) {
-                    Modifier.liquidGlass(
-                        thickness = GlassThickness.Thin,
-                        shape = CircleShape
-                    )
-                } else {
-                    // 危险/禁用态用实色底，不叠加玻璃
-                    Modifier
-                },
+                modifier = Modifier
+                    .size(64.dp)
+                    .background(circleColor, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 if (iconVector != null) {
@@ -144,7 +145,7 @@ fun RoundControl(
     }
 }
 
-@Preview(name = "RoundControl light", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_NO)
+@Preview(name = "RoundControl light", showBackground = true, uiMode = android.content.res.Configuration.UI_MODE_NIGHT_NO)
 @Composable
 private fun RoundControlLightPreview() {
     RoadbookTheme(darkTheme = false) {
@@ -154,7 +155,7 @@ private fun RoundControlLightPreview() {
     }
 }
 
-@Preview(name = "RoundControl dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Preview(name = "RoundControl dark", showBackground = true, uiMode = android.content.res.Configuration.UI_MODE_NIGHT_YES)
 @Composable
 private fun RoundControlDarkPreview() {
     RoadbookTheme(darkTheme = true) {

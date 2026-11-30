@@ -27,9 +27,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import com.dphonor.roadbook.designsystem.components.glass.liquidGlass
-import com.dphonor.roadbook.designsystem.theme.GlassRadius
-import com.dphonor.roadbook.designsystem.theme.GlassThickness
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import com.dphonor.roadbook.designsystem.theme.RoadbookTypeScale
 
@@ -51,10 +48,7 @@ enum class ResultRibbonTone {
 typealias ResultTone = ResultRibbonTone
 
 /**
- * The action result ribbon from BLUEPRINT §4.7，悬浮玻璃层（Thick 档）。
- *
- * 玻璃纪律：结果条承载状态语义，使用 Thick 档保证正文可读，并以语义 tint
- * 让成功/告警/错误色在玻璃上不被中性底白化。
+ * 操作结果条（BLUEPRINT §4.7），qinl 实色卡（无玻璃）。
  *
  * 它刻意不把「已下发但未确认」折叠为成功：调用方传入确切的状态文案，
  * 只有在确认后才选择 [ResultRibbonTone.Success]。结果条淡入淡出，
@@ -84,28 +78,15 @@ fun ResultRibbon(
                 targetOffsetY = { height -> -height / 2 }
             )
     ) {
-        val glassModifier = if (glass) {
-            Modifier
-                .fillMaxWidth()
-                .semantics(mergeDescendants = true) {
-                    liveRegion = LiveRegionMode.Polite
-                }
-                .liquidGlass(
-                    thickness = GlassThickness.Thick,
-                    shape = RoundedCornerShape(GlassRadius.component),
-                    tint = palette.content
-                )
-        } else {
-            Modifier
-                .fillMaxWidth()
-                .semantics(mergeDescendants = true) {
-                    liveRegion = LiveRegionMode.Polite
-                }
-        }
+        val glassModifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {
+                liveRegion = LiveRegionMode.Polite
+            }
         Surface(
             modifier = glassModifier,
-            shape = RoundedCornerShape(GlassRadius.component),
-            color = if (glass) palette.container.copy(alpha = 0f) else palette.container,
+            shape = RoundedCornerShape(RoadbookTheme.Radius.card),
+            color = palette.container,
             contentColor = palette.content,
             border = null
         ) {
@@ -114,7 +95,7 @@ fun ResultRibbon(
                     .fillMaxWidth()
                     .heightIn(min = RoadbookTheme.Size.touchMin)
                     .padding(
-                        horizontal = RoadbookTheme.Spacing.lg,
+                        horizontal = RoadbookTheme.CardSpacing.padding,
                         vertical = RoadbookTheme.Spacing.md
                     ),
                 verticalAlignment = Alignment.CenterVertically

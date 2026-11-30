@@ -16,14 +16,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import com.dphonor.roadbook.designsystem.components.glass.liquidGlass
-import com.dphonor.roadbook.designsystem.theme.GlassRadius
-import com.dphonor.roadbook.designsystem.theme.GlassThickness
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 
 /**
- * Semantic tones for [StatusPill]. The tone changes both the container and the
- * leading dot; the accompanying text remains the primary status signal.
+ * [StatusPill] 的语义色调。容器统一为 qinl 灰底 #ECEDF0（暗色 #26272B），
+ * 只有前导圆点与文字色随色调变化；中性/信息态走灰字，成功/告警/危险才上色。
  */
 enum class StatusTone {
     Neutral,
@@ -35,11 +32,11 @@ enum class StatusTone {
 }
 
 /**
- * Compact status capsule for vehicle state, channel state and freshness，玻璃化（Regular 档）。
+ * 紧凑状态胶囊，对齐 qinl 风格：**灰底灰字 + 圆点**，无玻璃。
  *
- * 玻璃纪律：状态胶囊承载状态语义，使用 Regular 档保证小号正文对比度；
- * 通过语义 tint 让色调底色在玻璃上保持，不被中性玻璃白化。
- * 该组件不可点击，采用紧凑高度，文本在受限宽度内允许换行。
+ * 容器固定 [RoadbookTheme.colors.chipSoft] 灰底；前导圆点与文字色按 [tone] 着色。
+ * 中性/信息/过期态保持灰字，只有成功、告警、危险等明确状态才上色，
+ * 避免冷灰底上大面积色块。该组件不可点击，采用紧凑高度，文本在受限宽度内允许换行。
  */
 @Composable
 fun StatusPill(
@@ -51,36 +48,29 @@ fun StatusPill(
     val colors = MaterialTheme.colorScheme
     val roadbookColors = RoadbookTheme.colors
 
-    val accentColor: Color = when (tone) {
-        StatusTone.Neutral -> roadbookColors.textMuted
-        StatusTone.Info -> roadbookColors.info
-        StatusTone.Success -> roadbookColors.success
-        StatusTone.Warning -> roadbookColors.warning
-        StatusTone.Danger -> colors.error
-        StatusTone.Stale -> roadbookColors.textMuted
-    }
-    val contentColor = when (tone) {
+    // 文字色：中性/信息/过期走灰，成功/告警/危险走语义色。
+    val contentColor: Color = when (tone) {
         StatusTone.Neutral -> roadbookColors.textSecondary
-        StatusTone.Info -> roadbookColors.info
+        StatusTone.Info -> roadbookColors.textSecondary
         StatusTone.Success -> roadbookColors.success
         StatusTone.Warning -> roadbookColors.warning
         StatusTone.Danger -> colors.error
         StatusTone.Stale -> roadbookColors.textSecondary
     }
+    // 圆点色：中性/信息/过期用灰，其余用对应语义色。
+    val dotColor: Color = when (tone) {
+        StatusTone.Neutral -> roadbookColors.textMuted
+        StatusTone.Info -> roadbookColors.textMuted
+        StatusTone.Success -> roadbookColors.success
+        StatusTone.Warning -> roadbookColors.warning
+        StatusTone.Danger -> colors.error
+        StatusTone.Stale -> roadbookColors.textMuted
+    }
 
     Surface(
-        modifier = if (glass) {
-            modifier
-                .liquidGlass(
-                    thickness = GlassThickness.Regular,
-                    shape = RoundedCornerShape(GlassRadius.control),
-                    tint = accentColor,
-                    blur = false
-                )
-        } else {
-            modifier
-        },
-        color = if (glass) colors.surface.copy(alpha = 0f) else roadbookColors.surfaceSunken,
+        modifier = modifier,
+        shape = RoundedCornerShape(RoadbookTheme.Radius.pill),
+        color = roadbookColors.chipSoft,
         contentColor = contentColor,
         border = null
     ) {
@@ -94,8 +84,8 @@ fun StatusPill(
         ) {
             Box(
                 modifier = Modifier
-                    .size(RoadbookTheme.Spacing.sm)
-                    .background(accentColor, CircleShape)
+                    .size(RoadbookTheme.Spacing.xs)
+                    .background(dotColor, CircleShape)
             )
             Text(
                 text = text,

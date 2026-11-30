@@ -47,9 +47,10 @@ fun SegmentedControl(
     if (options.isEmpty()) return
 
     val colors = RoadbookTheme.colors
-    val shape = RoundedCornerShape(RoadbookTheme.Radius.md)
+    val shape = RoundedCornerShape(RoadbookTheme.Radius.card)
     val selectedIndex = options.indexOf(selected)
-    val selectedColor = if (enabled) colors.accentSoft else colors.surfaceSunken
+    // 选中格用 iOS 蓝 linkSoft 底（浅色）/ linkSoft（暗色），文字用 link 蓝。
+    val selectedColor = if (enabled) colors.linkSoft else colors.surfaceSunken
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -71,7 +72,7 @@ fun SegmentedControl(
                 val isSelected = option == selected
                 val textColor = when {
                     !enabled -> colors.disabled
-                    isSelected -> colors.accent
+                    isSelected -> colors.link
                     else -> colors.textSecondary
                 }
 

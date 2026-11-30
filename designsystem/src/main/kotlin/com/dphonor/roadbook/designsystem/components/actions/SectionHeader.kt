@@ -21,17 +21,13 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.dphonor.roadbook.designsystem.components.glass.liquidGlass
-import com.dphonor.roadbook.designsystem.theme.GlassRadius
-import com.dphonor.roadbook.designsystem.theme.GlassThickness
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 
 /**
- * Section label with a short route-blue marker and an optional trailing
- * action. Both the title and the action label wrap instead of truncating.
+ * 分节标题 + 短标记 + 可选尾随操作。标题与操作文案都允许换行而非截断。
  *
- * 玻璃纪律：分节标题位于滚动内容区，采用静态玻璃变体（Thin 档，blur=false）——
- * 保留半透明底 + 高光 + 发丝描边，但不做逐帧模糊，零滚动开销（skill §11）。
+ * 卡片纪律：qinl 无玻璃，分节标题直接落在页面冷灰底上，黑字 + 主色标记条；
+ * 尾随操作（「编辑」「全部」类）用 iOS 蓝链接色，符合 qinl 可点击文字语言。
  */
 @Composable
 fun SectionHeader(
@@ -41,27 +37,16 @@ fun SectionHeader(
     modifier: Modifier = Modifier,
     glass: Boolean = true
 ) {
+    val roadbookColors = RoadbookTheme.colors
     Row(
-        modifier = if (glass) {
-            modifier
-                .fillMaxWidth()
-                .padding(vertical = RoadbookTheme.Spacing.xs)
-                .liquidGlass(
-                    thickness = GlassThickness.Thin,
-                    shape = RoundedCornerShape(GlassRadius.control),
-                    blur = false
-                )
-                .padding(vertical = RoadbookTheme.Spacing.xs)
-        } else {
-            modifier
-                .fillMaxWidth()
-                .padding(vertical = RoadbookTheme.Spacing.xs)
-        },
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = RoadbookTheme.Spacing.sm),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .width(RoadbookTheme.Spacing.xs)
+                .width(RoadbookTheme.Spacing.sm)
                 .height(RoadbookTheme.Size.iconMd)
                 .background(
                     color = MaterialTheme.colorScheme.primary,
@@ -90,7 +75,7 @@ fun SectionHeader(
                 Text(
                     text = actionLabel,
                     style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = roadbookColors.link,
                     textAlign = TextAlign.End
                 )
             }
