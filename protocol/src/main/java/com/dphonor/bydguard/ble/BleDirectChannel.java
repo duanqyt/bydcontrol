@@ -18,7 +18,10 @@ import android.bluetooth.le.ScanFilter;
 import android.bluetooth.le.ScanRecord;
 import android.bluetooth.le.ScanResult;
 import android.bluetooth.le.ScanSettings;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
@@ -395,6 +398,11 @@ public class BleDirectChannel {
 
     private volatile String dkHex = "";
     private volatile String keyNumber = "0";
+
+    // ---- createBond 配对（块2）：CCCD 确认后发起，失败不阻断认证 ----
+    private final BondCoordinator bondCoordinator = new BondCoordinator();
+    private volatile boolean bondReceiverRegistered = false;
+    private BroadcastReceiver bondReceiver;
 
     public BleDirectChannel(Context ctx, SharedPreferences prefs) {
         this.ctx = ctx.getApplicationContext();
@@ -1472,6 +1480,7 @@ public class BleDirectChannel {
                 }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 Log.i(TAG, "GATT disconnected status=" + status);
+                rollbackBondState();
                 stopRssiPoll();
                 cancelReadyTimers();
                 cancelStandbyLabel();
@@ -1614,6 +1623,9 @@ public class BleDirectChannel {
             cccdConfirmed = true;
             cccdOk = true;
             maybeCompleteReady();
+            // 块2：CCCD 确认后发起 createBond 配对。失败/取消只记日志，
+            // 绝不 failReady、不断链，认证/控车照常走无配对路径。
+            initiateBondAfterCccd();
         }
 
         @Override
@@ -1880,6 +1892,130 @@ public class BleDirectChannel {
         handler.postDelayed(cccdTimeoutTask, CCCD_TIMEOUT_MS);
     }
 
+    /**
+     * 块2：CCCD 确认后发起 createBond。
+     * - 已 BONDED / 注入缺失：跳过（记原因，不阻断）；
+     * - createBond() false / BOND_NONE：只记日志，不 failReady、不断链；
+     * - BroadcastReceiver 监听 ACTION_BOND_STATE_CHANGED，failReady/disconnect 清理时注销。
+     */
+    private void initiateBondAfterCccd() {
+        try {
+            BluetoothDevice dev = null;
+            BluetoothGatt g;
+            synchronized (gattLock) {
+                g = gatt;
+            }
+            if (g != null) {
+                dev = g.getDevice();
+            }
+            final BluetoothDevice target = dev;
+            final boolean initiate = bondCoordinator.shouldInitiateBond(
+                    target == null ? null : new BondCoordinator.BondDevice() {
+                        @Override
+                        public String getAddress() {
+                            return target.getAddress();
+                        }
+
+                        @Override
+                        public int getBondState() {
+                            try {
+                                return target.getBondState();
+                            } catch (Throwable t) {
+                                return BondCoordinator.BOND_NONE;
+                            }
+                        }
+                    },
+                    new BondCoordinator.BondStarter() {
+                        @Override
+                        public boolean createBond() {
+                            try {
+                                return target.createBond();
+                            } catch (Throwable t) {
+                                Log.w(TAG, "createBond 异常（不阻断认证）: " + t);
+                                return false;
+                            }
+                        }
+                    });
+            if (!initiate) {
+                Log.i(TAG, "配对判定: 跳过 createBond（"
+                        + (bondCoordinator.lastSkipReason().isEmpty() ? "已 BONDED" : bondCoordinator.lastSkipReason())
+                        + "）");
+                return;
+            }
+            registerBondReceiver();
+            boolean ok = false;
+            try {
+                ok = target.createBond();
+            } catch (Throwable t) {
+                Log.w(TAG, "createBond 异常（不阻断认证）: " + t);
+                ok = false;
+            }
+            bondCoordinator.onCreateBondResult(ok);
+            if (!ok) {
+                Log.i(TAG, "配对发起失败（createBond=false），不阻断认证继续");
+            } else {
+                Log.i(TAG, "配对已发起，等待 ACTION_BOND_STATE_CHANGED");
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "配对流程异常（不阻断认证）: " + t);
+        }
+    }
+
+    /** 注册 bond 状态广播；重复注册幂等。 */
+    private void registerBondReceiver() {
+        if (bondReceiverRegistered) {
+            return;
+        }
+        bondReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (!android.bluetooth.BluetoothDevice.ACTION_BOND_STATE_CHANGED.equals(intent.getAction())) {
+                    return;
+                }
+                int state = intent.getIntExtra(android.bluetooth.BluetoothDevice.EXTRA_BOND_STATE,
+                        BondCoordinator.BOND_NONE);
+                bondCoordinator.onBondStateChanged(state);
+                if (state == BondCoordinator.BOND_NONE) {
+                    Log.i(TAG, "配对失败/取消（BOND_NONE），不阻断认证继续");
+                } else if (state == BondCoordinator.BOND_BONDED) {
+                    Log.i(TAG, "配对完成（BONDED）");
+                }
+            }
+        };
+        try {
+            ctx.registerReceiver(bondReceiver,
+                    new IntentFilter(android.bluetooth.BluetoothDevice.ACTION_BOND_STATE_CHANGED));
+            bondReceiverRegistered = true;
+        } catch (Throwable t) {
+            Log.w(TAG, "bond receiver 注册失败（配对状态改由发起结果跟踪）: " + t);
+            bondReceiverRegistered = false;
+        }
+    }
+
+    /** 注销 bond 状态广播；重复调用幂等。 */
+    private void unregisterBondReceiver() {
+        if (!bondReceiverRegistered) {
+            return;
+        }
+        bondReceiverRegistered = false;
+        BroadcastReceiver r = bondReceiver;
+        bondReceiver = null;
+        if (r == null) {
+            return;
+        }
+        try {
+            ctx.unregisterReceiver(r);
+        } catch (Throwable t) {
+            Log.w(TAG, "bond receiver 注销异常: " + t);
+        }
+    }
+
+    /** failReady/disconnect 清理点共用的 bond 状态回滚。 */
+    private void rollbackBondState() {
+        unregisterBondReceiver();
+        bondCoordinator.reset();
+    }
+
     /** 就绪门：CCCD 确认 + MTU 落地（或超时兜底）后才 READY。 */
     private void maybeCompleteReady() {
         synchronized (gattLock) {
@@ -2002,6 +2138,7 @@ public class BleDirectChannel {
     /** 就绪失败统一收尾：断链、清半状态、唤醒等待者。任何失败分支必须 return。 */
     private void failReady(String reason) {
         Log.e(TAG, "连接就绪失败: " + reason);
+        rollbackBondState();
         stopRssiPoll();
         cancelReadyTimers();
         auth.invalidateSession("连接未就绪: " + reason);
@@ -2457,6 +2594,7 @@ public class BleDirectChannel {
     private void closeGatt() {
         sessionDesired = false;
         userWantsDisconnect = true;
+        rollbackBondState();
         cancelStandbyLabel();
         handler.removeCallbacks(reconnectTask);
         stopRssiPoll();
