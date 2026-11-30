@@ -122,13 +122,15 @@ git -C C:\dev\byd-work-gates log --all -p | findstr /i "ble_dk_key watch_imei en
 
 ## 4. 接续者待办（功能映射中未完成项）
 
+> **2026-11-30 更新**：块 2/3/4/5 已由 4 个并行 Agent 完成（worktree 流水线，分属 work/ble-bond、work/di-cloud、work/status-parser、work/rpa-codec，均已零冲突合入 main，全量门禁 `verify.ps1 == OK`）。剩余两项需要实车/真机在场，无法无人值守完成：
+
 按优先级：
-1. **块2 BLE连接增强**：BleDirectChannel 补 createBond（CCCD 确认后发起，失败不阻断认证）、失败状态回滚校验（connected/sendChar 等复位）、B 组单测。
-2. **块3 Di云通道**：`protocol/.../di/` 新增 BydCloudClient（login/MD5(MD5)/sha1Mixed/信封/12 指令/轮询语义）+ BydCloudError + 测试（照 CloudControlChannelTest 覆写模式）。
-3. **块4 车端状态解析**：VehicleStatusFrameParser 扩展门状态/挡位(vehGear)/电源模式/TCD 故障码解析 + 测试（对齐 SceneGuard/MotionGate 输入契约）。
-4. **块5 RPA**：`protocol/.../rpa/` 新增 RpaFrameCodec（S.json 10 字节位域 7 组帧）+ RpaStatusParser（R.json）+ 测试。**纯逻辑，不接 UI/服务/执行链路**。
-5. **HCI 抓包**（零成本高收益）：手机开发者选项开启「蓝牙 HCI 信息收集日志」，触发一次真实解锁，用 Wireshark 对照 02 文档——可一次性补齐 BLE 扩展指令码、RSSI 阈值、keyNumber 字节宽度、无感多帧布局（当前全部参数化待确认，**严禁猜码值**）。
-6. **真机验收收尾**：用户手机重连无线调试后装 `v0.1.0-b11-qinl.apk`（覆盖安装，授权数据无损），点「刷新车况」确认真实数字。
+1. ~~**块2 BLE连接增强**~~ ✅ 已完成（`1bbb4f3`）：BondCoordinator 纯逻辑 + BleDirectChannel 接入，CCCD 确认后 createBond，失败不阻断认证，三处清理点统一回滚。
+2. ~~**块3 Di云通道**~~ ✅ 协议层已完成（`2c0b31b`）：BydCrypto（MD5²/sha1Mixed/AES-CBC/SHA-256 checkcode）+ BydCloudClient（登录/信封/12 指令/轮询，post 可覆写可测）。**UI/服务接线与登录会话落盘未做**；`/control/rc/*` 端点前缀系推导，待抓包或实测确认。
+3. ~~**块4 车端状态解析**~~ ✅ 已完成（`a4c90f3`）：VehGearDecoder（0 保留/1P/2R/3N/4D）+ TcdErrorKind（8 类故障，偏移参数化 fail-closed）+ parseStatusPayload 可注入偏移入口，默认行为不变。
+4. ~~**块5 RPA**~~ ✅ 已完成（`ca5b5b0`）：RpaSignals/RpaFrameCodec/RpaStatusParser，Intel 位序对 7 信号自洽（有测试固化），纯逻辑不接 UI。R.json 其余信号布局待抓包。
+5. **HCI 抓包**（零成本高收益，需真车）：手机开发者选项开启「蓝牙 HCI 信息收集日志」，触发一次真实解锁，用 Wireshark 对照 02 文档——可一次性补齐 BLE 扩展指令码、RSSI 阈值、keyNumber 字节宽度、无感多帧布局、0x3D 载荷偏移（当前全部参数化待确认，**严禁猜码值**）。
+6. **真机验收收尾**（需真机）：装新 APK（覆盖安装，授权数据无损），验证 createBond 在真机上的配对弹窗行为不阻塞认证；Di 通道接入 UI 后跑一次真实登录。
 
 ## 5. 关键调研资料索引（只读参考，勿入库）
 
