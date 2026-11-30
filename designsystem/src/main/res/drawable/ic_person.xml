@@ -3,18 +3,19 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
+    <!-- 我的（账户页）：Material Symbols person，头 + 肩弧，圆头描边 -->
     <path
         android:fillColor="#00000000"
         android:strokeColor="#FF000000"
         android:strokeWidth="1.8"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M12,5.5 a2.5,2.5 0 1,0 0.01,0 z" />
+        android:pathData="M12,4.5 a3,3 0 1,0 0.01,0 z" />
     <path
         android:fillColor="#00000000"
         android:strokeColor="#FF000000"
         android:strokeWidth="1.8"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M5.8,18.5 c0,-3.6 2.9,-6.3 6.2,-6.3 s6.2,2.7 6.2,6.3" />
+        android:pathData="M5.5,19.5 c0,-4 2.9,-7 6.5,-7 s6.5,3 6.5,7" />
 </vector>

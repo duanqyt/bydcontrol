@@ -66,6 +66,8 @@ import androidx.compose.ui.zIndex
 import com.dphonor.roadbook.R
 import com.dphonor.roadbook.core.runtime.LockReview
 import com.dphonor.roadbook.designsystem.components.actions.RoadbookIcon
+import com.dphonor.roadbook.designsystem.components.glass.liquidGlass
+import com.dphonor.roadbook.designsystem.theme.GlassThickness
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import com.dphonor.roadbook.feature.account.AccountScreen
 import com.dphonor.roadbook.feature.account.KeyProvisioningController
@@ -262,13 +264,14 @@ fun AppShell(
 }
 
 /**
- * 商店风格悬浮胶囊底栏 + 按住拖动选择。
+ * 商店风格悬浮玻璃底栏 + 按住拖动选择。
  *
- * 交互还原（录屏分析结论）：
- * 1. 按住任意 tab 后水平拖动：白色半透明气泡跟随手指 x 坐标（clamp 在栏内）。
+ * 交互还原（录屏分析 + Liquid Glass 光学模型）：
+ * 1. 按住任意 tab 后水平拖动：玻璃液滴跟随手指 x 坐标（clamp 在栏内），
+ *    材质 = GlassTokens.Regular（半透明填充 + 顶部高光渐变 + 左上 rim-light 弧 + 双层描边）。
  * 2. 途经图标：仅淡色背景亮起，图标/文字不变色。
- * 3. 拖动目标位（手指当前所指 tab）：图标/文字提前变蓝 + 白色胶囊底（预选中态）。
- * 4. 松手：提交选中，气泡消失；页面交叉淡入到新 tab。
+ * 3. 拖动目标位（手指当前所指 tab）：图标/文字提前变蓝 + 胶囊底（预选中态）。
+ * 4. 松手：提交选中，液滴淡出；页面交叉淡入到新 tab。
  * 5. 单击（无拖动）等价于直接选中。
  */
 @Composable
@@ -278,7 +281,6 @@ private fun StoreBottomBar(
 ) {
     val colors = RoadbookTheme.colors
     val cs = MaterialTheme.colorScheme
-    val density = LocalDensity.current
 
     // 拖动状态：barPx = 胶囊条像素宽；dragX = 手指相对胶囊条左缘的 x（px），null = 未拖动。
     var barWidthPx by remember { mutableStateOf(0) }
@@ -303,14 +305,10 @@ private fun StoreBottomBar(
                 .fillMaxWidth()
                 .height(FloatingBarHeight)
                 .onSizeChanged { barWidthPx = it.width }
-                .shadow(
-                    elevation = 12.dp,
-                    shape = RoundedCornerShape(RoadbookTheme.Radius.bar),
-                    ambientColor = Color(0x14000000),
-                    spotColor = Color(0x1F000000)
+                .liquidGlass(
+                    thickness = GlassThickness.Thick,
+                    shape = RoundedCornerShape(RoadbookTheme.Radius.bar)
                 )
-                .clip(RoundedCornerShape(RoadbookTheme.Radius.bar))
-                .background(cs.surface)
                 .pointerInput(tabs.size) {
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
@@ -328,22 +326,19 @@ private fun StoreBottomBar(
                     )
                 },
             shape = RoundedCornerShape(RoadbookTheme.Radius.bar),
-            color = cs.surface,
+            color = Color.Transparent,
             contentColor = cs.onSurface
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                // Tab 行：图标 + 文字，选中/预选中 = 蓝 + 白胶囊底。
+                // Tab 行：图标 + 文字，选中/预选中 = 蓝 + 胶囊底。
                 Row {
-                    tabs.forEachIndexed { index, tab ->
+                    tabs.forEach { tab ->
                         val isHighlighted = tab == highlightTab
                         val isSelected = tab == selectedTab
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .fillMaxSize()
-                                .semantics {
-                                    // 拖动选择的可访问语义：每个 tab 独立可选。
-                                },
+                                .fillMaxSize(),
                             contentAlignment = Alignment.Center
                         ) {
                             StoreTabItem(
@@ -357,8 +352,10 @@ private fun StoreBottomBar(
                     }
                 }
 
-                // 拖动中的白色手指气泡：跟随手指 x，居中于栏。
-                    val bubbleX = dragX
+                // 拖动中的玻璃液滴：跟随手指 x，垂直居中于栏。
+                // 材质对齐项目 GlassTokens（半透明填充+顶部高光+rim-light+双层描边），
+                // 40dp 圆形 = 手指接触面的「液体凸透镜」，形成果冻跟随感。
+                val bubbleX = dragX
                 if (bubbleX != null) {
                     Box(
                         modifier = Modifier
@@ -369,8 +366,10 @@ private fun StoreBottomBar(
                                 )
                             }
                             .size(DragBubbleSize)
-                            .background(Color(0x33FFFFFF), CircleShape)
-                            .border(1.dp, Color(0x22FFFFFF), CircleShape)
+                            .liquidGlass(
+                                thickness = GlassThickness.Regular,
+                                shape = CircleShape
+                            )
                     )
                 }
             }
