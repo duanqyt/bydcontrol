@@ -36,7 +36,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.dphonor.roadbook.core.domain.ActionId
 import com.dphonor.roadbook.core.protocol.BleState
 import com.dphonor.roadbook.designsystem.components.actions.PrimaryButton
 import com.dphonor.roadbook.designsystem.components.actions.StatusPill
@@ -183,45 +182,8 @@ fun BleLiveCard(
                 Text(text = stringResource(R.string.ble_action_scan))
             }
 
-            OutlinedButton(
-                onClick = { controller.lockChain(onLockConfirmed) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = RoadbookTheme.Size.touchMin)
-            ) {
-                Text(text = "锁车并关窗")
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)) {
-                ActionButton(stringResource(R.string.ble_action_unlock), Modifier.weight(1f)) {
-                    controller.run(ActionId.UNLOCK, "解锁")
-                }
-                ActionButton(stringResource(R.string.ble_action_lock), Modifier.weight(1f)) {
-                    controller.run(ActionId.LOCK, "锁车")
-                }
-                ActionButton(stringResource(R.string.ble_action_trunk), Modifier.weight(1f)) {
-                    controller.run(ActionId.TRUNK_OPEN, "开后备箱")
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)) {
-                ActionButton(stringResource(R.string.ble_action_flash), Modifier.weight(1f)) {
-                    controller.run(ActionId.FLASH, "闪灯")
-                }
-                ActionButton(stringResource(R.string.ble_action_find), Modifier.weight(1f)) {
-                    controller.run(ActionId.FIND, "寻车")
-                }
-                ActionButton(stringResource(R.string.ble_action_ac_on), Modifier.weight(1f)) {
-                    controller.run(ActionId.AC_ON, "开空调")
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)) {
-                ActionButton("关后备箱", Modifier.weight(1f)) {
-                    controller.run(ActionId.TRUNK_CLOSE, "关后备箱")
-                }
-                ActionButton("关车窗", Modifier.weight(1f)) {
-                    controller.run(ActionId.WINDOWS_CLOSE, "关车窗")
-                }
-            }
+            // 遥控动作（解锁/锁车/后备箱/闪灯/寻车/空调等）统一收敛到首页 ControlGrid，
+            // BLE 页只保留连接管理与状态（避免与首页控车重复）。
 
             if (ui.rssi != Int.MIN_VALUE) {
                 Text(
@@ -316,16 +278,6 @@ private fun RssiSparkline(values: List<Int>, modifier: Modifier = Modifier) {
             }
             previous = point
         }
-    }
-}
-
-@Composable
-private fun ActionButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    OutlinedButton(
-        onClick = onClick,
-        modifier = modifier.heightIn(min = RoadbookTheme.Size.touchMin)
-    ) {
-        Text(text = label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
     }
 }
 

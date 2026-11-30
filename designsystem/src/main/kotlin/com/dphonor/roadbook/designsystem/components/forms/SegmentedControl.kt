@@ -1,5 +1,7 @@
 package com.dphonor.roadbook.designsystem.components.forms
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -123,6 +126,12 @@ private fun EqualWidthSegmentRow(
     content: @Composable () -> Unit
 ) {
     val touchMin = RoadbookTheme.Size.touchMin
+    // 选中块滑动动画：250ms 缓动（选中色块平滑滑到新位置，替代硬跳变）。
+    val animatedIndex by animateFloatAsState(
+        targetValue = selectedIndex.toFloat(),
+        animationSpec = tween(250),
+        label = "segmentSlide"
+    )
     Layout(
         content = content,
         modifier = modifier.drawWithContent {
@@ -130,7 +139,7 @@ private fun EqualWidthSegmentRow(
                 val cellWidth = size.width / segmentCount
                 drawRect(
                     color = selectedColor,
-                    topLeft = Offset(cellWidth * selectedIndex, 0f),
+                    topLeft = Offset(cellWidth * animatedIndex, 0f),
                     size = Size(cellWidth, size.height)
                 )
             }
