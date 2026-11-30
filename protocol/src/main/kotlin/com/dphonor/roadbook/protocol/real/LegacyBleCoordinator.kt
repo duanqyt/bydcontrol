@@ -151,6 +151,15 @@ class LegacyBleCoordinator(
         startObserver()
     }
 
+    /** 接线状态订阅（P0-3）。传 null 取消。 */
+    fun setStateSubscribeListener(listener: BleDirectChannel.StateSubscribeListener?) {
+        channel.setStateSubscribeListener(listener)
+    }
+
+    /** 发送一条状态订阅指令帧（P0-3）。 */
+    fun sendSubscribe(on: Boolean, intervalMs: Int, frameType: Int): Boolean =
+        channel.sendSubscribeFrame(on, intervalMs, frameType)
+
     /** 写入车端 DK（hex）与钥匙序号；写盘后立即注入底层通道。 */
     fun importKey(dkHex: String, keyNo: String): Result<Unit> {
         val dk = dkHex.trim().replace(" ", "")

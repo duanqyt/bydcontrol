@@ -227,6 +227,27 @@ public final class WatchBleCrypto {
         return build5bb5(dkHex, carRandom8, appRandom8, bArr);
     }
 
+    /**
+     * 状态订阅指令帧（qinl 自创能力，规格书 §4.4）。
+     * data12 = [0x2A, on(1/0), intervalHi, intervalLo, typeHi, typeLo, 0xFF×6]。
+     * 布局「0x2A? 类型 + on/off + interval + type」来自规格书 §4.4，
+     * 字段偏移待 HCI 抓包确认；interval 为推送间隔（ms），type 为目标状态帧类型（0x28/0x32/0x36）。
+     */
+    public byte[] buildSubscribeFrame(String dkHex, byte[] carRandom8, byte[] appRandom8,
+                                      boolean on, int intervalMs, int frameType) {
+        byte[] bArr = new byte[12];
+        bArr[0] = (byte) 0x2A;
+        bArr[1] = (byte) (on ? 1 : 0);
+        bArr[2] = (byte) ((intervalMs >>> 8) & 0xFF);
+        bArr[3] = (byte) (intervalMs & 0xFF);
+        bArr[4] = (byte) ((frameType >>> 8) & 0xFF);
+        bArr[5] = (byte) (frameType & 0xFF);
+        for (int i = 6; i < 12; i++) {
+            bArr[i] = (byte) 0xFF;
+        }
+        return build5bb5(dkHex, carRandom8, appRandom8, bArr);
+    }
+
     /** 内置固定向量自检：通过返回 null，失败返回错误描述。 */
     public String selfTest() {
         try {

@@ -17,7 +17,9 @@ class PocketSense {
 
     private val darkLuxLow = 8f
     private val darkLuxHigh = 20f
-    private val flipGuardMs = 3000L
+    /** 口袋翻转静默窗（ms）：翻转瞬间双方向都不判 + 重建净化窗（规格书 §9.1：pocket.guardMs=3000）。 */
+    @Volatile
+    var flipGuardMs = 3000L
     /** v3.8.2：口袋状态防抖，避免距离/光线抖动造成阈值每秒翻转。 */
     private val pocketStableMs = 1500L
 
@@ -39,6 +41,10 @@ class PocketSense {
     /** 口袋内阈值下移量（dB），由守护服务从 prefs 注入。 */
     @Volatile
     var offsetDb = 13
+
+    /** 口袋遮挡补偿上限（dB）：自动学习偏移量的上界（规格书 §9.1：pocket.maxOffsetDb=8）。 */
+    @Volatile
+    var maxOffsetDb = 8
 
     /**
      * 喂入距离传感器读数。

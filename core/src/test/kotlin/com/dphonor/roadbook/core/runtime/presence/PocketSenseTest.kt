@@ -98,4 +98,10 @@ class PocketSenseTest {
         assertEquals(0L, s.lastFlipAt)
         assertFalse(s.isGuardActive(2_000L))
     }
+
+    @Test
+    fun maxOffsetDbDefaultMatchesSpec() {
+        val s = PocketSense()
+        assertEquals(8, s.maxOffsetDb)
+    }
 }

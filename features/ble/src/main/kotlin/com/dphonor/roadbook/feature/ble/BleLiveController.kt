@@ -10,6 +10,7 @@ import com.dphonor.roadbook.core.domain.TriggerSource
 import com.dphonor.roadbook.core.protocol.BleState
 import com.dphonor.roadbook.core.protocol.ConnectReason
 import com.dphonor.roadbook.protocol.real.LegacyBleCoordinator
+import com.dphonor.roadbook.protocol.real.StatusSubscriber
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -67,6 +68,20 @@ class BleLiveController(context: Context) {
     private val prefs = context.getSharedPreferences(
         LegacyBleCoordinator.PREFS_NAME, Context.MODE_PRIVATE,
     )
+
+    /** 状态订阅协调器（P0-3）：认证后订阅 0x28/0x32/0x36，接收推送状态帧。 */
+    private val statusSubscriber = StatusSubscriber(
+        coordinator,
+        onPush = { frameType, raw ->
+            // 推送帧字段偏移待 HCI 抓包确认：先落原始帧，确认偏移后再写 VehicleStateCache，
+            // 不把未标定的偏移当作已确认事实写入（与 0x3D 解析器同原则）。
+            log("订阅推送 0x${frameType.toString(16)} ${raw.size}B 原始帧已记录（待标定偏移）")
+        },
+    )
+    /** 当前已订阅的帧类型。 */
+    val subscribed: StateFlow<Set<Int>> = statusSubscriber.subscribed
+    /** 订阅操作日志。 */
+    val subscribeLog: StateFlow<List<String>> = statusSubscriber.log
 
     private val _mode = MutableStateFlow(
         runCatching {
@@ -141,6 +156,8 @@ class BleLiveController(context: Context) {
                 status?.let { VehicleStateCache.applyVehicleStatus(it) }
             }
         }
+        // 状态订阅（P0-3）：接线订阅协调器，认证通过后自动发订阅指令、收推送帧。
+        statusSubscriber.start()
     }
 
     /** 临时下车：暂停自动解锁/锁车 30 分钟，手动控制不受影响。 */

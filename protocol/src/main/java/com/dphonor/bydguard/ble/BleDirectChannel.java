@@ -337,6 +337,19 @@ public class BleDirectChannel {
         void onVehicleStatus(VehicleStatusFrameParser.VehicleStatus status);
     }
 
+    /**
+     * 状态订阅回调（additive API，P0-3 状态订阅帧）。
+     * [onAuthReady] 认证通过时触发，协调器应在此发送订阅指令；
+     * [onSubscribeSent] 订阅指令帧已写出；[onSubscribeRejected] 车端拒绝订阅（永久停订）；
+     * [onStatePush] 收到推送的状态帧（0x23/0x28/0x32/0x36），raw 为原始帧，type 为帧类型。
+     */
+    public interface StateSubscribeListener {
+        void onAuthReady();
+        void onSubscribeSent(int frameType, boolean on);
+        void onSubscribeRejected(int frameType);
+        void onStatePush(int frameType, byte[] raw);
+    }
+
     private final Context ctx;
     private final SharedPreferences prefs;
     private final BydFrameCodec codec = new BydFrameCodec();
@@ -382,6 +395,9 @@ public class BleDirectChannel {
 
     // 0x3D 车况帧（additive API，A 组）。
     private volatile VehicleStatusListener vehicleStatusListener;
+
+    // 状态订阅（additive API，P0-3）。
+    private volatile StateSubscribeListener stateSubscribeListener;
 
     private BluetoothLeScanner scanner;
     private CountDownLatch connectLatch;
@@ -438,6 +454,61 @@ public class BleDirectChannel {
     /** 接线 0x3D 车况帧（传 null 取消）。回调在主线程，status 含 rawHex/plainHex。 */
     public void setVehicleStatusListener(VehicleStatusListener listener) {
         this.vehicleStatusListener = listener;
+    }
+
+    /** 接线状态订阅（传 null 取消）。回调在主线程。 */
+    public void setStateSubscribeListener(StateSubscribeListener listener) {
+        this.stateSubscribeListener = listener;
+    }
+
+    /** 认证通过通知（主线程交付，供订阅协调器发订阅指令）。 */
+    private void notifyAuthReady() {
+        final StateSubscribeListener l = stateSubscribeListener;
+        if (l == null) return;
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    l.onAuthReady();
+                } catch (Throwable t) {
+                    Log.w(TAG, "StateSubscribeListener.onAuthReady 异常", t);
+                }
+            }
+        });
+    }
+
+    /**
+     * 发送一条状态订阅指令帧（fire-and-forget，不等回执）。
+     * 订阅指令本身车端可能不回执，状态由车端按 interval 主动推送；
+     * 若车端回拒绝帧，由 dispatch 层识别并交 [StateSubscribeListener.onSubscribeRejected]。
+     */
+    public boolean sendSubscribeFrame(boolean on, int intervalMs, int frameType) {
+        if (!authReady) return false;
+        byte[] carRnd8 = auth.getCarRnd8();
+        byte[] appRnd8 = auth.getAppRnd8();
+        if (carRnd8 == null || appRnd8 == null || carRnd8.length != 8 || appRnd8.length != 8) {
+            Log.w(TAG, "订阅帧跳过：会话随机数缺失");
+            return false;
+        }
+        byte[] frame = WatchBleCrypto.INSTANCE.buildSubscribeFrame(dkHex, carRnd8, appRnd8, on, intervalMs, frameType);
+        if (frame == null) return false;
+        boolean ok = writeFrame(frame);
+        Log.i(TAG, "订阅指令 frameType=0x" + Integer.toHexString(frameType)
+                + " on=" + on + " interval=" + intervalMs + "ms 写出=" + ok);
+        final StateSubscribeListener l = stateSubscribeListener;
+        if (l != null && ok) {
+            handler.post(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        l.onSubscribeSent(frameType, on);
+                    } catch (Throwable t) {
+                        Log.w(TAG, "StateSubscribeListener.onSubscribeSent 异常", t);
+                    }
+                }
+            });
+        }
+        return ok;
     }
 
     /** 最近一次 GATT RSSI；未采到返回 Integer.MIN_VALUE。 */
@@ -605,6 +676,7 @@ public class BleDirectChannel {
             publishAuthState();
             setConnState(ST_READY, null);
             startRssiPoll();
+            notifyAuthReady();
             final byte[] carRnd8 = auth.getCarRnd8();
             final byte[] appRnd8 = auth.getAppRnd8();
             final byte[] frame = commands.buildCmdFrame(cmd, dkHex, carRnd8, appRnd8);
@@ -2426,6 +2498,10 @@ public class BleDirectChannel {
                 notifyVehicleStatus(vs);
             }
         }
+        // 状态订阅推送帧（P0-3）：0x23/0x28/0x32/0x36，交订阅协调器。
+        if (isStatePushType(decoded.typeCode)) {
+            notifyStatePush(decoded.typeCode, decoded.raw);
+        }
         Pending p = peekPending(decoded.seqNo);
 
         // 0x2B 是 NewBtKeyAuth 认证结果帧的容器类型：code=0x01 才是成功。
@@ -2547,6 +2623,10 @@ public class BleDirectChannel {
                 notifyVehicleStatus(vs);
             }
         }
+        // 状态订阅推送帧（P0-3，加密）：data12 首字节为 0x23/0x28/0x32/0x36。
+        if (enc.data12.length >= 1 && isStatePushType(enc.data12[0] & 0xFF)) {
+            notifyStatePush(enc.data12[0] & 0xFF, frame);
+        }
         if (p == null) {
             return;
         }
@@ -2647,6 +2727,27 @@ public class BleDirectChannel {
                         l.onVehicleStatus(status);
                     } catch (Throwable t) {
                         Log.w(TAG, "VehicleStatusListener 异常", t);
+                    }
+                }
+            }
+        });
+    }
+
+    /** 状态订阅推送帧类型（P0-3，规格书 §4.4）：0x23/0x28/0x32/0x36。 */
+    private static boolean isStatePushType(int type) {
+        return type == 0x23 || type == 0x28 || type == 0x32 || type == 0x36;
+    }
+
+    private void notifyStatePush(final int frameType, final byte[] raw) {
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                final StateSubscribeListener l = stateSubscribeListener;
+                if (l != null) {
+                    try {
+                        l.onStatePush(frameType, raw);
+                    } catch (Throwable t) {
+                        Log.w(TAG, "StateSubscribeListener.onStatePush 异常", t);
                     }
                 }
             }

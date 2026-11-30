@@ -24,9 +24,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.util.UUID
+import kotlin.coroutines.resume
 
 /**
  * Watch 云端控车通道（B 组「云端通道」）。
@@ -73,6 +75,9 @@ class CloudControlChannel(
     private var tboxVersion: String = DEFAULT_TBOX_VERSION
     /** 会话里的 auto_type；可空串（qinl 拿不到时传空串，不是 "0"）。 */
     private var autoType: String = ""
+
+    /** 云端指令队列 + 风控冷却（P0-4，复刻 qinl CloudCmdQueue）。 */
+    val cloudCmdQueue = CloudCmdQueue()
 
     // ---- 登录 / 会话恢复 ----
 
@@ -130,25 +135,29 @@ class CloudControlChannel(
         // 之前的自实现丢了「读回 requestSerial 再轮询」这条关键语义，导致轮询永远查不到终态。
         val appCtx = appContext
         if (appCtx != null) {
-            val r = withContext(Dispatchers.IO) {
-                com.dphonor.bydguard.watch.CloudControl.send(appCtx, commandType, params)
+            // 经云端指令队列串行化 + 风控冷却（P0-4），避免裸打触发 224 风控。
+            val r = cloudSend(commandType, params) { ct, p ->
+                val rr = withContext(Dispatchers.IO) {
+                    com.dphonor.bydguard.watch.CloudControl.send(appCtx, ct, p)
+                }
+                CloudCmdQueue.SendResult(
+                    ok = rr.ok,
+                    code = if (rr.message.contains("code=224") || rr.message.contains("code=2")) {
+                        if (rr.message.contains("code=224")) "224" else "2"
+                    } else "",
+                    note = rr.message,
+                )
             }
             return when {
                 r.ok -> CommandResult.Confirmed(
                     request.id, Channel.CLOUD, Confirmation.CLOUD_RESULT,
                     System.currentTimeMillis() - startedAt,
                 )
-                r.sent && r.pending -> CommandResult.Failed(
-                    request.id, Channel.CLOUD, AppError.NoAck, retryable = true,
-                )
-                r.sent -> CommandResult.Failed(
-                    request.id, Channel.CLOUD, AppError.CloudRejected, retryable = false,
-                )
                 else -> CommandResult.Failed(
                     request.id, Channel.CLOUD,
-                    if (r.message.contains("code=9001") || r.message.contains("会话")) AppError.CloudAuth
-                    else AppError.CloudOffline,
-                    retryable = true,
+                    if (r.note.contains("code=9001") || r.note.contains("会话")) AppError.CloudAuth
+                    else AppError.CloudRejected,
+                    retryable = !r.note.contains("code=9001") && !r.note.contains("会话"),
                 )
             }
         }
@@ -234,6 +243,36 @@ class CloudControlChannel(
             // 指令已受理但未等到终态：保持「已发送/未确认」语义，绝不把受理当成功。
             CommandResult.Failed(request.id, Channel.CLOUD, AppError.NoAck, retryable = true)
         }
+    }
+
+    /**
+     * 经 [cloudCmdQueue] 串行下发一条云端指令，并等待回调结果。
+     * 队列已满 / 风控冷却时直接返回失败（不发起请求）。
+     */
+    private suspend fun cloudSend(
+        action: String,
+        params: String,
+        send: suspend (String, String) -> CloudCmdQueue.SendResult,
+    ): CloudCmdQueue.SendResult = suspendCancellableCoroutine { cont ->
+        val cb = object : CloudCmdQueue.Callback {
+            override fun onDone(id: Int, ok: Boolean, note: String, detail: String, cancelled: Boolean, costMs: Long) {
+                if (cont.isActive) {
+                    cont.resume(CloudCmdQueue.SendResult(ok = ok, code = "", note = if (note.isBlank()) detail else note))
+                }
+            }
+
+            override fun onQueued(id: Int, ahead: Int) {}
+            override fun onRunning(id: Int) {}
+        }
+        cloudCmdQueue.submit(
+            action,
+            emptyMap(),
+            object : CloudCmdQueue.SendAction {
+                override suspend fun send(action: String, args: Map<String, String>): CloudCmdQueue.SendResult =
+                    send(action, params)
+            },
+            cb,
+        )
     }
 
     // ---- 实时车况 ----
