@@ -21,24 +21,22 @@
     <string name="settings_health_hint_ok">「%1$s」当前正常</string>
 
     <string name="settings_section_daily">日常</string>
+    <string name="settings_daily_background">后台常驻（保持蓝牙钥匙会话）</string>
+    <string name="settings_daily_background_subtitle">走近/离开自动化的开关在「蓝牙 → 存在感场景」</string>
     <string name="settings_daily_theme">跟随系统主题</string>
     <string name="settings_daily_confirm">操作确认</string>
-    <string name="settings_daily_sound">音效</string>
+    <string name="settings_automation_entry">自动化设置</string>
+    <string name="settings_automation_entry_value">蓝牙 → 存在感场景</string>
 
-    <string name="settings_section_automation">自动化</string>
-    <string name="settings_automation_approach">走近解锁</string>
-    <string name="settings_automation_leave">离开锁车</string>
-    <string name="settings_automation_lock_verify">锁车复核</string>
-    <string name="settings_automation_lock_verify_unit">秒</string>
-
-    <string name="settings_section_diagnostics">排障</string>
-    <string name="settings_diagnostics_scan">常驻扫描</string>
-    <string name="settings_diagnostics_fast_connect">快速连接</string>
+    <string name="settings_section_advanced">高级（未接入）</string>
+    <string name="settings_advanced_scan">常驻扫描</string>
+    <string name="settings_advanced_fast_connect">快速连接</string>
+    <string name="settings_advanced_not_wired">未接入</string>
     <string name="settings_diagnostics_export">导出诊断包</string>
 
     <string name="settings_section_about">关于</string>
     <string name="settings_about_version_label">版本</string>
     <string name="settings_about_build_label">构建</string>
-    <string name="settings_about_doc">查看架构文档</string>
-    <string name="settings_about_doc_value">只读</string>
+    <string name="settings_about_doc">架构文档</string>
+    <string name="settings_about_doc_value">随源码仓库分发</string>
 </resources>

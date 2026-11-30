@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.remember
 import com.dphonor.bydguard.watch.WatchQrService
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import com.dphonor.roadbook.shell.AppShell
@@ -35,7 +36,13 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            RoadbookTheme {
+            // 跟随系统主题（P1-6 接线）：设置页写 prefs("ui").follow_system_theme，
+            // 关闭时锁定浅色。默认跟随系统。
+            val followSystem = remember {
+                getSharedPreferences("ui", MODE_PRIVATE)
+                    .getBoolean("follow_system_theme", true)
+            }
+            RoadbookTheme(darkTheme = if (followSystem) androidx.compose.foundation.isSystemInDarkTheme() else false) {
                 AppShell(initialTab = initialTab, openSettings = openSettings)
             }
         }

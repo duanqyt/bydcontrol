@@ -1,16 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item>
-        <shape android:shape="rectangle">
-            <solid android:color="#15181D" />
-        </shape>
-    </item>
-    <item
-        android:width="52dp"
-        android:height="52dp"
-        android:gravity="center">
-        <shape android:shape="oval">
-            <solid android:color="#1D4ED8" />
-        </shape>
-    </item>
+    <item android:drawable="@drawable/ic_launcher_background" />
+    <item android:drawable="@drawable/ic_launcher_foreground" />
 </layer-list>

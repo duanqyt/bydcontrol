@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -18,11 +19,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,30 +61,37 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 fun BleScreen(controller: BleLiveController? = null, onLockConfirmed: ((Long) -> Unit)? = null) {
     var selectedScene by remember { mutableStateOf(BleScene.Approach) }
 
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val appContext = context.applicationContext
+
     androidx.compose.runtime.LaunchedEffect(Unit) { controller?.refreshKey() }
 
-    var approachUnlock by remember { mutableStateOf(false) }
     var cloudOnly by remember { mutableStateOf(false) }
-    var cloudFallback by remember { mutableStateOf(false) }
-
-    var leaveAutoLock by remember { mutableStateOf(false) }
     var wifiRelock by remember { mutableStateOf(false) }
-    var lockCheckSeconds by remember { mutableStateOf(10f) }
-
     var pauseWifi by remember { mutableStateOf(false) }
     var pauseSchedule by remember { mutableStateOf(false) }
     var pauseCharging by remember { mutableStateOf(false) }
     var tempParkNoticeVisible by remember { mutableStateOf(false) }
 
-    androidx.compose.runtime.LaunchedEffect(controller) {
-        controller?.automation?.collect { config ->
-            approachUnlock = config.approachUnlock
-            leaveAutoLock = config.leaveLock
-        }
+    // 自动化开关：唯一事实源 AutomationSettings（guard prefs），打开即拉起服务。
+    val automation by com.dphonor.roadbook.data.automation.AutomationSettings.switches
+        .collectAsStateWithLifecycle()
+
+    // P0-3：「开关 = 生效」。写开关 + 同步 bg_service_enabled；
+    // 服务启停由 BydControlService 每 tick 自检 shouldRunService 完成
+    // （ble 模块不依赖 service，避免循环依赖；全关时服务在下一个 tick 自停）。
+    fun applySwitch(key: String, on: Boolean) {
+        com.dphonor.roadbook.data.automation.AutomationSettings.setSwitch(appContext, key, on)
+    }
+
+    var approachUnlock by remember { mutableStateOf(automation.autoUnlock) }
+    var leaveAutoLock by remember { mutableStateOf(automation.autoLock) }
+    androidx.compose.runtime.LaunchedEffect(automation) {
+        approachUnlock = automation.autoUnlock
+        leaveAutoLock = automation.autoLock
     }
 
     val colors = RoadbookTheme.colors
-    val sceneLabels = BleScene.entries.map { stringResource(it.labelRes) }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -105,61 +113,51 @@ fun BleScreen(controller: BleLiveController? = null, onLockConfirmed: ((Long) ->
                     ),
                 verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.lg)
             ) {
-                // 真实蓝牙直连卡片：唯一路径，无演示模式入口
+                // 真实蓝牙直连卡片：波形面板（对齐官方版 BLE3）
                 if (controller != null) {
                     BleLiveCard(controller = controller, onLockConfirmed = onLockConfirmed)
                 }
 
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
-                ) {
-                    SectionHeader(title = stringResource(R.string.ble_scene_section))
-                    SegmentedControl(
-                        options = sceneLabels,
-                        selected = stringResource(selectedScene.labelRes),
-                        onSelect = { label ->
-                            val index = sceneLabels.indexOf(label)
-                            if (index >= 0) {
-                                selectedScene = BleScene.entries[index]
-                                tempParkNoticeVisible = false
-                            }
-                        }
-                    )
-                    Text(
-                        text = stringResource(selectedScene.descriptionRes),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textMuted,
-                        modifier = Modifier.padding(horizontal = RoadbookTheme.Spacing.xs)
-                    )
-                }
+                // 功能页签（对齐官方版六页签）：波形 / 走近 / 离开 / 抑制 / 临停 / 信标
+                FeatureTabs(
+                    selected = selectedScene,
+                    onSelect = {
+                        selectedScene = it
+                        tempParkNoticeVisible = false
+                    }
+                )
 
                 when (selectedScene) {
+                    BleScene.Wave -> WaveTuneCard()
+
                     BleScene.Approach -> ApproachScene(
                         approachUnlock = approachUnlock,
                         onApproachUnlockChange = {
                             approachUnlock = it
-                            controller?.updateAutomation { config ->
-                                config.copy(approachUnlock = it)
-                            }
+                            applySwitch(
+                                com.dphonor.roadbook.core.runtime.GuardEngine.SwitchKeys.AUTO_UNLOCK,
+                                it,
+                            )
                         },
                         cloudOnly = cloudOnly,
                         onCloudOnlyChange = { cloudOnly = it },
-                        cloudFallback = cloudFallback,
-                        onCloudFallbackChange = { cloudFallback = it }
                     )
 
                     BleScene.Leave -> LeaveScene(
                         autoLock = leaveAutoLock,
                         onAutoLockChange = {
                             leaveAutoLock = it
-                            controller?.updateAutomation { config -> config.copy(leaveLock = it) }
+                            applySwitch(
+                                com.dphonor.roadbook.core.runtime.GuardEngine.SwitchKeys.AUTO_LOCK,
+                                it,
+                            )
                         },
                         wifiRelock = wifiRelock,
                         onWifiRelockChange = { wifiRelock = it },
-                        lockCheckSeconds = lockCheckSeconds,
-                        onLockCheckSecondsChange = { lockCheckSeconds = it }
                     )
 
+                    BleScene.Suppress -> SuppressionScene()
+                    BleScene.Beacon -> BeaconScene()
                     BleScene.Pause -> PauseScene(
                         pauseWifi = pauseWifi,
                         onPauseWifiChange = { pauseWifi = it },
@@ -167,10 +165,16 @@ fun BleScreen(controller: BleLiveController? = null, onLockConfirmed: ((Long) ->
                         onPauseScheduleChange = { pauseSchedule = it },
                         pauseCharging = pauseCharging,
                         onPauseChargingChange = { pauseCharging = it },
+                        pausedUntil = com.dphonor.roadbook.data.automation.AutomationSettings
+                            .pausedUntil(appContext),
                         onTempPark = {
-                            tempParkNoticeVisible = true
                             controller?.pauseAutomation(30)
-                        }
+                            tempParkNoticeVisible = true
+                        },
+                        onResumeAutomation = {
+                            controller?.resumeAutomation()
+                            tempParkNoticeVisible = false
+                        },
                     )
                 }
 
@@ -186,14 +190,50 @@ fun BleScreen(controller: BleLiveController? = null, onLockConfirmed: ((Long) ->
     }
 }
 
+/** 抑制页签：口袋静默/场景抑制未接入（灰显占位）。 */
+@Composable
+private fun SuppressionScene() {
+    BleSettingsGroup {
+        Column(modifier = Modifier.padding(RoadbookTheme.Spacing.lg)) {
+            Text(
+                text = stringResource(R.string.ble_tab_suppress),
+                style = MaterialTheme.typography.titleMedium
+            )
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.sm))
+            Text(
+                text = stringResource(R.string.ble_scene_suppress_description),
+                style = MaterialTheme.typography.bodyMedium,
+                color = RoadbookTheme.colors.textMuted
+            )
+        }
+    }
+}
+
+/** 信标页签：信标扫描未接入（灰显占位）。 */
+@Composable
+private fun BeaconScene() {
+    BleSettingsGroup {
+        Column(modifier = Modifier.padding(RoadbookTheme.Spacing.lg)) {
+            Text(
+                text = stringResource(R.string.ble_tab_beacon),
+                style = MaterialTheme.typography.titleMedium
+            )
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.sm))
+            Text(
+                text = stringResource(R.string.ble_scene_beacon_description),
+                style = MaterialTheme.typography.bodyMedium,
+                color = RoadbookTheme.colors.textMuted
+            )
+        }
+    }
+}
+
 @Composable
 private fun ApproachScene(
     approachUnlock: Boolean,
     onApproachUnlockChange: (Boolean) -> Unit,
     cloudOnly: Boolean,
     onCloudOnlyChange: (Boolean) -> Unit,
-    cloudFallback: Boolean,
-    onCloudFallbackChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     BleSettingsGroup(modifier = modifier) {
@@ -206,15 +246,7 @@ private fun ApproachScene(
         GroupDivider()
         SwitchRow(
             title = stringResource(R.string.ble_cloud_only_title),
-            subtitle = "云端通道未接入，暂不可用",
-            checked = false,
-            enabled = false,
-            onCheckedChange = {}
-        )
-        GroupDivider()
-        SwitchRow(
-            title = stringResource(R.string.ble_cloud_fallback_title),
-            subtitle = "云端通道未接入，暂不可用",
+            subtitle = stringResource(R.string.ble_not_wired_subtitle),
             checked = false,
             enabled = false,
             onCheckedChange = {}
@@ -236,8 +268,6 @@ private fun LeaveScene(
     onAutoLockChange: (Boolean) -> Unit,
     wifiRelock: Boolean,
     onWifiRelockChange: (Boolean) -> Unit,
-    lockCheckSeconds: Float,
-    onLockCheckSecondsChange: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = RoadbookTheme.colors
@@ -250,24 +280,25 @@ private fun LeaveScene(
             onCheckedChange = onAutoLockChange
         )
         GroupDivider()
+        // WiFi 补锁未接入（P1-10）：灰显 + 明确标注，不留在可点状态。
         SwitchRow(
             title = stringResource(R.string.ble_wifi_relock_title),
-            subtitle = stringResource(R.string.ble_wifi_relock_subtitle),
+            subtitle = stringResource(R.string.ble_not_wired_subtitle),
             checked = wifiRelock,
+            enabled = false,
             onCheckedChange = onWifiRelockChange
         )
         GroupDivider()
+        // 锁车链只读行：与 lockChain 实际行为一致（锁车→关窗，不含熄火）。
         ReadOnlyRow(
             label = stringResource(R.string.ble_lock_chain_title),
             value = stringResource(R.string.ble_lock_chain_value)
         )
         GroupDivider()
-        SliderRow(
-            title = stringResource(R.string.ble_lock_check_title),
-            value = lockCheckSeconds,
-            range = LOCK_CHECK_RANGE,
-            unit = stringResource(R.string.ble_lock_check_unit),
-            onChange = onLockCheckSecondsChange
+        // 锁车复核：固定 15s 窗口（唯一参数），只读展示。
+        ReadOnlyRow(
+            label = stringResource(R.string.ble_lock_check_title),
+            value = stringResource(R.string.ble_lock_check_value)
         )
         Text(
             text = stringResource(R.string.ble_lock_check_caption),
@@ -289,13 +320,15 @@ private fun PauseScene(
     onPauseScheduleChange: (Boolean) -> Unit,
     pauseCharging: Boolean,
     onPauseChargingChange: (Boolean) -> Unit,
+    pausedUntil: Long,
     onTempPark: () -> Unit,
+    onResumeAutomation: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     BleSettingsGroup(modifier = modifier) {
         SwitchRow(
             title = stringResource(R.string.ble_pause_wifi_title),
-            subtitle = "需 WiFi 状态接入后可用",
+            subtitle = stringResource(R.string.ble_not_wired_subtitle),
             checked = false,
             enabled = false,
             onCheckedChange = {}
@@ -303,7 +336,7 @@ private fun PauseScene(
         GroupDivider()
         SwitchRow(
             title = stringResource(R.string.ble_pause_time_title),
-            subtitle = "定时控制未接入",
+            subtitle = stringResource(R.string.ble_not_wired_subtitle),
             checked = false,
             enabled = false,
             onCheckedChange = {}
@@ -311,28 +344,28 @@ private fun PauseScene(
         GroupDivider()
         SwitchRow(
             title = stringResource(R.string.ble_pause_charge_title),
-            subtitle = "需车辆充电状态接入后可用",
+            subtitle = stringResource(R.string.ble_not_wired_subtitle),
             checked = false,
             enabled = false,
             onCheckedChange = {}
         )
         GroupDivider()
+        // 临时下车：真实行为是 pauseAutomation(30)（自动动作暂停 30 分钟，
+        // 手动控制不受影响）。暂停中显示「恢复自动化」。
+        val pausedNow = pausedUntil > System.currentTimeMillis()
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(RoadbookTheme.Spacing.lg)
         ) {
-            OutlinedButton(
-                onClick = onTempPark,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = RoadbookTheme.Size.touchMin)
-            ) {
-                Text(
-                    text = stringResource(R.string.ble_temp_park_action),
-                    style = MaterialTheme.typography.labelLarge
-                )
-            }
+            com.dphonor.roadbook.designsystem.components.actions.QuietButton(
+                label = stringResource(
+                    if (pausedNow) R.string.ble_resume_automation_action
+                    else R.string.ble_temp_park_action
+                ),
+                onClick = if (pausedNow) onResumeAutomation else onTempPark,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }
@@ -344,12 +377,13 @@ private fun BleSettingsGroup(
 ) {
     val colors = RoadbookTheme.colors
 
+    // v3：去掉 1dp 描边卡片框（审计：边框太丑），只保留 surface 底 + 圆角，
+    // 与首页卡片视觉语言一致。
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
         color = colors.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(1.dp, colors.line)
+        contentColor = MaterialTheme.colorScheme.onSurface
     ) {
         Column(content = content)
     }
@@ -403,6 +437,10 @@ private enum class BleScene(
     @StringRes val labelRes: Int,
     @StringRes val descriptionRes: Int
 ) {
+    Wave(
+        labelRes = R.string.ble_tab_wave,
+        descriptionRes = R.string.ble_scene_wave_description
+    ),
     Approach(
         labelRes = R.string.ble_scene_approach,
         descriptionRes = R.string.ble_scene_approach_description
@@ -411,13 +449,173 @@ private enum class BleScene(
         labelRes = R.string.ble_scene_leave,
         descriptionRes = R.string.ble_scene_leave_description
     ),
+    Suppress(
+        labelRes = R.string.ble_tab_suppress,
+        descriptionRes = R.string.ble_scene_suppress_description
+    ),
     Pause(
         labelRes = R.string.ble_scene_pause,
         descriptionRes = R.string.ble_scene_pause_description
-    )
+    ),
+    Beacon(
+        labelRes = R.string.ble_tab_beacon,
+        descriptionRes = R.string.ble_scene_beacon_description
+    ),
 }
 
-private const val THRESHOLD_HYSTERESIS = 5f
-private val ENTER_THRESHOLD_RANGE = -85f..-45f
-private val LEAVE_THRESHOLD_RANGE = -100f..-60f
-private val LOCK_CHECK_RANGE = 3f..30f
+/**
+ * 功能页签（对齐官方版六页签）：波形 / 走近 / 离开 / 抑制 / 临停 / 信标。
+ * 6 个横向胶囊，选中蓝底白字；未选中白底灰字灰边（官方版样式）。
+ */
+@Composable
+private fun FeatureTabs(
+    selected: BleScene,
+    onSelect: (BleScene) -> Unit,
+) {
+    val colors = RoadbookTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
+    ) {
+        BleScene.entries.forEach { scene ->
+            val isSelected = scene == selected
+            Surface(
+                onClick = { onSelect(scene) },
+                shape = RoundedCornerShape(RoadbookTheme.Radius.pill),
+                color = if (isSelected) colors.accent else colors.surface,
+                contentColor = if (isSelected) colors.onAccent else colors.textSecondary,
+                border = if (isSelected) null else androidx.compose.foundation.BorderStroke(1.dp, colors.line),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = stringResource(scene.labelRes),
+                    style = MaterialTheme.typography.labelMedium,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(
+                        horizontal = RoadbookTheme.Spacing.xs,
+                        vertical = RoadbookTheme.Spacing.sm
+                    )
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 波形调整卡（对齐官方版「波形调整」）：阈值（进入/离开，可编辑写 guard prefs）
+ * + 信号平滑度（只读 0.2 + 重置按钮）。
+ */
+@Composable
+private fun WaveTuneCard() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val appContext = context.applicationContext
+    val colors = RoadbookTheme.colors
+
+    var enterText by remember {
+        mutableStateOf(com.dphonor.roadbook.data.automation.AutomationSettings.ENTER_THRESHOLD_DB.toString())
+    }
+    var leaveText by remember {
+        mutableStateOf(com.dphonor.roadbook.data.automation.AutomationSettings.LEAVE_THRESHOLD_DB.toString())
+    }
+    var smoothText by remember { mutableStateOf("0.2") }
+    var hint by remember { mutableStateOf("") }
+
+    fun saveThresholds() {
+        val enter = enterText.toIntOrNull() ?: return
+        val leave = leaveText.toIntOrNull() ?: return
+        if (enter !in -100..-40 || leave !in -100..-40 || enter <= leave + 4) {
+            hint = "阈值无效：进入阈值需高于离开阈值至少 4dB（范围 -100 ~ -40）"
+            return
+        }
+        com.dphonor.roadbook.data.automation.AutomationSettings.prefs(appContext)
+            .edit()
+            .putString("guard_enter_db", enter.toString())
+            .putString("guard_leave_db", leave.toString())
+            .apply()
+        hint = "阈值已保存：进入 " + enter + " dBm / 离开 " + leave + " dBm"
+    }
+
+    BleSettingsGroup {
+        Column(modifier = Modifier.padding(RoadbookTheme.Spacing.lg)) {
+            Text(
+                text = stringResource(R.string.ble_wave_tune_title),
+                style = MaterialTheme.typography.titleMedium
+            )
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.md))
+            Text(
+                text = stringResource(R.string.ble_wave_tune_threshold),
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.link
+            )
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.sm))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)) {
+                Text(
+                    text = stringResource(R.string.ble_tune_enter),
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = enterText,
+                    onValueChange = {
+                        enterText = it.filter { c -> c.isDigit() || c == '-' }.take(4)
+                        saveThresholds()
+                    },
+                    textStyle = MaterialTheme.typography.bodyLarge,
+                    singleLine = true,
+                    modifier = Modifier.width(96.dp)
+                )
+                Text(text = "dBm", style = MaterialTheme.typography.bodySmall, color = colors.textMuted)
+            }
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.sm))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)) {
+                Text(
+                    text = stringResource(R.string.ble_tune_leave),
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = leaveText,
+                    onValueChange = {
+                        leaveText = it.filter { c -> c.isDigit() || c == '-' }.take(4)
+                        saveThresholds()
+                    },
+                    textStyle = MaterialTheme.typography.bodyLarge,
+                    singleLine = true,
+                    modifier = Modifier.width(96.dp)
+                )
+                Text(text = "dBm", style = MaterialTheme.typography.bodySmall, color = colors.textMuted)
+            }
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.md))
+            Text(
+                text = stringResource(R.string.ble_wave_tune_signal),
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.link
+            )
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.sm))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)) {
+                Text(
+                    text = stringResource(R.string.ble_tune_smooth),
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = smoothText,
+                    onValueChange = { smoothText = it },
+                    enabled = false,
+                    textStyle = MaterialTheme.typography.bodyLarge,
+                    singleLine = true,
+                    modifier = Modifier.width(96.dp)
+                )
+                com.dphonor.roadbook.designsystem.components.actions.QuietButton(
+                    label = stringResource(R.string.ble_tune_reset),
+                    onClick = { smoothText = "0.2"; hint = "平滑度已重置为 0.2" },
+                    modifier = Modifier.width(88.dp)
+                )
+            }
+            if (hint.isNotBlank()) {
+                Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.sm))
+                Text(text = hint, style = MaterialTheme.typography.bodySmall, color = colors.success)
+            }
+        }
+    }
+}

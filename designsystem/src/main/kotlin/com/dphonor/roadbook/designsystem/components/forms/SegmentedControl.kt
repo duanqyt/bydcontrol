@@ -1,8 +1,8 @@
 package com.dphonor.roadbook.designsystem.components.forms
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -17,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -29,15 +30,15 @@ import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import com.dphonor.roadbook.designsystem.theme.RoadbookTypeScale
 
 /**
- * A single-choice segmented control built from Roadbook surfaces.
+ * 单选分段控件（v3 重设计）：安静的分段条。
  *
- * Segments share the same width and the row height follows the tallest label,
- * so a wrapped label or 200% font scale cannot clip the control. The selected
- * cell is painted across the full row by the parent layout, which keeps the
- * highlight aligned even when labels have different heights.
- *
- * Variants: default, selected, enabled and disabled. Pass `null` for [selected]
- * when no option has been chosen yet.
+ * 设计决定（2026-11 UI 大改）：
+ * - **去掉外框与分隔线**：旧版灰条 + 1dp 描边 + 竖分隔线读作「表单控件」，
+ *   新版只有一层浅灰底（surfaceAlt），选中项是白色滑动胶囊 + 细微阴影，
+ *   是 iOS 风格的「分段选择器」，不是「边框按钮」。
+ * - 选中态白底 + 正文色文字；未选中灰字。品牌色不再进入分段条——
+ *   通道/场景切换是状态选择，不是行动号召。
+ * - 选中胶囊用 spring 滑动（替代 250ms tween），手感更物理。
  */
 @Composable
 fun SegmentedControl(
@@ -50,48 +51,42 @@ fun SegmentedControl(
     if (options.isEmpty()) return
 
     val colors = RoadbookTheme.colors
-    val shape = RoundedCornerShape(RoadbookTheme.Radius.card)
+    val shape = RoundedCornerShape(RoadbookTheme.Radius.md)
     val selectedIndex = options.indexOf(selected)
-    // 选中格用 iOS 蓝 linkSoft 底（浅色）/ linkSoft（暗色），文字用 link 蓝。
-    val selectedColor = if (enabled) colors.linkSoft else colors.surfaceSunken
 
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = shape,
         color = colors.surfaceAlt,
-        contentColor = colors.text,
-        border = BorderStroke(1.dp, colors.line)
+        contentColor = colors.text
     ) {
         EqualWidthSegmentRow(
             segmentCount = options.size,
             selectedIndex = selectedIndex,
-            selectedColor = selectedColor,
-            dividerColor = colors.line,
+            enabled = enabled,
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(RoadbookTheme.Spacing.xs)
                 .selectableGroup()
         ) {
             options.forEach { option ->
                 val isSelected = option == selected
                 val textColor = when {
                     !enabled -> colors.disabled
-                    isSelected -> colors.link
+                    isSelected -> colors.text
                     else -> colors.textSecondary
                 }
 
                 Box(
                     modifier = Modifier
-                        .heightIn(min = RoadbookTheme.Size.touchMin)
+                        .heightIn(min = RoadbookTheme.Size.touchMin - RoadbookTheme.Spacing.xs)
                         .selectable(
                             selected = isSelected,
                             enabled = enabled,
                             role = Role.RadioButton,
                             onClick = { onSelect(option) }
                         )
-                        .padding(
-                            horizontal = RoadbookTheme.Spacing.sm,
-                            vertical = RoadbookTheme.Spacing.sm
-                        ),
+                        .padding(horizontal = RoadbookTheme.Spacing.md),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -112,50 +107,44 @@ fun SegmentedControl(
 }
 
 /**
- * Measures children once at equal widths, then paints the selected cell and
- * vertical dividers behind/over them. Children shorter than the tallest segment
- * are vertically centered, while each one still owns a 48dp minimum target.
+ * Measures children once at equal widths, then paints the selected pill
+ * behind them. Children shorter than the tallest segment are vertically
+ * centered; each still owns a ≥44dp touch target.
  */
 @Composable
 private fun EqualWidthSegmentRow(
     segmentCount: Int,
     selectedIndex: Int,
-    selectedColor: Color,
-    dividerColor: Color,
+    enabled: Boolean,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    val touchMin = RoadbookTheme.Size.touchMin
-    // 选中块滑动动画：250ms 缓动（选中色块平滑滑到新位置，替代硬跳变）。
+    val touchMin = RoadbookTheme.Size.touchMin - RoadbookTheme.Spacing.xs
+    val colors = RoadbookTheme.colors
+    val pillColor = if (enabled) colors.surface else colors.surfaceSunken
+    // 选中胶囊弹簧滑动：快速拖选时胶囊轻微滞后再追上，比固定时长更跟手。
     val animatedIndex by animateFloatAsState(
         targetValue = selectedIndex.toFloat(),
-        animationSpec = tween(250),
-        label = "segmentSlide"
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 500f),
+        label = "segmentPill"
     )
     Layout(
         content = content,
         modifier = modifier.drawWithContent {
             if (selectedIndex in 0 until segmentCount) {
                 val cellWidth = size.width / segmentCount
-                drawRect(
-                    color = selectedColor,
-                    topLeft = Offset(cellWidth * animatedIndex, 0f),
-                    size = Size(cellWidth, size.height)
+                val inset = 2.dp.toPx()
+                drawRoundRect(
+                    color = pillColor,
+                    topLeft = Offset(cellWidth * animatedIndex + inset, inset),
+                    size = Size(cellWidth - inset * 2, size.height - inset * 2),
+                    cornerRadius = CornerRadius(
+                        (touchMin / 2f).toPx(),
+                        (touchMin / 2f).toPx()
+                    )
                 )
             }
             drawContent()
-            if (segmentCount > 1) {
-                val strokeWidth = 1.dp.toPx()
-                repeat(segmentCount - 1) { index ->
-                    val x = size.width * (index + 1) / segmentCount
-                    drawLine(
-                        color = dividerColor,
-                        start = Offset(x, 0f),
-                        end = Offset(x, size.height),
-                        strokeWidth = strokeWidth
-                    )
-                }
-            }
         }
     ) { measurables, constraints ->
         val count = measurables.size

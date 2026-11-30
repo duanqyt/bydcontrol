@@ -85,6 +85,9 @@ object PresenceState {
     /** 「车内留人，别锁」的保持时长（qinl V4PresenceCard.IN_CAR_HOLD_MS）。 */
     const val IN_CAR_HOLD_MS = 30L * 60L * 1000L
 
+    // 阈值唯一来源（收敛冲刺 P0-5）：-72/-82 与 data 模块 AutomationSettings
+    // 的 ENTER_THRESHOLD_DB / LEAVE_THRESHOLD_DB 必须一致（core 不依赖 data，
+    // 用注释锚定；UI 时序图阈值线读 AutomationSettings，判定读此处）。
     private const val ENTER_DB = -72
     private const val EXIT_DB = -82
     private const val STRONG_NEAR_RAW_DB = -70

@@ -29,6 +29,7 @@ android {
 dependencies {
     implementation(project(":core"))
     implementation(project(":features:ble"))
+    implementation(project(":data"))
     implementation(project(":service"))
     implementation(project(":designsystem"))
 

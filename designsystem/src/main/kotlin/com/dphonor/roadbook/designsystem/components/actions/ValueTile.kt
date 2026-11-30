@@ -31,12 +31,18 @@ fun ValueTile(
     value: String,
     unit: String? = null,
     stale: Boolean = false,
+    /** 异常态：标签着 warning 色（车门未关等），不只靠文字表达。 */
+    warn: Boolean = false,
     modifier: Modifier = Modifier,
     glass: Boolean = true
 ) {
     val colors = MaterialTheme.colorScheme
     val roadbookColors = RoadbookTheme.colors
-    val labelColor = if (stale) roadbookColors.textSecondary else colors.onSurfaceVariant
+    val labelColor = when {
+        warn -> roadbookColors.warning
+        stale -> roadbookColors.textSecondary
+        else -> colors.onSurfaceVariant
+    }
     val valueColor = if (stale) roadbookColors.textSecondary else colors.onSurface
 
     Surface(

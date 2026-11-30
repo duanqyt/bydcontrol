@@ -1,7 +1,7 @@
 package com.dphonor.roadbook.feature.settings
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,10 +20,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -55,7 +53,6 @@ import com.dphonor.roadbook.designsystem.components.actions.StatusTone
 import com.dphonor.roadbook.designsystem.components.feedback.EmptyState
 import com.dphonor.roadbook.designsystem.components.feedback.ResultRibbon
 import com.dphonor.roadbook.designsystem.components.feedback.ResultRibbonTone
-import com.dphonor.roadbook.designsystem.components.forms.SliderRow
 import com.dphonor.roadbook.designsystem.components.forms.SwitchRow
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import com.dphonor.roadbook.designsystem.theme.RoadbookTypeScale
@@ -63,8 +60,6 @@ import com.dphonor.roadbook.feature.ble.BleLiveController
 import com.dphonor.roadbook.service.BydControlService
 
 private const val INITIAL_HEALTH_MASK = 0b1100
-private const val DEFAULT_LOCK_VERIFY_SECONDS = 5f
-private val LOCK_VERIFY_RANGE = 1f..10f
 
 /** 脱敏诊断：不含 DK/VIN/令牌，只保留可定位问题的状态与最近日志。 */
 private fun buildDiagnostics(
@@ -93,24 +88,36 @@ private fun buildDiagnostics(
 /**
  * B3 settings skeleton with local-only state.
  *
- * Switches, the health check and diagnostics export change on-device state;
- * the "设置 · 本机生效" banner tells the user settings apply on this device.
- * The host page (AppShell) supplies the top bar and window insets; this screen
- * is only the page body and never owns app chrome.
+ * 收敛冲刺整改（P0-2 / P1）：
+ * - 「自动化」整组删除——走近解锁/离开锁车/锁车复核唯一入口在「蓝牙 → 存在感场景」，
+ *   本页只留一行跳转入口（[onGoBle]）。
+ * - 「后台常驻」保留但改名，副标题说明自动化开关位置；开关写 guard prefs 的
+ *   bg_service_enabled（AutomationSettings.BG_SERVICE_KEY），BootReceiver 读同一键。
+ * - 跟随系统主题 / 操作确认：接线到 prefs("ui") 的 follow_system_theme / confirm_actions，
+ *   MainActivity 与 HomeScreen 消费同一键。
+ * - 常驻扫描 / 快速连接：未接入，移入「高级（未接入）」灰显。
+ * - 音效：无实现，已删除。
  */
 @Composable
-fun SettingsScreen(ble: BleLiveController? = null) {
+fun SettingsScreen(
+    ble: BleLiveController? = null,
+    onGoBle: () -> Unit = {},
+) {
     val colors = RoadbookTheme.colors
     val focusManager = LocalFocusManager.current
     val context = LocalContext.current
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val prefs = context.getSharedPreferences("roadbook_ble", android.content.Context.MODE_PRIVATE)
+    val uiPrefs = context.getSharedPreferences("ui", android.content.Context.MODE_PRIVATE)
 
     var query by rememberSaveable { mutableStateOf("") }
     var hint by rememberSaveable { mutableStateOf("") }
     var healthMask by rememberSaveable { mutableIntStateOf(INITIAL_HEALTH_MASK) }
     var background by rememberSaveable {
-        mutableStateOf(prefs.getBoolean("bg_service_enabled", false))
+        mutableStateOf(
+            com.dphonor.roadbook.data.automation.AutomationSettings.prefs(context)
+                .getBoolean(com.dphonor.roadbook.data.automation.AutomationSettings.BG_SERVICE_KEY, false)
+        )
     }
     val bleUi = ble?.ui?.collectAsStateWithLifecycle()?.value
 
@@ -147,14 +154,13 @@ fun SettingsScreen(ble: BleLiveController? = null) {
         healthMask = mask
     }
 
-    var followSystemTheme by rememberSaveable { mutableStateOf(true) }
-    var confirmActions by rememberSaveable { mutableStateOf(true) }
-    var soundEffects by rememberSaveable { mutableStateOf(true) }
-    var approachUnlock by rememberSaveable { mutableStateOf(false) }
-    var leaveLock by rememberSaveable { mutableStateOf(false) }
-    var lockVerifySeconds by rememberSaveable { mutableStateOf(DEFAULT_LOCK_VERIFY_SECONDS) }
-    var alwaysScan by rememberSaveable { mutableStateOf(false) }
-    var fastConnect by rememberSaveable { mutableStateOf(true) }
+    // P1 接线：主题/确认走 prefs("ui")，MainActivity/HomeScreen 消费同一键。
+    var followSystemTheme by rememberSaveable {
+        mutableStateOf(uiPrefs.getBoolean("follow_system_theme", true))
+    }
+    var confirmActions by rememberSaveable {
+        mutableStateOf(uiPrefs.getBoolean("confirm_actions", true))
+    }
 
     val healthTitles = listOf(
         stringResource(R.string.settings_health_bluetooth),
@@ -165,61 +171,61 @@ fun SettingsScreen(ble: BleLiveController? = null) {
 
     val dailyEntries = listOf(
         SettingsEntry.Toggle(
-            title = "后台常驻（走近解锁）",
+            title = stringResource(R.string.settings_daily_background),
+            subtitle = stringResource(R.string.settings_daily_background_subtitle),
             checked = background,
             onCheckedChange = { on ->
                 background = on
-                prefs.edit().putBoolean("bg_service_enabled", on).apply()
+                // 后台常驻只管"保持蓝牙钥匙会话"；自动化开关（含自动拉起服务）
+                // 在蓝牙页存在感场景里写 guard prefs。
+                com.dphonor.roadbook.data.automation.AutomationSettings.prefs(context)
+                    .edit()
+                    .putBoolean(
+                        com.dphonor.roadbook.data.automation.AutomationSettings.BG_SERVICE_KEY,
+                        on,
+                    )
+                    .apply()
                 if (on) BydControlService.start(context) else BydControlService.stop(context)
             }
         ),
         SettingsEntry.Toggle(
             title = stringResource(R.string.settings_daily_theme),
             checked = followSystemTheme,
-            onCheckedChange = { followSystemTheme = it }
+            onCheckedChange = {
+                followSystemTheme = it
+                uiPrefs.edit().putBoolean("follow_system_theme", it).apply()
+            }
         ),
         SettingsEntry.Toggle(
             title = stringResource(R.string.settings_daily_confirm),
             checked = confirmActions,
-            onCheckedChange = { confirmActions = it }
+            onCheckedChange = {
+                confirmActions = it
+                uiPrefs.edit().putBoolean("confirm_actions", it).apply()
+            }
         ),
-        SettingsEntry.Toggle(
-            title = stringResource(R.string.settings_daily_sound),
-            checked = soundEffects,
-            onCheckedChange = { soundEffects = it }
-        )
+        SettingsEntry.Action(
+            title = stringResource(R.string.settings_automation_entry),
+            value = stringResource(R.string.settings_automation_entry_value),
+            onClick = onGoBle,
+        ),
     )
 
-    val automationEntries = listOf(
+    // 高级（未接入）：灰显开关，明确标注，不留在主路径（验收标准 1）。
+    val advancedEntries = listOf(
         SettingsEntry.Toggle(
-            title = stringResource(R.string.settings_automation_approach),
-            checked = approachUnlock,
-            onCheckedChange = { approachUnlock = it }
+            title = stringResource(R.string.settings_advanced_scan),
+            subtitle = stringResource(R.string.settings_advanced_not_wired),
+            checked = false,
+            enabled = false,
+            onCheckedChange = {}
         ),
         SettingsEntry.Toggle(
-            title = stringResource(R.string.settings_automation_leave),
-            checked = leaveLock,
-            onCheckedChange = { leaveLock = it }
-        ),
-        SettingsEntry.Slider(
-            title = stringResource(R.string.settings_automation_lock_verify),
-            value = lockVerifySeconds,
-            range = LOCK_VERIFY_RANGE,
-            unit = stringResource(R.string.settings_automation_lock_verify_unit),
-            onChange = { lockVerifySeconds = it }
-        )
-    )
-
-    val diagnosticsEntries = listOf(
-        SettingsEntry.Toggle(
-            title = stringResource(R.string.settings_diagnostics_scan),
-            checked = alwaysScan,
-            onCheckedChange = { alwaysScan = it }
-        ),
-        SettingsEntry.Toggle(
-            title = stringResource(R.string.settings_diagnostics_fast_connect),
-            checked = fastConnect,
-            onCheckedChange = { fastConnect = it }
+            title = stringResource(R.string.settings_advanced_fast_connect),
+            subtitle = stringResource(R.string.settings_advanced_not_wired),
+            checked = false,
+            enabled = false,
+            onCheckedChange = {}
         ),
         SettingsEntry.Action(
             title = stringResource(R.string.settings_diagnostics_export),
@@ -248,12 +254,10 @@ fun SettingsScreen(ble: BleLiveController? = null) {
     )
 
     val filteredDaily = dailyEntries.filterByQuery(query)
-    val filteredAutomation = automationEntries.filterByQuery(query)
-    val filteredDiagnostics = diagnosticsEntries.filterByQuery(query)
+    val filteredAdvanced = advancedEntries.filterByQuery(query)
     val filteredAbout = aboutEntries.filterByQuery(query)
     val hasMatches = filteredDaily.isNotEmpty() ||
-        filteredAutomation.isNotEmpty() ||
-        filteredDiagnostics.isNotEmpty() ||
+        filteredAdvanced.isNotEmpty() ||
         filteredAbout.isNotEmpty()
 
     Surface(
@@ -341,12 +345,8 @@ fun SettingsScreen(ble: BleLiveController? = null) {
                         entries = filteredDaily
                     )
                     SettingsGroupSection(
-                        title = stringResource(R.string.settings_section_automation),
-                        entries = filteredAutomation
-                    )
-                    SettingsGroupSection(
-                        title = stringResource(R.string.settings_section_diagnostics),
-                        entries = filteredDiagnostics
+                        title = stringResource(R.string.settings_section_advanced),
+                        entries = filteredAdvanced
                     )
                     SettingsGroupSection(
                         title = stringResource(R.string.settings_section_about),
@@ -379,44 +379,38 @@ fun SettingsScreen(ble: BleLiveController? = null) {
     }
 }
 
-/**
- * One searchable row model. Search filters only on [title], so a query never
- * matches helper copy or a value by accident.
- */
-private sealed interface SettingsEntry {
-    val title: String
+    /**
+     * One searchable row model. Search filters only on [title], so a query never
+     * matches helper copy or a value by accident.
+     */
+    private sealed interface SettingsEntry {
+        val title: String
 
-    data class Toggle(
-        override val title: String,
-        val checked: Boolean,
-        val onCheckedChange: (Boolean) -> Unit
-    ) : SettingsEntry
+        data class Toggle(
+            override val title: String,
+            val checked: Boolean,
+            val onCheckedChange: (Boolean) -> Unit,
+            val subtitle: String? = null,
+            val enabled: Boolean = true,
+        ) : SettingsEntry
 
-    data class Slider(
-        override val title: String,
-        val value: Float,
-        val range: ClosedFloatingPointRange<Float>,
-        val unit: String,
-        val onChange: (Float) -> Unit
-    ) : SettingsEntry
+        data class Action(
+            override val title: String,
+            val onClick: () -> Unit,
+            val value: String? = null,
+        ) : SettingsEntry
 
-    data class Action(
-        override val title: String,
-        val onClick: () -> Unit
-    ) : SettingsEntry
-
-    data class ReadOnly(
-        override val title: String,
-        val value: String
-    ) : SettingsEntry
-}
+        data class ReadOnly(
+            override val title: String,
+            val value: String
+        ) : SettingsEntry
+    }
 
 private fun List<SettingsEntry>.filterByQuery(query: String): List<SettingsEntry> {
     val trimmed = query.trim()
     if (trimmed.isEmpty()) return this
     return filter { entry -> entry.title.contains(trimmed, ignoreCase = true) }
 }
-
 @Composable
 private fun HealthCheckCard(
     titles: List<String>,
@@ -542,16 +536,10 @@ private fun SettingsEntryRow(entry: SettingsEntry) {
     when (entry) {
         is SettingsEntry.Toggle -> SwitchRow(
             title = entry.title,
+            subtitle = entry.subtitle,
             checked = entry.checked,
+            enabled = entry.enabled,
             onCheckedChange = entry.onCheckedChange
-        )
-
-        is SettingsEntry.Slider -> SliderRow(
-            title = entry.title,
-            value = entry.value,
-            range = entry.range,
-            unit = entry.unit,
-            onChange = entry.onChange
         )
 
         is SettingsEntry.Action -> SettingsActionRow(entry = entry)
@@ -563,28 +551,30 @@ private fun SettingsEntryRow(entry: SettingsEntry) {
 private fun SettingsActionRow(entry: SettingsEntry.Action) {
     val colors = RoadbookTheme.colors
 
-    Box(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(
-                horizontal = RoadbookTheme.Spacing.lg,
+            .heightIn(min = RoadbookTheme.Size.touchMin)
+            .clickable(onClick = entry.onClick)
+            .padding(                horizontal = RoadbookTheme.Spacing.lg,
                 vertical = RoadbookTheme.Spacing.md
             )
+            .semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        OutlinedButton(
-            onClick = entry.onClick,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = RoadbookTheme.Size.touchMin),
-            shape = MaterialTheme.shapes.small,
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.accent),
-            border = BorderStroke(1.dp, colors.lineStrong),
-            contentPadding = PaddingValues(horizontal = RoadbookTheme.Spacing.lg)
-        ) {
+        Text(
+            text = entry.title,
+            style = RoadbookTypeScale.bodyStrong,
+            color = colors.text,
+            modifier = Modifier.weight(1f)
+        )
+        entry.value?.let {
+            Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.md))
             Text(
-                text = entry.title,
-                style = MaterialTheme.typography.labelLarge,
-                textAlign = TextAlign.Center
+                text = it,
+                style = RoadbookTypeScale.body,
+                color = colors.link,
+                textAlign = TextAlign.End
             )
         }
     }
@@ -630,7 +620,6 @@ private fun SettingsSurface(content: @Composable () -> Unit) {
         shape = MaterialTheme.shapes.medium,
         color = colors.surface,
         contentColor = colors.text,
-        border = BorderStroke(1.dp, colors.line),
         content = content
     )
 }

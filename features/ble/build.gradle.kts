@@ -30,6 +30,7 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":protocol"))
     implementation(project(":designsystem"))
+    implementation(project(":data"))
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

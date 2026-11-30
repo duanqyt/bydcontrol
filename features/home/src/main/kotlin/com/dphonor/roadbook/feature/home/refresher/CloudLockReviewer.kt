@@ -4,6 +4,7 @@ import android.content.Context
 import com.dphonor.roadbook.core.runtime.ActionFeedback
 import com.dphonor.roadbook.core.runtime.LockReview
 import com.dphonor.roadbook.core.state.VehicleStateCache
+import com.dphonor.roadbook.data.automation.AutomationSettings
 import kotlinx.coroutines.delay
 
 /**
@@ -18,11 +19,13 @@ import kotlinx.coroutines.delay
  */
 object CloudLockReviewer {
 
-    /** 首次复核等待窗口。 */
-    private const val FIRST_WINDOW_MS = 15_000L
-
-    /** 二次复核等待窗口（首次失败/未确认后再试一次）。 */
-    private const val SECOND_WINDOW_MS = 20_000L
+    /**
+     * 复核窗口（收敛冲刺 P1-11）：唯一参数 [AutomationSettings.LOCK_VERIFY_WINDOW_MS]
+     * （15s，guard prefs 同源）。首次尝试前等 15s，失败后再等 15s 重试一次；
+     * 旧的 15s/20s 双常量与设置页 1-10s 滑条已删除。
+     */
+    private val FIRST_WINDOW_MS = AutomationSettings.LOCK_VERIFY_WINDOW_MS
+    private val SECOND_WINDOW_MS = AutomationSettings.LOCK_VERIFY_WINDOW_MS
 
     /**
      * 对一次已确认的锁车/解锁动作做复核。

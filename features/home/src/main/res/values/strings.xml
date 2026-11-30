@@ -19,6 +19,8 @@
     <!-- 页面标题区连接状态副标题 -->
     <string name="home_conn_connected">已连接 · 数据已同步</string>
     <string name="home_conn_disconnected">未连接 · 数据未同步</string>
+    <string name="home_conn_connected_unauthorized">已连接 · 车况需授权</string>
+    <string name="home_unauthorized_title">车况需授权</string>
 
     <!-- 通道切换 -->
     <string name="home_channel_ble">蓝牙</string>
@@ -35,10 +37,17 @@
     <string name="home_control_section">车辆控制</string>
     <string name="home_control_edit">编辑</string>
 
-    <!-- hero 底部状态行 -->
-    <string name="home_hero_locked_hint">车辆已锁定 · 空调状态未知</string>
-    <string name="home_hero_unlocked_hint">车辆已解锁 · 空调状态未知</string>
-    <string name="home_hero_lock_unknown_hint">锁车状态未知 · 空调状态未知</string>
+    <!-- hero 底部状态行（v3：真实状态 chips） -->
+    <string name="home_power_off">熄火</string>
+    <string name="home_power_acc">ACC</string>
+    <string name="home_power_on">已上电</string>
+    <string name="home_power_ready">Ready</string>
+
+    <!-- 门窗状态摘要 -->
+    <string name="home_windows_summary_all_closed">车窗全关</string>
+    <string name="home_windows_summary_some_open">车窗未关</string>
+    <string name="home_doors_summary">车门</string>
+    <string name="home_doors_open_count">%1$d 扇车门未关</string>
 
     <!-- 未授权引导卡 -->
     <string name="home_authorize_card_hint">扫码授权，钥匙 30 秒写入本机</string>
@@ -123,6 +132,27 @@
     <string name="home_temperature_value">%1$s℃</string>
 
     <string name="home_condition_section">车况</string>
+    <string name="home_door_fl">左前门</string>
+    <string name="home_door_fr">右前门</string>
+    <string name="home_door_rl">左后门</string>
+    <string name="home_door_rr">右后门</string>
+    <string name="home_door_hood">引擎盖</string>
+    <string name="home_window_fl">左前窗</string>
+    <string name="home_window_fr">右前窗</string>
+    <string name="home_window_rl">左后窗</string>
+    <string name="home_window_rr">右后窗</string>
+    <string name="home_window_sunroof">天窗</string>
+    <string name="home_trunk_label">后备箱</string>
+    <string name="home_state_open">开</string>
+    <string name="home_state_closed">关</string>
+    <string name="home_gear_label">挡位</string>
+    <string name="home_gear_p">P</string>
+    <string name="home_gear_r">R</string>
+    <string name="home_gear_n">N</string>
+    <string name="home_gear_d">D</string>
+    <string name="home_speed_label">车速</string>
+    <string name="home_unit_kmh">km/h</string>
+    <string name="home_charge_status_label">充电</string>
     <string name="home_tire_front_left">左前胎压</string>
     <string name="home_tire_front_right">右前胎压</string>
     <string name="home_tire_rear_left">左后胎压</string>

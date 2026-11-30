@@ -4,15 +4,11 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -25,7 +21,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -41,7 +36,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,47 +44,33 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawOutline
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import com.dphonor.roadbook.R
 import com.dphonor.roadbook.core.runtime.LockReview
+import com.dphonor.roadbook.data.automation.AutomationSettings
 import com.dphonor.roadbook.designsystem.components.actions.RoadbookIcon
-import com.dphonor.roadbook.designsystem.components.glass.liquidGlass
-import com.dphonor.roadbook.designsystem.theme.GlassThickness
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import com.dphonor.roadbook.feature.account.AccountScreen
 import com.dphonor.roadbook.feature.account.KeyProvisioningController
 import com.dphonor.roadbook.feature.ble.BleControllerProvider
-import com.dphonor.roadbook.feature.ble.BleLiveController
 import com.dphonor.roadbook.feature.ble.BleScreen
 import com.dphonor.roadbook.feature.home.HomeScreen
 import com.dphonor.roadbook.feature.home.refresher.CloudLockReviewer
 import com.dphonor.roadbook.feature.settings.SettingsScreen
 import com.dphonor.roadbook.feature.trips.TripsScreen
 import com.dphonor.roadbook.runtime.AppRuntime
+import com.dphonor.roadbook.service.BydControlService
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 /** 悬浮底栏左右外边距（参考商店风格：不贴边悬浮胶囊）。 */
 private val FloatingBarInset = 16.dp
@@ -163,6 +144,17 @@ fun AppShell(
     val bleController = BleControllerProvider.get(appContext)
     val keyProvisioner = remember { KeyProvisioningController(appContext) }
     val shellScope = rememberCoroutineScope()
+
+    // P0-3「开关 = 生效」：自动化开关变化时按 shouldRunService 拉起服务
+    // （全关时服务侧自停；ble/settings 模块不依赖 service，启停在 app 层做）。
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        AutomationSettings.changes.collect {
+            val sw = AutomationSettings.readSwitches(appContext)
+            if (AutomationSettings.shouldRunService(sw)) {
+                BydControlService.start(appContext)
+            }
+        }
+    }
 
     BackHandler(enabled = settingsOpen) {
         settingsOpen = false
@@ -265,7 +257,13 @@ fun AppShell(
                     }
                 }
                 if (settingsOpen) {
-                    SettingsScreen(ble = bleController)
+                    SettingsScreen(
+                        ble = bleController,
+                        onGoBle = {
+                            settingsOpen = false
+                            selectedTab = AppTab.BLE
+                        },
+                    )
                 }
             }
         }
@@ -273,15 +271,14 @@ fun AppShell(
 }
 
 /**
- * 商店风格悬浮玻璃底栏 + 按住拖动选择。
+ * 底部导航栏（v3 重设计）：干净的悬浮白胶囊。
  *
- * 交互还原（录屏分析 + Liquid Glass 光学模型）：
- * 1. 按住任意 tab 后水平拖动：玻璃液滴跟随手指 x 坐标（clamp 在栏内），
- *    材质 = GlassTokens.Regular（半透明填充 + 顶部高光渐变 + 左上 rim-light 弧 + 双层描边）。
- * 2. 途经图标：仅淡色背景亮起，图标/文字不变色。
- * 3. 拖动目标位（手指当前所指 tab）：图标/文字提前变蓝 + 胶囊底（预选中态）。
- * 4. 松手：提交选中，液滴淡出；页面交叉淡入到新 tab。
- * 5. 单击（无拖动）等价于直接选中。
+ * 设计决定（2026-11 UI 大改，审计反馈「形成按钮丑爆了」）：
+ * - **去掉玻璃液滴拖选**：旧版拖动时一个 44dp「玻璃液滴」跟随手指 + 弹簧物理，
+ *   视觉上像 UI bug 而不是功能（液滴盖住图标、高光描边和底栏描边互相打架）。
+ * - 底栏本体：纯白胶囊（surface）、柔和阴影、无描边无高光渐变。
+ * - 选中态：图标变品牌蓝 + 蓝色小圆点指示；未选中灰。文字 labelMedium。
+ * - 按住拖动切换 tab 的手势保留（无液滴，仅高亮跟随手指）。
  */
 @Composable
 private fun StoreBottomBar(
@@ -291,17 +288,11 @@ private fun StoreBottomBar(
     val colors = RoadbookTheme.colors
     val cs = MaterialTheme.colorScheme
 
-    // 拖动状态：barPx = 胶囊条像素宽；dragX = 手指相对胶囊条左缘的 x（px），null = 未拖动。
-    var barWidthPx by remember { mutableStateOf(0) }
-    var dragX by remember { mutableStateOf<Float?>(null) }
+    var barWidthPx by remember { mutableIntStateOf(0) }
+    var dragIndex by remember { mutableStateOf<Int?>(null) }
 
     val tabs = AppTab.entries
-    val tabWidthPx = if (barWidthPx > 0) barWidthPx.toFloat() / tabs.size else 0f
-    val dragIndex: Int? = dragX?.let { x ->
-        if (tabWidthPx > 0f) ((x / tabWidthPx).toInt()).coerceIn(0, tabs.size - 1) else null
-    }
-    // 预选中目标：拖动中 = 手指所在 tab；静止 = 当前选中。
-    val highlightTab = dragIndex ?: selectedTab
+    val highlightTab = dragIndex?.let { tabs[it] } ?: selectedTab
 
     Column(
         modifier = Modifier
@@ -314,131 +305,51 @@ private fun StoreBottomBar(
                 .fillMaxWidth()
                 .height(FloatingBarHeight)
                 .onSizeChanged { barWidthPx = it.width }
-                // 玻璃底栏：阴影（浮起）+ 材质 + 顶边高光描边（玻璃最关键的一条亮边）。
                 .shadow(
-                    elevation = 16.dp,
+                    elevation = 14.dp,
                     shape = RoundedCornerShape(RoadbookTheme.Radius.bar),
-                    ambientColor = Color(0x14000000),
-                    spotColor = Color(0x22000000)
-                )
-                .liquidGlass(
-                    thickness = GlassThickness.Thick,
-                    shape = RoundedCornerShape(RoadbookTheme.Radius.bar)
-                )
-                .drawBehind {
-                    // 顶边 1.5px 高光描边 + 全周发丝分隔线：玻璃厚度与悬浮轮廓的关键。
-                    val radius = RoadbookTheme.Radius.bar.toPx()
-                    val outline = RoundedCornerShape(radius)
-                        .createOutline(size, layoutDirection, this)
-                    drawOutline(outline, Color(0x2E000000), style = Stroke(width = 1f))
-                    val topHighlight = Brush.horizontalGradient(
-                        colors = listOf(
-                            Color(0x00FFFFFF),
-                            Color(0xB8FFFFFF),
-                            Color(0x00FFFFFF)
-                        )
-                    )
-                    drawRoundRect(
-                        brush = topHighlight,
-                        topLeft = Offset(0f, 0f),
-                        size = Size(size.width, 1.5f),
-                        cornerRadius = CornerRadius(radius, radius)
-                    )
-                }
-                .pointerInput(tabs.size) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { offset ->
-                            dragX = offset.x.coerceIn(0f, size.width.toFloat())
-                        },
-                        onDragEnd = {
-                            dragIndex?.let { idx -> onSelect(tabs[idx]) }
-                            dragX = null
-                        },
-                        onDragCancel = { dragX = null },
-                        onHorizontalDrag = { change, _ ->
-                            change.consume()
-                            dragX = change.position.x.coerceIn(0f, size.width.toFloat())
-                        }
-                    )
-                },
+                    ambientColor = Color(0x12000000),
+                    spotColor = Color(0x1F000000)
+                ),
             shape = RoundedCornerShape(RoadbookTheme.Radius.bar),
-            color = Color.Transparent,
+            color = cs.surface,
             contentColor = cs.onSurface
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                // Tab 行：图标 + 文字，选中/预选中 = 蓝 + 胶囊底。
-                Row {
-                    tabs.forEach { tab ->
-                        val isHighlighted = tab == highlightTab
-                        val isSelected = tab == selectedTab
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            StoreTabItem(
-                                tab = tab,
-                                highlighted = isHighlighted,
-                                selected = isSelected,
-                                onClick = { onSelect(tab) },
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(tabs.size) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { offset ->
+                                val tabWidth = size.width.toFloat() / tabs.size
+                                dragIndex = (offset.x / tabWidth).toInt()
+                                    .coerceIn(0, tabs.size - 1)
+                            },
+                            onDragEnd = {
+                                dragIndex?.let { idx -> onSelect(tabs[idx]) }
+                                dragIndex = null
+                            },
+                            onDragCancel = { dragIndex = null },
+                            onHorizontalDrag = { change, _ ->
+                                change.consume()
+                                val tabWidth = size.width.toFloat() / tabs.size
+                                dragIndex = (change.position.x / tabWidth).toInt()
+                                    .coerceIn(0, tabs.size - 1)
+                            }
+                        )
                     }
-                }
-
-                // 拖动中的玻璃液滴：弹簧跟随手指（damping 0.8 / stiffness 900，
-                // 液体的「追手感」——快速拖动时液滴轻微滞后再追上，松手弹性归位）。
-                // 真玻璃规格：玻璃填充 + 镜面高光描边（上下亮/左右暗方向性）+ 外发光淡投影，
-                // 与 home indicator（纯深灰实心）拉开材质差异。
-                val bubbleX = dragX
-                val bubbleTarget = bubbleX ?: -1f
-                val springX by animateFloatAsState(
-                    targetValue = bubbleTarget,
-                    animationSpec = spring(
-                        dampingRatio = 0.8f,
-                        stiffness = 900f
-                    ),
-                    label = "bubbleSpring"
-                )
-                if (bubbleX != null) {
-                    Box(
+            ) {
+                tabs.forEach { tab ->
+                    val isHighlighted = tab == highlightTab
+                    val isSelected = tab == selectedTab
+                    StoreTabItem(
+                        tab = tab,
+                        highlighted = isHighlighted,
+                        selected = isSelected,
+                        onClick = { onSelect(tab) },
                         modifier = Modifier
-                            .offset {
-                                IntOffset(
-                                    x = (springX - DragBubbleSize.toPx() / 2).roundToInt(),
-                                    y = ((FloatingBarHeight - DragBubbleSize) / 2).roundToPx()
-                                )
-                            }
-                            .size(DragBubbleSize)
-                            .shadow(
-                                elevation = 8.dp,
-                                shape = CircleShape,
-                                ambientColor = Color(0x1A000000),
-                                spotColor = Color(0x22000000)
-                            )
-                            .liquidGlass(
-                                thickness = GlassThickness.Regular,
-                                shape = CircleShape
-                            )
-                            .drawBehind {
-                                // 液滴专属方向性描边：顶缘高亮（受光）、底缘暗（背光），
-                                // 左右过渡，玻璃厚度感的核心。
-                                drawCircle(
-                                    brush = Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color(0xCCFFFFFF),  // 顶缘高光 80%
-                                            Color(0x33FFFFFF),  // 中段淡
-                                            Color(0x1A000000)   // 底缘暗 10%
-                                        ),
-                                        startY = 0f,
-                                        endY = size.height
-                                    ),
-                                    radius = size.minDimension / 2f,
-                                    style = Stroke(width = 2.dp.toPx())
-                                )
-                            }
+                            .weight(1f)
+                            .fillMaxSize()
                     )
                 }
             }
@@ -446,7 +357,7 @@ private fun StoreBottomBar(
     }
 }
 
-/** 单个 tab 项：图标 + 文字；highlighted = 拖动目标位预选中态。 */
+/** 单个 tab 项：图标 + 文字；selected = 蓝色 + 底部小圆点。 */
 @Composable
 private fun StoreTabItem(
     tab: AppTab,
@@ -456,7 +367,7 @@ private fun StoreTabItem(
     modifier: Modifier = Modifier
 ) {
     val colors = RoadbookTheme.colors
-    val tint = if (highlighted) colors.accent else colors.textSecondary
+    val tint = if (selected || highlighted) colors.accent else colors.textSecondary
     Box(
         modifier = modifier
             .clickableNoRipple(onClick),
@@ -466,24 +377,27 @@ private fun StoreTabItem(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Surface(
-                shape = RoundedCornerShape(RoadbookTheme.Radius.md),
-                color = if (highlighted) colors.accentSoft else Color.Transparent
-            ) {
-                Icon(
-                    painter = painterResource(tab.iconRes),
-                    contentDescription = stringResource(tab.shortLabelRes),
-                    modifier = Modifier
-                        .padding(horizontal = RoadbookTheme.Spacing.lg, vertical = RoadbookTheme.Spacing.xs)
-                        .size(RoadbookTheme.Size.iconLg)
-                        .clearAndSetSemantics {},
-                    tint = tint
-                )
-            }
+            Icon(
+                painter = painterResource(tab.iconRes),
+                contentDescription = stringResource(tab.shortLabelRes),
+                modifier = Modifier
+                    .size(RoadbookTheme.Size.iconLg)
+                    .clearAndSetSemantics {},
+                tint = tint
+            )
             Text(
                 text = stringResource(tab.titleRes),
                 style = MaterialTheme.typography.labelMedium,
                 color = tint
+            )
+            // 选中指示：品牌蓝小圆点（4dp），比胶囊底更轻。
+            Box(
+                modifier = Modifier
+                    .size(4.dp)
+                    .background(
+                        color = if (selected) colors.accent else Color.Transparent,
+                        shape = CircleShape
+                    )
             )
         }
     }

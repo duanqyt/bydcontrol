@@ -1,6 +1,5 @@
 package com.dphonor.roadbook.designsystem.components.actions
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,23 +14,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.font.FontWeight
 import com.dphonor.roadbook.designsystem.modifiers.pressable
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 
 /**
- * 过滤 chips 行，对齐 qinl 操作日志的「全部 / 蓝牙 / 云端 / 未执行」。
+ * 过滤 chips 行（v3 重设计）：无边框的「文字分段条」。
  *
- * 规格：
- * - 选中态：白底 + iOS 蓝描边 1.5dp + 蓝字。
- * - 未选态：灰底（chipSoft）+ 灰字。
- * - 禁用态：灰底灰字，不响应点击。
- * - 每项为 48dp 最小触摸目标的胶囊；整行可水平换行。
- *
- * @property options 选项文案列表。
- * @property selected 当前选中项；null 表示无选中。
- * @property onSelect 选中回调。
- * @property enabled 是否整体可用；false 全部禁用。
+ * 设计决定（2026-11 UI 大改）：旧版选中项用 1.5dp 蓝描边胶囊，未选项还有 1dp 灰描边，
+ * 一排圈圈读感零碎（审计反馈：操作日志按钮边框太丑）。新版全部无边框：
+ * - 未选中：透明底灰字（卡片上的安静文字）。
+ * - 选中：白底 + 加粗正文色文字 + 极淡阴影意（不用描边）。
+ * 颜色语义：过滤是状态选择，不上品牌色。
  */
 @Composable
 fun FilterChipRow(
@@ -42,7 +36,6 @@ fun FilterChipRow(
     modifier: Modifier = Modifier
 ) {
     val roadbookColors = RoadbookTheme.colors
-    val cs = MaterialTheme.colorScheme
 
     Column(
         modifier = modifier,
@@ -50,25 +43,19 @@ fun FilterChipRow(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
+            horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.xs)
         ) {
             options.forEach { option ->
                 val isSelected = option == selected
-                // 选中：白底蓝描边蓝字；未选/禁用：灰底灰字。
                 val containerColor: Color = when {
                     !enabled -> roadbookColors.chipSoft
-                    isSelected -> cs.surface
-                    else -> roadbookColors.chipSoft
+                    isSelected -> roadbookColors.surface
+                    else -> Color.Transparent
                 }
                 val contentColor: Color = when {
                     !enabled -> roadbookColors.disabled
-                    isSelected -> roadbookColors.link
+                    isSelected -> roadbookColors.text
                     else -> roadbookColors.textSecondary
-                }
-                val border = when {
-                    !enabled -> null
-                    isSelected -> BorderStroke(1.5.dp, roadbookColors.link)
-                    else -> BorderStroke(1.dp, roadbookColors.line)
                 }
 
                 Surface(
@@ -77,7 +64,6 @@ fun FilterChipRow(
                     shape = RoundedCornerShape(RoadbookTheme.Radius.pill),
                     color = containerColor,
                     contentColor = contentColor,
-                    border = border,
                     modifier = Modifier
                         .heightIn(min = RoadbookTheme.Size.touchMin)
                         .pressable(
@@ -96,7 +82,9 @@ fun FilterChipRow(
                     ) {
                         Text(
                             text = option,
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                            ),
                             color = contentColor
                         )
                     }

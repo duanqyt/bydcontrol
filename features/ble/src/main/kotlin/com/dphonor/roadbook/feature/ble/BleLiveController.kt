@@ -11,6 +11,7 @@ import com.dphonor.roadbook.core.protocol.BleState
 import com.dphonor.roadbook.core.protocol.ConnectReason
 import com.dphonor.roadbook.protocol.real.LegacyBleCoordinator
 import com.dphonor.roadbook.protocol.real.StatusSubscriber
+import com.dphonor.roadbook.data.automation.AutomationSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,18 +28,37 @@ import java.util.Locale
 
 enum class BleMode { DEMO, REAL }
 
-/** 存在感自动化参数；默认全关，只有用户显式打开才生效。 */
+/**
+ * 存在感自动化状态（收敛冲刺后为只读展示口径）。
+ *
+ * 开关的唯一事实源在 prefs("guard")（[AutomationSettings]），由蓝牙页 UI 写入；
+ * 判定只由 BydControlService 的 GuardEngine 跑。本控制器只聚合一份只读快照，
+ * 供 BLE 页展示开关状态与阈值线。
+ */
 data class BleAutomation(
     val approachUnlock: Boolean = false,
     val leaveLock: Boolean = false,
     val cloudOnly: Boolean = false,
     val cloudFallback: Boolean = false,
-    val enterThreshold: Int = -65,
-    val leaveThreshold: Int = -80,
+    val enterThreshold: Int = AutomationSettings.ENTER_THRESHOLD_DB,
+    val leaveThreshold: Int = AutomationSettings.LEAVE_THRESHOLD_DB,
     val pausedUntil: Long = 0L,
 )
 
 data class BleLogEntry(val at: String, val text: String, val error: Boolean = false)
+
+/** 单个 RSSI 采样：信号值 + 采样时刻（毫秒），供时序图绘制时间轴。 */
+data class RssiSample(val rssi: Int, val at: Long)
+
+/** 控制事件种类：用于时序图上的竖线标记。 */
+enum class ControlEventKind { LOCK, UNLOCK, OTHER }
+
+/** 一次控制动作回执事件：时序图上的标记线（解锁/锁车控制线）。 */
+data class ControlEvent(
+    val at: Long,
+    val label: String,
+    val kind: ControlEventKind,
+)
 
 data class BleLiveUi(
     val mode: BleMode = BleMode.DEMO,
@@ -63,6 +83,7 @@ data class BleLiveUi(
  */
 class BleLiveController(context: Context) {
 
+    private val appContext: Context = context.applicationContext
     private val coordinator = LegacyBleCoordinator(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val prefs = context.getSharedPreferences(
@@ -96,19 +117,20 @@ class BleLiveController(context: Context) {
     private val _keyNumber = MutableStateFlow(coordinator.keyNumber)
     private val _boundMac = MutableStateFlow(coordinator.boundMac)
 
-    private val _automation = MutableStateFlow(
-        BleAutomation(
-            approachUnlock = prefs.getBoolean(AUTO_APPROACH, false),
-            leaveLock = prefs.getBoolean(AUTO_LEAVE, false),
-            enterThreshold = prefs.getInt(AUTO_ENTER, -65),
-            leaveThreshold = prefs.getInt(AUTO_LEAVE_RSSI, -80),
-        )
-    )
+    private val _automation = MutableStateFlow(BleAutomation())
     val automation: StateFlow<BleAutomation> = _automation.asStateFlow()
 
     private val _rssiHistory = MutableStateFlow<List<Int>>(emptyList())
     /** 最近 60 个 RSSI 采样，供蓝牙页波形使用。 */
     val rssiHistory: StateFlow<List<Int>> = _rssiHistory.asStateFlow()
+
+    /** 带时间戳的 RSSI 采样（最近 120 个），供时序图坐标轴绘制。 */
+    private val _rssiTimeline = MutableStateFlow<List<RssiSample>>(emptyList())
+    val rssiTimeline: StateFlow<List<RssiSample>> = _rssiTimeline.asStateFlow()
+
+    /** 控制事件标记（解锁/锁车/其他指令确认时刻），叠加在时序图上。 */
+    private val _controlEvents = MutableStateFlow<List<ControlEvent>>(emptyList())
+    val controlEvents: StateFlow<List<ControlEvent>> = _controlEvents.asStateFlow()
 
     /** 已绑定的车机 MAC；空串表示尚未绑定。 */
     val boundMac: StateFlow<String> = _boundMac
@@ -142,10 +164,27 @@ class BleLiveController(context: Context) {
 
     init {
         scope.launch { presenceLoop() }
+        // 自动化开关只读同步：唯一事实源在 AutomationSettings（guard prefs），
+        // UI 写入后经 changes 广播回流到这里，BLE 页展示与阈值线同源刷新。
+        scope.launch {
+            AutomationSettings.switches.collect { s ->
+                val ctx = appContext
+                _automation.value = BleAutomation(
+                    approachUnlock = s.autoUnlock,
+                    leaveLock = s.autoLock,
+                    enterThreshold = AutomationSettings.ENTER_THRESHOLD_DB,
+                    leaveThreshold = AutomationSettings.LEAVE_THRESHOLD_DB,
+                    pausedUntil = AutomationSettings.pausedUntil(ctx),
+                )
+            }
+        }
         scope.launch {
             coordinator.rssi.collect { value ->
                 if (value != Int.MIN_VALUE) {
                     _rssiHistory.value = (_rssiHistory.value + value).takeLast(RSSI_HISTORY)
+                    val now = System.currentTimeMillis()
+                    _rssiTimeline.value = (_rssiTimeline.value + RssiSample(value, now))
+                        .takeLast(RSSI_TIMELINE)
                 }
             }
         }
@@ -160,96 +199,53 @@ class BleLiveController(context: Context) {
         statusSubscriber.start()
     }
 
-    /** 临时下车：暂停自动解锁/锁车 30 分钟，手动控制不受影响。 */
+    /** 临时下车：暂停自动解锁/锁车 30 分钟，手动控制不受影响。持久化到 guard prefs。 */
     fun pauseAutomation(minutes: Int = 30) {
-        val until = System.currentTimeMillis() + minutes * 60_000L
-        _automation.value = _automation.value.copy(pausedUntil = until)
-        log("自动化已暂停 $minutes 分钟")
+        AutomationSettings.pauseAutomation(appContext, minutes)
+        log("临时下车：自动动作暂停 $minutes 分钟（手动控制不受影响）")
     }
 
     fun resumeAutomation() {
-        _automation.value = _automation.value.copy(pausedUntil = 0L)
+        AutomationSettings.resumeAutomation(appContext)
         log("自动化已恢复")
     }
 
-    fun updateAutomation(transform: (BleAutomation) -> BleAutomation) {
-        val next = transform(_automation.value)
-        _automation.value = next
-        prefs.edit()
-            .putBoolean(AUTO_APPROACH, next.approachUnlock)
-            .putBoolean(AUTO_LEAVE, next.leaveLock)
-            .putInt(AUTO_ENTER, next.enterThreshold)
-            .putInt(AUTO_LEAVE_RSSI, next.leaveThreshold)
-            .apply()
-        log(
-            "自动化：走近${if (next.approachUnlock) "开" else "关"} / " +
-                "离开${if (next.leaveLock) "开" else "关"} " +
-                "(${next.enterThreshold}/${next.leaveThreshold} dBm)"
-        )
-    }
-
     /**
-     * 前台存在感自动化：连接就绪后按 RSSI 回差判定近/远场。
-     * 连续 3 个采样（约 2.4s）才切换，成功后 20s 冷却，避免边界抖动。
-     * 只在 App 存活时运行；后台常驻在后续服务化里补。
+     * 存在感近/远场状态展示（收敛冲刺后不再自动发帧）。
+     *
+     * 自动解锁/锁车判定唯一由 BydControlService 的 GuardEngine 驱动（500ms tick）；
+     * 这里只产出「进入/离开近场」日志，供 BLE 页与操作日志观察信号与判定节奏。
      */
     private suspend fun presenceLoop() {
         var inside: Boolean? = null
         var above = 0
         var below = 0
-        var lastUnlock = 0L
-        var lastLock = 0L
 
-        combine(coordinator.state, coordinator.rssi, _automation) { state, rssi, cfg ->
-            Triple(state, rssi, cfg)
-        }.collect { (state, rssi, cfg) ->
+        combine(coordinator.state, coordinator.rssi) { state, rssi ->
+            state to rssi
+        }.collect { (state, rssi) ->
             if (state !is BleState.Ready || rssi == Int.MIN_VALUE) {
                 above = 0
                 below = 0
                 return@collect
             }
-            if (rssi >= cfg.enterThreshold) {
+            if (rssi >= AutomationSettings.ENTER_THRESHOLD_DB) {
                 above += 1
                 below = 0
-            } else if (rssi <= cfg.leaveThreshold) {
+            } else if (rssi <= AutomationSettings.LEAVE_THRESHOLD_DB) {
                 below += 1
                 above = 0
             } else {
                 above = 0
                 below = 0
             }
-
-            val now = System.currentTimeMillis()
-            if (now < cfg.pausedUntil) {
-                return@collect
+            if (above >= SAMPLES_TO_SWITCH && inside != true) {
+                inside = true
+                log("进入近场（$rssi dBm）")
             }
-            if (above >= SAMPLES_TO_SWITCH) {
-                if (inside != true) {
-                    inside = true
-                    log("进入近场（$rssi dBm）")
-                }
-                val locked = VehicleStateCache.state.value.locked.value
-                if (cfg.approachUnlock && locked == true && now - lastUnlock > AUTO_COOLDOWN_MS) {
-                    lastUnlock = now
-                    log("自动化：走近解锁")
-                    run(ActionId.UNLOCK, "走近解锁") { result ->
-                        if (result is CommandResult.Confirmed) VehicleStateCache.setLocked(false)
-                    }
-                }
-            }
-            if (below >= SAMPLES_TO_SWITCH) {
-                if (inside != false) {
-                    inside = false
-                    log("离开近场（$rssi dBm）")
-                }
-                val locked = VehicleStateCache.state.value.locked.value
-                if (cfg.leaveLock && locked == false && now - lastLock > AUTO_COOLDOWN_MS) {
-                    lastLock = now
-                    log("自动化：离开锁车")
-                    run(ActionId.LOCK, "离开锁车") { result ->
-                        if (result is CommandResult.Confirmed) VehicleStateCache.setLocked(true)
-                    }
-                }
+            if (below >= SAMPLES_TO_SWITCH && inside != false) {
+                inside = false
+                log("离开近场（$rssi dBm）")
             }
         }
     }
@@ -349,13 +345,26 @@ class BleLiveController(context: Context) {
                     "$label 失败：${result.error.userMessage}", error = true,
                 )
             }
+            // 指令回执时刻记为控制事件，供蓝牙页时序图叠加标记线。
+            val kind = when (action) {
+                ActionId.LOCK -> ControlEventKind.LOCK
+                ActionId.UNLOCK -> ControlEventKind.UNLOCK
+                else -> ControlEventKind.OTHER
+            }
+            _controlEvents.value = (
+                _controlEvents.value + ControlEvent(
+                    at = System.currentTimeMillis(),
+                    label = label,
+                    kind = kind,
+                )
+                ).takeLast(CONTROL_EVENT_LIMIT)
             _busyAction.value = null
             onResult?.invoke(result)
         }
     }
 
     /**
-     * 锁车链：锁车 → 800ms → 关窗；任一步失败都会记录并保留已完成项。
+     * 锁车链：锁车 → 800ms → 关窗（实际行为，与文案一致；不含熄火）。
      *
      * @param onLockConfirmed 锁车 Confirmed 后触发，传入动作下发时刻（毫秒），
      *   供调用方（HomeScreen）做云端锁车复核；传 null 时跳过复核。
@@ -421,13 +430,12 @@ class BleLiveController(context: Context) {
     companion object {
         private const val LOG_LIMIT = 40
         private const val KEY_MODE = "control_mode"
-        private const val AUTO_APPROACH = "auto_approach_unlock"
-        private const val AUTO_LEAVE = "auto_leave_lock"
-        private const val AUTO_ENTER = "auto_enter_rssi"
-        private const val AUTO_LEAVE_RSSI = "auto_leave_rssi"
         private const val SAMPLES_TO_SWITCH = 3
-        private const val AUTO_COOLDOWN_MS = 20_000L
         private const val RSSI_HISTORY = 60
+        /** 时序图保留最近 120 个采样（约 5 分钟 @2.4s 间隔）。 */
+        private const val RSSI_TIMELINE = 120
+        /** 时序图保留最近 20 个控制事件标记。 */
+        private const val CONTROL_EVENT_LIMIT = 20
         private val TIME = SimpleDateFormat("HH:mm:ss", Locale.CHINA)
     }
 }

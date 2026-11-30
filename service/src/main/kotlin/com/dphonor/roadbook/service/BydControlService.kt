@@ -16,6 +16,7 @@ import com.dphonor.roadbook.core.runtime.GuardEngine
 import com.dphonor.roadbook.core.runtime.KeyValueStore
 import com.dphonor.roadbook.core.runtime.presence.RssiBus
 import com.dphonor.roadbook.core.protocol.BleState
+import com.dphonor.roadbook.data.automation.AutomationSettings
 import com.dphonor.roadbook.data.repository.DefaultVehicleRepository
 import com.dphonor.roadbook.feature.ble.BleControllerProvider
 import com.dphonor.roadbook.feature.ble.BleLiveController
@@ -45,11 +46,10 @@ import kotlinx.coroutines.withContext
  * 生命周期：START_STICKY + [GuardWatchdogJobService.schedule] 15min 看门狗接入。
  * widget 的 6 个动作分发（UNLOCK/LOCK/FLASH/FIND/TRUNK/AC）原样保留。
  *
- * 已知重复（KDoc 标注，接线冲刺统一处理）：
- *  features/ble 的 [BleLiveController.presenceLoop] 是 UI 侧的自动化循环，与本服务守护
- *  并存。两者当前都读同一份 RSSI/车况、各自跑判定。阶段 3 前不做合并——本服务自动化
- *  默认 OFF，不改变用户可见行为；接线冲刺时建议以本服务 GuardEngine 为唯一守护判定源，
- *  BleLiveController.presenceLoop 收敛为纯 UI 展示/手动触发，避免双循环抢动作。
+ * 已知重复（收敛冲刺处理）：features/ble 的 BleLiveController.presenceLoop 曾是
+ * 第二套自动化循环；现已收敛为近/远场状态展示，不再自动发帧。
+ * 自动化判定唯一由本服务 GuardEngine 驱动，开关唯一事实源为 AutomationSettings
+ * （prefs("guard")），UI 打开开关即拉起本服务（开关 = 生效）。
  */
 class BydControlService : Service() {
 
@@ -57,6 +57,8 @@ class BydControlService : Service() {
     private var observeJob: Job? = null
     private var tickJob: Job? = null
     private lateinit var controller: BleLiveController
+    /** 上次「开关全关自检」时刻（避免每 tick 读 prefs）。 */
+    private var lastAutoOffCheck = 0L
 
     /** 守护引擎：纯逻辑判定（阈值/滞回照 qinl，自动化默认 OFF）。 */
     private lateinit var guardEngine: GuardEngine
@@ -158,8 +160,39 @@ class BydControlService : Service() {
                     continue
                 }
                 lastTick = tick
+                // 波形面板（官方版 BLE3 对齐）：判定文案 + 连接状态同步给 RssiBus，
+                // 蓝牙页三栏状态条直接消费。
+                RssiBus.setJudgment(
+                    when (tick.decision) {
+                        GuardEngine.Decision.UNLOCK -> "解锁"
+                        GuardEngine.Decision.LOCK -> "锁车"
+                        GuardEngine.Decision.LOCK_RECHECK -> "复核"
+                        GuardEngine.Decision.LOCK_CLOSE_WINDOWS -> "锁车+关窗"
+                        GuardEngine.Decision.LOCK_FLAMEOUT -> "锁车+熄火"
+                        GuardEngine.Decision.PAUSED -> "暂停"
+                        else -> tick.judgment.ifBlank { "--" }
+                    }
+                )
+                RssiBus.lastConnState = when (controller.ui.value.connection) {
+                    is BleState.Ready -> "已直连"
+                    is BleState.Connecting, is BleState.Scanning, is BleState.Authenticating -> "连接中"
+                    is BleState.Degraded -> "连接异常"
+                    else -> "未运行"
+                }
                 // 阶段 3：按决策执行对应自动化链（开关关闭时决策恒为 NONE/PAUSED，不会触发）。
                 dispatchDecision(tick, snapshot, now, rssi)
+                // 「开关 = 生效」自检（收敛冲刺 P0-3）：自动化开关全关且用户未显式开
+                // 后台常驻 → 服务自停，不留无职责前台通知。
+                if (now - lastAutoOffCheck > AUTO_OFF_CHECK_MS) {
+                    lastAutoOffCheck = now
+                    val sw = guardEngine.switches()
+                    val bgKeep = AutomationSettings.prefs(this@BydControlService)
+                        .getBoolean(AutomationSettings.BG_SERVICE_KEY, false)
+                    if (!AutomationSettings.shouldRunService(sw) && !bgKeep) {
+                        stopSelf()
+                        return@launch
+                    }
+                }
             }
         }
     }
@@ -218,10 +251,10 @@ class BydControlService : Service() {
         }
     }
 
-    /** 装配守护引擎的传感器/环境输入（阶段 2：车况/充电/连接/暂停已接线，运动/距离待阶段 3）。 */
+    /** 装配守护引擎的传感器/环境输入（暂停状态从 AutomationSettings 持久化读，进程重启不丢）。 */
     private fun readEnv(snapshot: com.dphonor.roadbook.core.model.VehicleSnapshot, now: Long): GuardEngine.Env {
         val ui = controller.ui.value
-        val pausedUntil = controller.automation.value.pausedUntil
+        val pausedUntil = AutomationSettings.pausedUntil(this)
         return GuardEngine.Env(
             motionEvent = false,
             proximityCovered = false,
@@ -334,6 +367,8 @@ class BydControlService : Service() {
         private const val CLOUD_REFRESH_MS = 10_000L
         /** 同一自动化链动作冷却，防每 tick 重复触发。 */
         private const val ACTION_COOLDOWN_MS = 20_000L
+        /** 开关全关自检节流（服务自停检查每 5s 一次）。 */
+        private const val AUTO_OFF_CHECK_MS = 5_000L
 
         fun start(context: Context) {
             val intent = Intent(context, BydControlService::class.java)
