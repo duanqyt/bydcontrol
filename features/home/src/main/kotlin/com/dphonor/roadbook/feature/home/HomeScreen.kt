@@ -78,11 +78,9 @@ import com.dphonor.roadbook.designsystem.components.feedback.ResultRibbon
 import com.dphonor.roadbook.designsystem.components.feedback.ResultRibbonTone
 import com.dphonor.roadbook.designsystem.components.forms.SwitchRow
 import com.dphonor.roadbook.designsystem.components.forms.SegmentedControl
-import com.dphonor.roadbook.designsystem.components.glass.liquidGlass
 import com.dphonor.roadbook.designsystem.components.gauge.RingGauge
 import com.dphonor.roadbook.designsystem.components.typography.NumberText
 import com.dphonor.roadbook.designsystem.theme.GlassRadius
-import com.dphonor.roadbook.designsystem.theme.GlassThickness
 import com.dphonor.roadbook.designsystem.theme.LocalGlassNight
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import com.dphonor.roadbook.feature.ble.BleLiveController
@@ -570,7 +568,7 @@ private fun TitleArea(
 }
 
 /**
- * 标题区 40dp 圆形玻璃图标钮：Thin 档玻璃 + 细线图标，按压缩放。
+ * 标题区 40dp 圆形图标钮：实色白底圆（无玻璃）+ 灰细线图标，按压缩放。
  */
 @Composable
 private fun TitleIconButton(
@@ -589,6 +587,7 @@ private fun TitleIconButton(
         ),
         label = "refresh-rotate"
     )
+    val circleColor = MaterialTheme.colorScheme.surface
     Surface(
         onClick = onClick,
         shape = CircleShape,
@@ -596,11 +595,11 @@ private fun TitleIconButton(
         contentColor = RoadbookTheme.colors.textSecondary,
         modifier = Modifier
             .size(40.dp)
-            .liquidGlass(thickness = GlassThickness.Thin, shape = CircleShape)
     ) {
         Box(
             modifier = Modifier
                 .size(40.dp)
+                .background(circleColor, CircleShape)
                 .rotate(if (fetching) rotation else 0f)
                 .padding(10.dp),
             contentAlignment = Alignment.Center

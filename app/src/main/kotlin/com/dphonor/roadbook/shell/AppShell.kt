@@ -5,7 +5,6 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
@@ -32,10 +31,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -47,7 +43,6 @@ import androidx.compose.ui.zIndex
 import com.dphonor.roadbook.R
 import com.dphonor.roadbook.core.runtime.LockReview
 import com.dphonor.roadbook.designsystem.components.actions.RoadbookIcon
-import com.dphonor.roadbook.designsystem.theme.GlassRadius
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import com.dphonor.roadbook.feature.account.AccountScreen
 import com.dphonor.roadbook.feature.account.KeyProvisioningController
@@ -61,8 +56,8 @@ import com.dphonor.roadbook.feature.trips.TripsScreen
 import com.dphonor.roadbook.runtime.AppRuntime
 import kotlinx.coroutines.launch
 
-/** 顶栏/底栏玻璃层的横向留白，对应 HTML 顶栏与操作台的 12px 内边距。 */
-private val GlassBarInset = 12.dp
+/** 顶栏/底栏的横向留白，对应 qinl 顶栏与底栏的内边距。 */
+private val BarInset = 0.dp
 
 /**
  * The four primary destinations. Settings is intentionally not part of this
@@ -124,13 +119,13 @@ fun AppShell(
         settingsOpen = false
     }
 
-    // 背景回到纯净品牌底（暖纸白/石墨黑），无环境光斑（去演示化）。
-    // 顶栏/底栏玻璃为静态绘制材质（填充+高光+描边+阴影），叠加在内容之上。
+    // 背景为冷浅灰蓝（暗色为石墨黑），纯色，无环境光斑。
+    // 顶栏与页面背景融合（无玻璃）；底栏为白/黑实色 + 顶部细分割线（qinl 底栏样式）。
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             containerColor = androidx.compose.ui.graphics.Color.Transparent,
             topBar = {
-            GlassBarContainer(bottomPadding = 0.dp) {
+            GlassBarContainer(bottomPadding = 0.dp, isTop = true) {
                 if (settingsOpen) {
                     TopAppBar(
                         title = { Text(text = stringResource(R.string.settings_title)) },
@@ -174,7 +169,7 @@ fun AppShell(
         },
         bottomBar = {
             if (!settingsOpen) {
-                GlassBarContainer(topPadding = 0.dp) {
+                GlassBarContainer(topPadding = 0.dp, isTop = false) {
                     NavigationBar(
                         modifier = Modifier.zIndex(1f),
                         containerColor = androidx.compose.ui.graphics.Color.Transparent,
@@ -241,64 +236,53 @@ fun AppShell(
 }
 
 /**
- * 悬浮玻璃栏容器：用于顶栏与底部导航，Regular 档玻璃、左右内缩。
+ * 顶栏/底栏容器：qinl **无玻璃**。
  *
- * 玻璃纪律：顶栏/底栏是悬浮在内容之上的功能层，使用 Regular 档玻璃。
- * [topPadding]/[bottomPadding] 由 Scaffold 的栏高度决定，左右内缩对应 HTML 顶栏/操作台的 12px 内边距。
- * 栏本身不承载内容底色，由玻璃材质与发丝描边承担边缘分离。
- *
- * 终局实现说明：此前走 designsystem 的 `liquidGlass`（graphicsLayer + drawWithContent 自绘），
- * 在当前 Compose 版本上存在节点级捕获陈旧——重组发生、TopAppBar 标题色已跟随主题，
- * 但 graphicsLayer 节点持有的绘制 lambda 永远用首次捕获的浅色值，导致「内容已暗、玻璃仍浅」。
- * 这里改用**声明式修饰符链**：填充/高光/描边/阴影颜色全部在组合期直接取
- * [MaterialTheme.colorScheme]（内容区已证明该路径 100% 跟随主题），机制上不存在捕获陈旧。
- * designsystem 的 liquidGlass 公共 API 保留给其它调用点，本容器不再走那条自绘路径。
+ * - 顶栏（[isTop]=true）：与页面背景融合，透明容器，仅承担栏高与内边距，
+ *   不画玻璃高光、发丝描边与阴影，标题文字直接落在页面底色上。
+ * - 底栏（[isTop]=false）：白/黑实色底（跟随主题 surface），顶部一条细分割线，
+ *   照 qinl 底栏样式；导航图标选中态用主按钮黑、未选中态用次要灰。
  */
 @Composable
 private fun GlassBarContainer(
     modifier: Modifier = Modifier,
     topPadding: Dp = 0.dp,
     bottomPadding: Dp = 0.dp,
+    isTop: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(GlassRadius.component)
-    // 玻璃底色直接取主题 surface（日夜不同色），alpha 沿用 Regular 档语义（夜 0.65 / 日 0.57），
-    // 无需按日夜区分——surface 本身已日夜不同色。
-    // GLASSDIAG 已移除：品红诊断证实填充路径可达，根因是 Canvas fillMaxSize 撑爆 Box。
-    val fill = cs.surface.copy(alpha = 0.65f)
-    // 发丝描边：取 outlineVariant 低 alpha，强化边缘分离感。
-    val edge = cs.outlineVariant.copy(alpha = 0.35f)
-    // 顶部内高光色：surface 低 alpha，向下渐变到透明，模拟受光面亮弧（仅顶部一段，不压低内容对比）。
-    val highlight = cs.surface.copy(alpha = 0.35f)
+    if (isTop) {
+        // 顶栏融入页面背景：透明、无描边、无阴影。
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = BarInset)
+                .padding(top = topPadding, bottom = bottomPadding)
+        ) {
+            content()
+        }
+        return
+    }
+
+    // 底栏：实色底 + 顶部细分割线（1dp，outlineVariant）。
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = GlassBarInset)
+            .padding(horizontal = BarInset)
             .padding(top = topPadding, bottom = bottomPadding)
-            .shadow(
-                elevation = 18.dp,
-                shape = shape,
-                ambientColor = cs.scrim,
-                spotColor = cs.scrim
-            )
-            .clip(shape)
-            .background(fill)
-            .border(1.dp, edge, shape)
+            .background(cs.surface)
+            .border(1.dp, cs.outlineVariant, BottomBarBorderShape)
     ) {
-        // 顶部内高光：Canvas 画一段从 highlight 到透明的垂直渐变（高 30%）。
-        // Canvas 作为 Box 子项，被上方 .clip(shape) 裁切，不溢出圆角。
-        // 注意必须 matchParentSize：fillMaxSize 会把 wrap-content 的 Box 撑成全屏（曾导致导航移位/内容区被挤空）。
-        Canvas(modifier = Modifier.matchParentSize()) {
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(highlight, Color.Transparent),
-                    startY = 0f,
-                    endY = size.height * 0.3f
-                )
-            )
-        }
         content()
     }
 }
+
+/** 底栏顶部分割线形状：上边两点圆角、下边直角，避免分割线超出圆角。 */
+private val BottomBarBorderShape = RoundedCornerShape(
+    topStart = 0.dp,
+    topEnd = 0.dp,
+    bottomStart = RoadbookTheme.Radius.card,
+    bottomEnd = RoadbookTheme.Radius.card
+)
 
