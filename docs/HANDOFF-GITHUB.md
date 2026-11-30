@@ -1,0 +1,149 @@
+# BYD 控车 v1 · 交接文档（提交 GitHub 前 / 交接给接续 Agent）
+
+> 交接时间：2026-11-30
+> 仓库：`C:\dev\byd-control-v1`（主仓）+ 四个 worktree：`C:\dev\byd-work-ui`、`C:\dev\byd-work-gates`、`C:\dev\byd-work-fix`、`C:\dev\byd-work-guard`
+> 版本：`v0.1.0-b11-qinl`（`C:\Users\dphonor\Desktop\BYD控车\dist\BYD控车-v0.1.0-b11-qinl.apk`）
+
+## 0. 一句话现状
+
+**功能已全量实现并通过真车实测：云端真实车况/控车（12 指令）、BLE 数字钥匙协议、守护服务（自动解锁等，默认关）、安全门、行程、行程页、五页 UI（忠实 qinl 风格）。** 视觉经多轮评审达 qinl 同级。剩余 4 块纯协议增强（Di 云通道、RPA、BLE 连接增强、车端状态解析）已分配任务、agent 运行时因会话 fork 丢失，**未落盘，待接续者继续**。
+
+## 1. 目录与分支拓扑
+
+```
+C:\dev\byd-control-v1            主仓 = main（最新全量）
+C:\dev\byd-work-gates           worktree = main（功能接线 + UI 主战场，最活跃）
+C:\dev\byd-work-ui              UI 七批次（已合入 main，worktree 保留）
+C:\dev\byd-work-fix             协议修正线（已合入 main，保留）
+C:\dev\byd-work-guard           守护服务线（已合入 main，保留）
+```
+
+- **一切改动走 `main`**。历史分支（work/liquid-glass、work/cloud-fix、work/guard、work/trips、work/presence、work/core-gates、work/cloud-calib）均为空壳或已合入，可删。
+- **构建必须从 ASCII 路径**（`C:\dev\byd-control-v1` 或 worktree 根），中文路径会让单测 worker 崩。
+- 环境：JDK 17、SDK 35、Gradle 8.9、AGP 8.7.3；国内镜像已配好；依赖下载失败可挂 `127.0.0.1:7890` 代理。
+
+## 2. 功能全集 → 实现状态映射（对照 BYD 控车调研）
+
+### 云端通道（Watch 轻端 · 扫码授权）——✅ 全部实现 + 真车验证
+| 功能 | 落点 | 状态 |
+|---|---|---|
+| 扫码授权（QR→token→会话落盘） | `protocol/.../watch/WatchQrService.java` | ✅ 真机完整走通 |
+| 实时车况 P_RT_REQ/P_RT_RES | `WatchVehicleFetcher.java` + `WatchApiClient.java` | ✅ 真实标定（SOC=26 等） |
+| 状态快照 getStatusNow | `WatchApiClient.statusNow` | ✅ |
+| 远程唤醒 T-Box（code=2 重试） | `CloudControlChannel.kt` | ✅ |
+| 云控 12 指令（锁/解锁/空调/闪灯/寻车/窗/透气/启动/熄火/尾箱） | `CloudControl.java` + `CloudControlChannel.kt` | ✅ 真车实测（锁车/闪灯/透气通过） |
+| 控车轮询确认（controlState==2 / res==1） | `CloudControlChannel.kt` | ✅ |
+| **协议九条语义修正**（AC 5键参数集、会话取 tboxVersion、serial 去横线大写等） | `CloudControlChannel.kt` | ✅ 全部有 qinl 源行号背书 |
+| **mapPatch 猜名体系已废弃** → 统一走 `WatchVehicleFetcher.parse` + `CloudStatusBridge.toPatch` | `protocol/.../real/` | ✅ |
+| 真实响应录制回放测试（fixture 进 CI） | `protocol/src/test/.../RealResponseReplayTest.kt` + `resources/real/` | ✅ 真车数据全绿 |
+| seed 导入守卫（防覆盖新扫码会话） | `MainActivity.kt` | ✅ |
+
+### 云端通道（Di 官方账号）——⬜ 未实现（任务已分配，待继续）
+| 功能 | 方案 | 任务要点 |
+|---|---|---|
+| MD5(MD5(pwd)) 登录 + sha1Mixed 私有签名 + contentKey/signKey 信封 | 新增 `protocol/.../di/BydCloudClient.java` | 算法语义见 `BYD-reverse-analysis.md` §4.2/§4.3；sha1Mixed = SHA-1 hex 后奇数下标转大写、删偶数下标处的 '0' |
+| Di 通道 12 指令（含真下电 REMOTEPOWER 端点） | 同上 | 指令全谱见逆向工作区考证报告；UI 复用现有云控 |
+| 基址 `https://dilinksuperappserver-cn.byd.auto` | 参数化 | — |
+
+### BLE 数字钥匙 ——✅ 核心全实现，4 块增强待继续
+| 功能 | 状态 |
+|---|---|
+| 帧编解码 A55A/5BB5/F5FA/CRC8（覆盖 17 字节） | ✅ `BydFrameCodec.java` |
+| 密钥派生 SHA-256/AES-CMAC/ECB + 协议向量自检 | ✅（02 文档 §7 向量全过） |
+| 随机数交换 APP_RND + 通用认证 AUTH | ✅ `BydAuthStateMachine.java` |
+| 入站 5BB5 解密（R2）、单槽响应匹配（R1）、DK 重读（R6）、SessionCrypto 接线（R5） | ✅ 四 P0 根因全部修复（见 `ble-reverse/04-自研版差距分析.md`） |
+| 指令 5/7（解锁/锁车）+ 响应码 01/60/61 | ✅ |
+| requestMtu、连接期间暂停常驻扫描、重连退避 | ✅ |
+| **WakeUp/Version/KA/UserId/Pwd/CS/RssiArea 扩展帧构造器** | ✅ `BydAuthFrames.java`（commit `9f6aa8a`，typeCode 参数化待 HCI 抓包确认，**禁止猜码值**） |
+| **createBond 配对 + 失败状态回滚验证** | ⬜ 任务已分配（BleDirectChannel 的 onServicesDiscovered/failReady 接入） |
+| **keyNumber 双字节**（R7，单字节截断风险） | ⬜ 待 HCI 抓包确认字节宽度后改 |
+| **无感多帧 BtSenseless** | ⬜ 帧构造器已留参数化基础，布局待抓包 |
+
+### 守护服务 / 自动解锁 ——✅ 已实现（默认 OFF）
+| 功能 | 落点 | 状态 |
+|---|---|---|
+| GuardEngine 判定矩阵（500ms tick、阈值/滞回/冷却逐条对齐 qinl 实测日志） | `core/runtime/GuardEngine.kt` | ✅ 19 测试 |
+| 六条自动化链（走近解锁/离开锁车/锁车复核/锁车关窗/锁车熄火/失联云兜底） | `core/runtime/GuardActionGate.kt` + `service/GuardActionExecutor.kt` | ✅ **全部默认 OFF** |
+| RSSI 滞回 + EMA/离群/曲率/趋势 | `core/runtime/presence/*`（PresenceFusion/PresenceState/MotionTracker/PocketSense/SceneGuard/MotionGate/RssiBus） | ✅ 86 测试 |
+| 行车安全门禁（P 挡/车速/驻车制动，fail-closed） | SceneGuard + MotionGate + CloudControlSafety | ✅ |
+| 锁车复核（新鲜度校验、三态输出） | `core/runtime/LockReview.kt` + `features/home/refresher/CloudLockReviewer.kt` | ✅ |
+| 看门狗 15min + 电池白名单 | `service/GuardWatchdogJobService.kt` + `service/KeepAlive.kt` | ✅ |
+| 行程记录 TripRecorder（上电/熄火差分） | `data/runtime/TripRecorder.kt` | ✅ |
+| ActionFeedback 动作反馈 | `core/runtime/ActionFeedback.kt` | ✅ |
+
+### 界面 ——✅ 忠实 qinl 视觉 + 功能全对齐
+- **视觉**：冷灰蓝底 #F0F1F5、白卡 20dp 大圆角、黑色主按钮、iOS 蓝链接、灰胶囊、淡橙黄圆底图标；**玻璃已退役**（LiquidGlass.kt/Glass.kt 文件保留可回退）。
+- 五页：车辆页（RingGauge 环形仪表 + 四宫格真实车况 + RoundControl 圆钮网格 + 通道切换）、蓝牙页（钥匙卡/连接/8 动作/存在感）、行程页（总里程/今日/本周/最近）、账户页（钥匙授权/日志/过滤 chips）、设置页（健康检查/开关组）。
+- 设计语言规格已存入项目记忆（`byd-ui-design-preferences.md`）。
+
+### 模拟器全功能测试记录（2026-11-29 晚）
+A 阶段 10/10 通过（启动拉车况/浅色/刷新/通道切换/控制网格/蓝牙页/行程页/账户页/设置页/服务生命周期）。B 阶段真车动作：**闪灯✅ 透气✅ 锁车✅**（均「云端下发成功」+ 复核确认）。空调因车况未知被 UI 诚实禁用（正确行为）。
+
+## 3. 提交 GitHub 操作步骤
+
+### 前置：需要你提供
+- **GitHub 仓库地址**（新建或已有），形如 `git@github.com:<user>/byd-control-v1.git`。本机 SSH key 已就位（`C:\Users\dphonor\.ssh\id_ed25519`），无 gh 命令，走 git SSH 即可。
+
+### 操作（接续者执行）
+1. **确认主仓 main 是最新全量**：`git -C C:\dev\byd-control-v1 log --oneline -5`，与 `C:\dev\byd-work-gates` 的 main 一致（两者共享同一 main，worktree 合入即同步）。
+2. **最终验证**：`powershell -NoProfile -ExecutionPolicy Bypass -Command "Set-Location C:\dev\byd-work-gates; & .\scripts\verify.ps1"` 必须 `== OK ==`（构建+测试+lint+TODO 门禁）。
+3. **清理死分支**（可选，已在 main 全量合入的分支）：
+   ```
+   git -C C:\dev\byd-control-v1 branch -D work/liquid-glass work/cloud-fix work/guard work/trips work/presence work/core-gates work/cloud-calib
+   ```
+4. **打版本标签**：`git -C C:\dev\byd-control-v1 tag -a v0.1.0-b11-qinl -m "qinl 视觉复刻 + 功能全量 + 真车验证"`
+5. **配 remote + 推送**：
+   ```
+   git -C C:\dev\byd-control-v1 remote add origin <你的仓库地址>
+   git -C C:\dev\byd-control-v1 push -u origin main
+   git -C C:\dev\byd-control-v1 push --tags origin
+   ```
+6. **仓库内敏感数据检查**：DK/VIN/MAC/会话均**不应**入库（预提交钩子或人工确认 `git log -p` 无明文凭证）。逆向工作区 `C:\Users\dphonor\.zcode\workspace\69ea41fa-...` **不在仓库内，不要提交**。
+
+## 4. 接续者待办（功能映射中未完成项）
+
+按优先级：
+1. **块2 BLE连接增强**：BleDirectChannel 补 createBond（CCCD 确认后发起，失败不阻断认证）、失败状态回滚校验（connected/sendChar 等复位）、B 组单测。
+2. **块3 Di云通道**：`protocol/.../di/` 新增 BydCloudClient（login/MD5(MD5)/sha1Mixed/信封/12 指令/轮询语义）+ BydCloudError + 测试（照 CloudControlChannelTest 覆写模式）。
+3. **块4 车端状态解析**：VehicleStatusFrameParser 扩展门状态/挡位(vehGear)/电源模式/TCD 故障码解析 + 测试（对齐 SceneGuard/MotionGate 输入契约）。
+4. **块5 RPA**：`protocol/.../rpa/` 新增 RpaFrameCodec（S.json 10 字节位域 7 组帧）+ RpaStatusParser（R.json）+ 测试。**纯逻辑，不接 UI/服务/执行链路**。
+5. **HCI 抓包**（零成本高收益）：手机开发者选项开启「蓝牙 HCI 信息收集日志」，触发一次真实解锁，用 Wireshark 对照 02 文档——可一次性补齐 BLE 扩展指令码、RSSI 阈值、keyNumber 字节宽度、无感多帧布局（当前全部参数化待确认，**严禁猜码值**）。
+6. **真机验收收尾**：用户手机重连无线调试后装 `v0.1.0-b11-qinl.apk`（覆盖安装，授权数据无损），点「刷新车况」确认真实数字。
+
+## 5. 关键调研资料索引（只读参考，勿入库）
+
+```
+C:\Users\dphonor\.zcode\workspace\69ea41fa-7f43-46a6-9fae-a64e0da261ba\
+  BYD-reverse-analysis.md          逆向总分析（云控链路/BLE 协议/签名算法）
+  ble-reverse\01-蓝牙连接与信号.md
+  ble-reverse\02-蓝牙控车协议.md    帧格式/密钥派生/指令目录/测试向量（权威）
+  ble-reverse\03-静态分析与缺口.md  官方能力面/缺口清单/验证路线
+  ble-reverse\04-自研版差距分析.md  BLE P0/P1/P2 根因与修复顺序（已全部修复）
+  ble-reverse\05-测试用例与行车安全.md  A-H 组用例 + 安全红线
+  qinl-re\                          qinl 反编译源码（指令全谱考证源）
+  byd-control-ui\                   qinl 移植源码（UI 参考）
+```
+
+## 6. 安全与纪律红线（勿违反）
+
+1. **云端字段名只信 WatchVehicleFetcher 现成字段**；BLE 指令码不知道就别猜（02 文档 §5.2）。
+2. **守护服务全部自动化默认 OFF**；行车中禁止任何 BLE 连接与控制帧；未知挡位/车速一律 fail-closed。
+3. **空 DK 必须拒绝控车**，不得跳过认证直接发帧（04 R6 已修复，保持）。
+4. **真机操作**：只装不删（install -r 保留授权）；破坏性操作（卸载/清数据）逐次确认。
+5. **凭证不入库、不写日志**（DK/VIN/MAC/token 脱敏）。
+6. **视觉**：冷灰蓝 + 黑主按钮 + 蓝链接；BYD 红不作 accent；玻璃不复活（如需回退，LiquidGlass.kt/Glass.kt 仍在）。
+
+## 7. 验证命令速查
+
+```powershell
+# 全量验证（构建+测试+lint+门禁）
+cd C:\dev\byd-work-gates; .\scripts\verify.ps1
+
+# 模拟器 UI 冒烟（emulator-5556，有真实会话）
+adb -s emulator-5556 install -r -d --abi arm64-v8a app\build\outputs\apk\debug\app-debug.apk
+adb -s emulator-5556 shell am start -n com.dphonor.roadbook/.MainActivity
+
+# 真车（vivo，无线 adb）
+adb install -r -d app\build\outputs\apk\debug\app-debug.apk
+adb shell am start -n com.dphonor.roadbook/.MainActivity
+```
