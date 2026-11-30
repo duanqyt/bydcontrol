@@ -81,6 +81,26 @@ A 阶段 10/10 通过（启动拉车况/浅色/刷新/通道切换/控制网格/
 
 ## 3. 提交 GitHub 操作步骤
 
+### 当前实际状态（2026-11-30 交接时）
+- 全量验证 **== OK**（构建+测试+lint+TODO 门禁）
+- 版本标签 **`v0.1.0-b11-qinl` 已打**（在 `C:\dev\byd-work-gates` 的 main）
+- 死分支已清理（work/presence、work/core-gates）；work/liquid-glass、cloud-fix、guard、trips 由各工作树占用（成果均已合入 main，删工作树后即可删分支）
+- **唯一缺项：GitHub 仓库地址**（本机无 gh 命令、无现成 remote；SSH key 已就位 `C:\Users\dphonor\.ssh\id_ed25519`）
+
+### 推送命令清单（仓库地址确定后直接执行）
+```bash
+# 1. 配 remote（地址形如 git@github.com:<user>/byd-control-v1.git）
+git -C C:\dev\byd-work-gates remote add origin <仓库地址>
+
+# 2. 推送 main 与标签
+git -C C:\dev\byd-work-gates push -u origin main
+git -C C:\dev\byd-work-gates push --tags origin
+
+# 3. 凭证检查（务必执行，确认无明文 DK/VIN/MAC/token 入库）
+git -C C:\dev\byd-work-gates log --all -p | findstr /i "ble_dk_key watch_imei encry_token sign_token LC0C"
+# 若命中任意行：立即执行 git filter-repo 清理，再重新推送
+```
+
 ### 前置：需要你提供
 - **GitHub 仓库地址**（新建或已有），形如 `git@github.com:<user>/byd-control-v1.git`。本机 SSH key 已就位（`C:\Users\dphonor\.ssh\id_ed25519`），无 gh 命令，走 git SSH 即可。
 
