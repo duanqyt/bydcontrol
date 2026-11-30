@@ -8,24 +8,27 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,17 +46,20 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dphonor.roadbook.designsystem.components.actions.FilterChipRow
+import com.dphonor.roadbook.designsystem.components.actions.PrimaryButton
 import com.dphonor.roadbook.designsystem.components.actions.SectionHeader
 import com.dphonor.roadbook.designsystem.components.actions.StatusPill
 import com.dphonor.roadbook.designsystem.components.actions.StatusTone
-import com.dphonor.roadbook.designsystem.components.actions.ValueTile
 import com.dphonor.roadbook.designsystem.components.feedback.BottomSheet
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import com.dphonor.roadbook.designsystem.theme.RoadbookTypeScale
@@ -216,21 +222,33 @@ private fun AccountKeyCard(
     onScanKey: () -> Unit,
     onRemoveKey: () -> Unit
 ) {
-    val colors = MaterialTheme.colorScheme
     val roadbookColors = RoadbookTheme.colors
 
     AccountCard {
-        SectionHeader(title = stringResource(R.string.account_key_section))
-        StatusPill(
-            text = stringResource(
-                if (keyAuthorized) {
-                    R.string.account_key_status_authorized
-                } else {
-                    R.string.account_key_status_unauthorized
-                }
-            ),
-            tone = if (keyAuthorized) StatusTone.Success else StatusTone.Warning
-        )
+        // 标题行：左上淡橙黄圆底锁图标 + 标题 20sp 粗，右侧灰状态胶囊
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconCircle(iconRes = com.dphonor.roadbook.designsystem.R.drawable.ic_lock)
+            Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.md))
+            Text(
+                text = stringResource(R.string.account_key_section),
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+                color = roadbookColors.text,
+                modifier = Modifier.weight(1f)
+            )
+            StatusPill(
+                text = stringResource(
+                    if (keyAuthorized) {
+                        R.string.account_key_status_authorized
+                    } else {
+                        R.string.account_key_status_unauthorized
+                    }
+                ),
+                tone = if (keyAuthorized) StatusTone.Success else StatusTone.Neutral
+            )
+        }
         if (keyMasked.isNotBlank()) {
             Text(
                 text = "DK $keyMasked" + if (boundMac.isNotBlank()) " · 车机 $boundMac" else "",
@@ -238,44 +256,34 @@ private fun AccountKeyCard(
                 color = roadbookColors.textSecondary
             )
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
-        ) {
-            ValueTile(
-                label = stringResource(R.string.account_key_family_label),
-                value = stringResource(R.string.account_key_family_value),
-                modifier = Modifier.weight(0.8f)
-            )
-            ValueTile(
-                label = stringResource(R.string.account_key_vehicle_label),
-                value = stringResource(R.string.account_key_vehicle_value),
-                modifier = Modifier.weight(1.6f)
-            )
-        }
+        // 键值行：左标签灰，右值黑粗
+        KeyValueRow(
+            label = stringResource(R.string.account_key_family_label),
+            value = stringResource(R.string.account_key_family_value)
+        )
+        KeyValueRow(
+            label = stringResource(R.string.account_key_vehicle_label),
+            value = if (boundMac.isNotBlank()) boundMac else stringResource(R.string.account_key_vehicle_value)
+        )
         Text(
             text = stringResource(R.string.account_key_note),
             style = MaterialTheme.typography.bodySmall,
             color = roadbookColors.textMuted
         )
-        Button(
-            onClick = onScanKey,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = RoadbookTheme.Size.touchMin)
-        ) {
-            Text(
-                text = stringResource(R.string.account_key_scan),
-                style = MaterialTheme.typography.labelLarge
-            )
-        }
+        // 黑色主按钮：扫码授权钥匙
+        PrimaryButton(
+            label = stringResource(R.string.account_key_scan),
+            onClick = onScanKey
+        )
+        // 移除授权：灰字次要样式
         TextButton(
             onClick = onRemoveKey,
             enabled = keyAuthorized,
             modifier = Modifier
                 .align(Alignment.End)
                 .heightIn(min = RoadbookTheme.Size.touchMin),
-            colors = ButtonDefaults.textButtonColors(contentColor = colors.error)
+            contentPadding = PaddingValues(horizontal = RoadbookTheme.Spacing.sm),
+            colors = ButtonDefaults.textButtonColors(contentColor = roadbookColors.textSecondary)
         ) {
             Text(
                 text = stringResource(R.string.account_key_remove),
@@ -285,20 +293,101 @@ private fun AccountKeyCard(
     }
 }
 
+/** 淡橙黄圆底图标：ic 放 40dp 淡黄圆底（#FBF0DC）中，对齐 qinl 钥匙授权卡。 */
+@Composable
+private fun IconCircle(
+    @androidx.annotation.DrawableRes iconRes: Int,
+    modifier: Modifier = Modifier
+) {
+    val roadbookColors = RoadbookTheme.colors
+    Box(
+        modifier = modifier
+            .size(40.dp)
+            .background(roadbookColors.iconDecor, CircleShape)
+            .padding(8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = null,
+            modifier = Modifier.size(RoadbookTheme.Size.iconLg),
+            tint = roadbookColors.text
+        )
+    }
+}
+
+/** 键值行：左标签灰，右值黑粗。 */
+@Composable
+private fun KeyValueRow(label: String, value: String) {
+    val roadbookColors = RoadbookTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = RoadbookTheme.Spacing.xs),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium,
+            color = roadbookColors.textMuted
+        )
+        Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.sm))
+        Text(
+            text = value,
+            style = RoadbookTypeScale.bodyStrong,
+            color = roadbookColors.text
+        )
+    }
+}
+
 @Composable
 private fun OperationLogCard(logs: List<BleLogEntry> = emptyList()) {
     val roadbookColors = RoadbookTheme.colors
+    // 日志过滤状态：全部 / 蓝牙 / 云端 / 未执行
+    var selectedFilter by rememberSaveable { mutableStateOf("全部") }
+
+    val filteredLogs = remember(logs, selectedFilter) {
+        when (selectedFilter) {
+            "未执行" -> logs.filter { it.error }
+            "蓝牙" -> logs.filter { it.text.contains("蓝牙") }
+            "云端" -> logs.filter { it.text.contains("云端") }
+            else -> logs
+        }
+    }
 
     AccountCard {
-        SectionHeader(title = stringResource(R.string.account_log_section))
+        // 标题行：淡橙黄圆底日志图标 + 标题，右侧灰胶囊「最近 200 条」
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconCircle(iconRes = R.drawable.ic_log)
+            Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.md))
+            Text(
+                text = stringResource(R.string.account_log_section),
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+                color = roadbookColors.text,
+                modifier = Modifier.weight(1f)
+            )
+            StatusPill(
+                text = stringResource(R.string.account_log_pill),
+                tone = StatusTone.Neutral
+            )
+        }
         Text(
             text = stringResource(R.string.account_log_note),
             style = MaterialTheme.typography.bodySmall,
             color = roadbookColors.textMuted
         )
+        FilterChipRow(
+            options = listOf("全部", "蓝牙", "云端", "未执行"),
+            selected = selectedFilter,
+            onSelect = { selectedFilter = it }
+        )
         Column(modifier = Modifier.fillMaxWidth()) {
-            if (logs.isNotEmpty()) {
-                logs.take(8).forEachIndexed { index, entry ->
+            if (filteredLogs.isNotEmpty()) {
+                filteredLogs.take(8).forEachIndexed { index, entry ->
                     if (index > 0) HorizontalDivider(color = roadbookColors.line)
                     RealLogRow(entry = entry)
                 }
@@ -434,28 +523,20 @@ private fun RealScanSheet(
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.danger
                 )
-                Button(
-                    onClick = { controller.retry() },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = RoadbookTheme.Size.touchMin)
-                ) {
-                    Text(text = "重新出码")
-                }
+                PrimaryButton(
+                    label = "重新出码",
+                    onClick = { controller.retry() }
+                )
             }
 
             QrStage.IDLE -> Unit
         }
 
         Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.lg))
-        OutlinedButton(
-            onClick = onClose,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = RoadbookTheme.Size.touchMin)
-        ) {
-            Text(text = stringResource(R.string.account_close))
-        }
+        PrimaryButton(
+            label = stringResource(R.string.account_close),
+            onClick = onClose
+        )
     }
 }
 
@@ -514,17 +595,10 @@ private fun AccountScanSheet(onClose: () -> Unit) {
             }
         }
         Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.xl))
-        Button(
-            onClick = onClose,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = RoadbookTheme.Size.touchMin)
-        ) {
-            Text(
-                text = stringResource(R.string.account_close),
-                style = MaterialTheme.typography.labelLarge
-            )
-        }
+        PrimaryButton(
+            label = stringResource(R.string.account_close),
+            onClick = onClose
+        )
     }
 }
 

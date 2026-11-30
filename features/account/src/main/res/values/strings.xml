@@ -30,4 +30,5 @@
 
     <string name="account_log_section">操作日志</string>
     <string name="account_log_note">本机操作记录</string>
+    <string name="account_log_pill">最近 200 条</string>
 </resources>

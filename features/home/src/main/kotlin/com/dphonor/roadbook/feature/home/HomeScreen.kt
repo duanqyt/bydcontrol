@@ -72,6 +72,8 @@ import com.dphonor.roadbook.core.runtime.LockReview
 import com.dphonor.roadbook.designsystem.components.actions.PrimaryActionCard
 import com.dphonor.roadbook.designsystem.components.actions.RoadbookIcon
 import com.dphonor.roadbook.designsystem.components.actions.SectionHeader
+import com.dphonor.roadbook.designsystem.components.actions.StatusPill
+import com.dphonor.roadbook.designsystem.components.actions.StatusTone
 import com.dphonor.roadbook.designsystem.components.actions.ValueTile
 import com.dphonor.roadbook.designsystem.components.control.RoundControl
 import com.dphonor.roadbook.designsystem.components.feedback.ResultRibbon
@@ -614,7 +616,7 @@ private fun TitleIconButton(
 }
 
 /**
- * 离线/在线 pill：独立胶囊。在线=accentSoft 底+accent 字；离线=中性灰；未知=中性灰「--」。
+ * 离线/在线 pill：独立胶囊，统一 StatusPill 灰底灰字。在线时淡蓝底蓝字区分。
  */
 @Composable
 private fun OnlinePill(online: Boolean?) {
@@ -625,41 +627,38 @@ private fun OnlinePill(online: Boolean?) {
         false -> stringResource(R.string.home_online_offline)
         null -> stringResource(R.string.home_value_missing)
     }
-    val containerColor = if (isOnline) colors.accentSoft else colors.surfaceAlt
-    val contentColor = if (isOnline) colors.accent else colors.textMuted
-
-    Surface(
-        modifier = Modifier.widthIn(min = 120.dp, max = 160.dp),
-        shape = RoundedCornerShape(GlassRadius.pill),
-        color = containerColor,
-        contentColor = contentColor,
-        border = BorderStroke(1.dp, colors.line)
-    ) {
-        Row(
-            modifier = Modifier
-                .padding(horizontal = RoadbookTheme.Spacing.md, vertical = RoadbookTheme.Spacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
+    // 在线：淡蓝底蓝字；离线/未知：统一灰底灰字 StatusPill
+    if (isOnline) {
+        Surface(
+            modifier = Modifier.widthIn(min = 120.dp, max = 160.dp),
+            shape = RoundedCornerShape(RoadbookTheme.Radius.pill),
+            color = colors.infoSoft,
+            contentColor = colors.link
         ) {
-            if (isOnline) {
+            Row(
+                modifier = Modifier
+                    .padding(horizontal = RoadbookTheme.Spacing.md, vertical = RoadbookTheme.Spacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
+            ) {
                 Box(
                     modifier = Modifier
                         .size(RoadbookTheme.Spacing.sm)
-                        .background(colors.accent, CircleShape)
+                        .background(colors.link, CircleShape)
                 )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(RoadbookTheme.Spacing.sm)
-                        .background(colors.textMuted.copy(alpha = 0.4f), CircleShape)
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.link
                 )
             }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = contentColor
-            )
         }
+    } else {
+        StatusPill(
+            text = label,
+            tone = StatusTone.Neutral,
+            modifier = Modifier.widthIn(min = 120.dp, max = 160.dp)
+        )
     }
 }
 
@@ -803,20 +802,26 @@ private fun HeroCard(
                     color = colors.textSecondary
                 )
                 Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.sm))
-                // 右侧连接胶囊
-                Surface(
-                    shape = RoundedCornerShape(GlassRadius.pill),
-                    color = if (connected) colors.accentSoft else colors.surfaceAlt,
-                    contentColor = if (connected) colors.accent else colors.textMuted,
-                    border = BorderStroke(1.dp, colors.line)
-                ) {
-                    Text(
-                        text = if (connected) "已连接" else "未连接",
-                        modifier = Modifier.padding(
-                            horizontal = RoadbookTheme.Spacing.md,
-                            vertical = RoadbookTheme.Spacing.xs
-                        ),
-                        style = MaterialTheme.typography.labelMedium
+                // 右侧连接胶囊：已连接淡蓝底蓝字，未连接统一灰底灰字 StatusPill
+                if (connected) {
+                    Surface(
+                        shape = RoundedCornerShape(RoadbookTheme.Radius.pill),
+                        color = colors.infoSoft,
+                        contentColor = colors.link
+                    ) {
+                        Text(
+                            text = "已连接",
+                            modifier = Modifier.padding(
+                                horizontal = RoadbookTheme.Spacing.md,
+                                vertical = RoadbookTheme.Spacing.xs
+                            ),
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                } else {
+                    StatusPill(
+                        text = "未连接",
+                        tone = StatusTone.Neutral
                     )
                 }
             }

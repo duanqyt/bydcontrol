@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -39,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dphonor.roadbook.core.domain.ActionId
 import com.dphonor.roadbook.core.protocol.BleState
+import com.dphonor.roadbook.designsystem.components.actions.PrimaryButton
 import com.dphonor.roadbook.designsystem.components.actions.StatusPill
 import com.dphonor.roadbook.designsystem.components.actions.StatusTone
 import com.dphonor.roadbook.designsystem.components.feedback.BottomSheet
@@ -143,21 +143,16 @@ fun BleLiveCard(
             )
 
             Row(horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)) {
-                Button(
+                PrimaryButton(
+                    label = stringResource(
+                        if (ui.isReady) R.string.ble_action_disconnect
+                        else R.string.ble_action_connect
+                    ),
                     onClick = {
                         if (ui.isReady) controller.disconnect() else connectWithPermission()
                     },
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = RoadbookTheme.Size.touchMin)
-                ) {
-                    Text(
-                        text = stringResource(
-                            if (ui.isReady) R.string.ble_action_disconnect
-                            else R.string.ble_action_connect
-                        )
-                    )
-                }
+                    modifier = Modifier.weight(1f)
+                )
                 OutlinedButton(
                     onClick = { showKeySheet = true },
                     modifier = Modifier
@@ -435,14 +430,10 @@ private fun KeyImportSheet(
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
-        Button(
+        PrimaryButton(
+            label = stringResource(R.string.ble_common_confirm),
             onClick = { onConfirm(dk, keyNo) },
-            enabled = dk.length >= 16,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = RoadbookTheme.Size.touchMin)
-        ) {
-            Text(text = stringResource(R.string.ble_common_confirm))
-        }
+            enabled = dk.length >= 16
+        )
     }
 }

@@ -366,7 +366,7 @@ private fun RecentTripsContent(recent: List<TripRecord>) {
     }
 }
 
-/** 空态：provider 未注入或完全无数据时诚实说明。 */
+/** 空态：provider 未注入或完全无数据时诚实说明，白卡样式。 */
 @Composable
 private fun TripsEmptyState(modifier: Modifier = Modifier) {
     Surface(
@@ -374,28 +374,40 @@ private fun TripsEmptyState(modifier: Modifier = Modifier) {
         color = MaterialTheme.colorScheme.background
     ) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(RoadbookTheme.Spacing.xl),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(RoadbookTheme.Spacing.xl),
+                shape = RoundedCornerShape(RoadbookTheme.Radius.card),
+                color = RoadbookTheme.colors.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                border = BorderStroke(1.dp, RoadbookTheme.colors.line)
             ) {
-                Icon(
-                    imageVector = tripIcon(R.drawable.ic_trip_total),
-                    contentDescription = null,
-                    tint = RoadbookTheme.colors.textMuted,
-                    modifier = Modifier.size(RoadbookTheme.Size.iconLg)
-                )
-                Text(
-                    text = "暂无行程数据",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "行程在车辆上电到熄火之间自动记录，需接入车况数据后才会显示真实里程。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = RoadbookTheme.colors.textMuted,
-                    textAlign = TextAlign.Center
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(RoadbookTheme.Spacing.xl),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
+                ) {
+                    Icon(
+                        imageVector = tripIcon(R.drawable.ic_trip_total),
+                        contentDescription = null,
+                        tint = RoadbookTheme.colors.textMuted,
+                        modifier = Modifier.size(RoadbookTheme.Size.iconLg)
+                    )
+                    Text(
+                        text = "暂无行程数据",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "行程在车辆上电到熄火之间自动记录，需接入车况数据后才会显示真实里程。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = RoadbookTheme.colors.textMuted,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
         }
     }

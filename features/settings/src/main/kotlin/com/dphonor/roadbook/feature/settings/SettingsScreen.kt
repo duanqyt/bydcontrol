@@ -283,7 +283,7 @@ fun SettingsScreen(ble: BleLiveController? = null) {
             ) {
                 StatusPill(
                     text = stringResource(R.string.settings_demo_notice),
-                    tone = StatusTone.Warning
+                    tone = StatusTone.Neutral
                 )
 
                 Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.md))
@@ -507,7 +507,7 @@ private fun HealthRow(
             Text(
                 text = stringResource(R.string.settings_health_action),
                 style = MaterialTheme.typography.labelLarge,
-                color = colors.accent
+                color = colors.link
             )
         }
     }
