@@ -165,6 +165,14 @@ public final class CloudControl {
     }
 
     public static Result send(Context ctx, String commandType) {
+        return send(ctx, commandType, "{}");
+    }
+
+    /**
+     * 带控制参数的云控下发（如空调 5 键集）。流程与 {@link #send(Context, String)} 完全一致，
+     * 仅 controlParamsMap 可变；其余入口请走无参重载（保持 "{}"）。
+     */
+    public static Result send(Context ctx, String commandType, String controlParamsMap) {
         synchronized (LOCK) {
             String serial = UUID.randomUUID().toString().replace("-", "").toUpperCase(Locale.ROOT);
             try {
@@ -227,7 +235,7 @@ public final class CloudControl {
                 JSONObject first;
                 try {
                     first = client.remoteControl(
-                            vin, tbox, serial, autoType, pwd, commandType, "{}", version, "0");
+                            vin, tbox, serial, autoType, pwd, commandType, controlParamsMap, version, "0");
                     diag(ctx, commandType + " control=" + truncate(first.toString(), 240)
                             + " inner=" + WatchApiClient.lastInner);
                 } catch (Throwable t) {
@@ -245,7 +253,7 @@ public final class CloudControl {
                     diag(ctx, commandType + " retryWake=" + retryWake);
                     sleep(1200L);
                     first = client.remoteControl(
-                            vin, tbox, serial, autoType, pwd, commandType, "{}", version, "0");
+                            vin, tbox, serial, autoType, pwd, commandType, controlParamsMap, version, "0");
                     diag(ctx, commandType + " retryControl=" + truncate(first.toString(), 240));
                 }
                 String respSerial = first.optString("requestSerial", "");

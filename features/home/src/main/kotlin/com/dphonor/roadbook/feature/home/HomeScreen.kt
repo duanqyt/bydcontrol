@@ -63,9 +63,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dphonor.roadbook.core.protocol.BleState
+import com.dphonor.roadbook.core.domain.Channel
 import com.dphonor.roadbook.core.state.VehicleStateCache
 import com.dphonor.roadbook.core.domain.ActionId
+import com.dphonor.roadbook.core.domain.ChannelPolicy
+import com.dphonor.roadbook.core.domain.CommandRequest
 import com.dphonor.roadbook.core.domain.CommandResult
+import com.dphonor.roadbook.core.domain.TriggerSource
+import com.dphonor.roadbook.core.error.AppError
 import com.dphonor.roadbook.core.model.VehicleSnapshot
 import com.dphonor.roadbook.core.runtime.ActionFeedback
 import com.dphonor.roadbook.core.runtime.LockReview
@@ -224,7 +229,7 @@ private fun HomeContent(
     val bleUi: BleLiveUi by ble?.ui?.collectAsState()
         ?: remember { mutableStateOf(BleLiveUi()) }
 
-    // 通道切换：UI 占位级（分流逻辑在 BleLiveController，保持不动）
+    // 通道切换：蓝牙 / 云端 双段。云端模式控制走 CloudControlChannel（T027）。
     var selectedChannel by remember { mutableStateOf("蓝牙") }
 
     // 预先在组合期解析文案，避免在非 @Composable 回调里调 stringResource
@@ -235,7 +240,104 @@ private fun HomeContent(
     val textStopDispatched = stringResource(R.string.home_notice_stop_dispatched)
     val textWindowsClosed = stringResource(R.string.home_notice_windows_closed)
 
+    // 云端控车（T027）：Home 页「云端」模式下经 CloudControlChannel 执行动作，
+    // 登录 → execute → Confirmed 更新本地缓存。失败映射为用户可读文案。
+    // 操作日志写入 ble 控制器（账户页操作日志卡消费同一流）。
+    fun runCloud(action: ActionId, label: String, onDone: ((CommandResult) -> Unit)? = null) {
+        val channel = VehicleStatusRefresher.cloudChannel(appContext)
+        if (channel == null) {
+            localNotice = "未授权，去账户页扫码"
+            ble?.log("发送：$label", error = true)
+            ble?.log("失败：未授权（无云端会话）", error = true)
+            return
+        }
+        ble?.log("发送：$label")
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val login = channel.login()
+            if (login.isFailure) {
+                val msg = login.exceptionOrNull()?.message ?: "会话失效"
+                ble?.log("$label 失败：云端登录失败（$msg）", error = true)
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    localNotice = "云端登录失败：$msg"
+                }
+                onDone?.invoke(
+                    CommandResult.Failed("", Channel.CLOUD, AppError.CloudAuth, retryable = false),
+                )
+                return@launch
+            }
+            val result = channel.execute(
+                CommandRequest(
+                    action = action,
+                    policy = ChannelPolicy.CLOUD_ONLY,
+                    trigger = TriggerSource.UI,
+                    createdAt = System.currentTimeMillis(),
+                ),
+            )
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                when (result) {
+                    is CommandResult.Confirmed -> {
+                        localNotice = "$label 已确认"
+                        ble?.log("$label 已确认（云端）")
+                    }
+                    is CommandResult.Sent -> {
+                        localNotice = "$label 已发出"
+                        ble?.log("$label 已发出（云端）")
+                    }
+                    is CommandResult.Failed -> {
+                        localNotice = "失败：${result.error.userMessage}"
+                        ble?.log("$label 失败：${result.error.userMessage}", error = true)
+                    }
+                }
+                onDone?.invoke(result)
+            }
+        }
+    }
+
     val perform: (String) -> Unit = { id ->
+        // 云端模式：全部分流到 CloudControlChannel；蓝牙模式维持原 BleLiveController 路径。
+        if (selectedChannel == "云端") {
+            when (id) {
+                ACTION_LOCK -> {
+                    val unlock = snapshot.locked.value == true
+                    val lockAction = if (unlock) LockReview.Action.UNLOCK else LockReview.Action.LOCK
+                    val actionAt = System.currentTimeMillis()
+                    runCloud(
+                        if (unlock) ActionId.UNLOCK else ActionId.LOCK,
+                        if (unlock) "解锁" else "锁车",
+                    ) { result ->
+                        if (result is CommandResult.Confirmed) {
+                            VehicleStateCache.setLocked(!unlock)
+                            scope.launch {
+                                val reviewResult = CloudLockReviewer.review(
+                                    context = appContext,
+                                    action = lockAction,
+                                    actionAt = actionAt,
+                                    feedback = actionFeedback,
+                                )
+                                localNotice = reviewResult.label
+                            }
+                        }
+                    }
+                }
+                ACTION_TRUNK -> confirmAction = "trunk"
+                ACTION_AC -> {
+                    val turnOff = snapshot.ac.value?.on == true
+                    runCloud(if (turnOff) ActionId.AC_OFF else ActionId.AC_ON, if (turnOff) "关空调" else "开空调") { result ->
+                        if (result is CommandResult.Confirmed) {
+                            VehicleStateCache.setAc(!turnOff)
+                            localNotice = if (turnOff) textAcOff else "空调已开"
+                        }
+                    }
+                }
+                ACTION_FLASH -> runCloud(ActionId.FLASH, "闪灯")
+                ACTION_WINDOWS -> confirmAction = "windows"
+                ACTION_FIND -> runCloud(ActionId.FIND, "寻车")
+                ACTION_START -> confirmAction = "start"
+                ACTION_FLAMEOUT -> confirmAction = "flameout"
+                ACTION_VENT -> runCloud(ActionId.WINDOWS_VENT, "透气")
+                else -> Unit
+            }
+        } else {
         val controller = ble
         if (controller == null) {
             localNotice = "未连接车辆"
@@ -321,6 +423,7 @@ private fun HomeContent(
                     }
                 }
             }
+        }
         }
     }
 
@@ -922,8 +1025,14 @@ private fun ChannelSwitch(
     authorized: Boolean,
 ) {
     val colors = RoadbookTheme.colors
+    // 通道状态行随所选通道变化：云端选中时显示云端可用性（会话是否有效），蓝牙选中时看 BLE 状态。
+    val cloudSessionOk = selected == "云端" &&
+        VehicleStatusRefresher.cloudChannel(LocalContext.current.applicationContext) != null
     val channelStatus = when {
         !authorized -> stringResource(R.string.home_channel_unauthorized)
+        selected == "云端" ->
+            if (cloudSessionOk) stringResource(R.string.home_channel_cloud_ready)
+            else stringResource(R.string.home_channel_cloud_needs_net)
         bleUi.connection is BleState.Ready -> stringResource(R.string.home_channel_key_authed)
         bleUi.connection is BleState.Connecting ||
         bleUi.connection is BleState.Authenticating ||
@@ -932,6 +1041,7 @@ private fun ChannelSwitch(
     }
     val statusColor = when {
         !authorized -> colors.warning
+        selected == "云端" && cloudSessionOk -> colors.success
         bleUi.connection is BleState.Ready -> colors.success
         bleUi.connection is BleState.Connecting ||
         bleUi.connection is BleState.Authenticating ||
