@@ -314,34 +314,36 @@ private fun StoreBottomBar(
                 .fillMaxWidth()
                 .height(FloatingBarHeight)
                 .onSizeChanged { barWidthPx = it.width }
-                // 玻璃底栏：阴影（浮起）+ 材质 + 顶边高光描边（玻璃最关键的一条亮边）。
+                // 玻璃底栏 v3（BYD 色系）：Regular 档（57% 填充，通透）+ 阴影浮起 +
+                // 发丝级顶边高光（1px、峰值 alpha 0x66）——高光只做「受光暗示」，
+                // 不再横贯整条顶边（v2 的 1.5px/0xB8 白条是塑料感来源）。
                 .shadow(
                     elevation = 16.dp,
                     shape = RoundedCornerShape(RoadbookTheme.Radius.bar),
                     ambientColor = Color(0x14000000),
-                    spotColor = Color(0x22000000)
+                    spotColor = Color(0x1F141416)
                 )
                 .liquidGlass(
-                    thickness = GlassThickness.Thick,
+                    thickness = GlassThickness.Regular,
                     shape = RoundedCornerShape(RoadbookTheme.Radius.bar)
                 )
                 .drawBehind {
-                    // 顶边 1.5px 高光描边 + 全周发丝分隔线：玻璃厚度与悬浮轮廓的关键。
+                    // 全周发丝分隔线 + 顶边 1px 淡高光：受光暗示而非装饰条。
                     val radius = RoadbookTheme.Radius.bar.toPx()
                     val outline = RoundedCornerShape(radius)
                         .createOutline(size, layoutDirection, this)
-                    drawOutline(outline, Color(0x2E000000), style = Stroke(width = 1f))
+                    drawOutline(outline, Color(0x24000000), style = Stroke(width = 1f))
                     val topHighlight = Brush.horizontalGradient(
                         colors = listOf(
                             Color(0x00FFFFFF),
-                            Color(0xB8FFFFFF),
+                            Color(0x66FFFFFF),
                             Color(0x00FFFFFF)
                         )
                     )
                     drawRoundRect(
                         brush = topHighlight,
                         topLeft = Offset(0f, 0f),
-                        size = Size(size.width, 1.5f),
+                        size = Size(size.width, 1f),
                         cornerRadius = CornerRadius(radius, radius)
                     )
                 }
@@ -416,7 +418,7 @@ private fun StoreBottomBar(
                                 elevation = 8.dp,
                                 shape = CircleShape,
                                 ambientColor = Color(0x1A000000),
-                                spotColor = Color(0x22000000)
+                                spotColor = Color(0x1F141416)
                             )
                             .liquidGlass(
                                 thickness = GlassThickness.Regular,

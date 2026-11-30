@@ -10,16 +10,17 @@ import androidx.compose.ui.graphics.Color
 /**
  * Roadbook v2 语义色 token，忠实对齐 BYD 控车（qinl）实际视觉。
  *
- * 本轮按参考截图（vivo 应用商店风格录屏分析）重定义：**黑主按钮**退役，改为
- * 冷浅灰蓝底 + 纯白大圆角卡 + 品牌蓝主按钮 体系。
+ * 本轮按 BYD 品牌色系重定义：**品牌蓝退役**，改为
+ * 冷浅灰底 + 纯白大圆角卡 + BYD 红主按钮 体系（黑白灰红 + 必要功能色）。
  *
  * 关键映射：
- * - [bg] 冷浅灰蓝 #F0F1F5（不再是暖纸白）。
+ * - [bg] 冷浅灰 #F2F3F5（BYD 官网同族灰底）。
  * - [surface] 纯白；卡片无边框、无可见阴影，靠大圆角（20dp）+ 大留白建立层级。
- * - [text] #1A1A1A 近黑；[textSecondary]/[textMuted] #8A8F99 灰。
- * - [accent] 主按钮品牌蓝 #2563EB（浅色）；暗色为亮蓝 #5A8CFF，[onAccent] 统一白。
- * - [link] iOS 蓝 #3478F6 / #5A9CFF：「编辑」「全部」等可点击文字专用。
- * - [chipSoft] 状态胶囊灰底 #ECEDF0（灰字 + 圆点），对应「未授权 / 待同步 / 最近 200 条」。
+ * - [text] #141414 BYD 近黑；[textSecondary]/[textMuted] 中性灰。
+ * - [accent] 主按钮 BYD 红 #C22A26（浅色）；暗色为亮红 #F2635C，[onAccent] 统一白。
+ *   红是唯一强调色，用在小面积关键动作上（主按钮/选中态），不铺满界面。
+ * - [link] iOS 蓝 #3478F6 / #5A9CFF：「编辑」「全部」等可点击文字专用（必要辅助色）。
+ * - [chipSoft] 状态胶囊灰底 #EBECEF（灰字 + 圆点），对应「未授权 / 待同步 / 最近 200 条」。
  * - [iconDecor] 淡橙黄 #FBF0DC：钥匙授权卡等图标装饰圆底。
  * - 语义态色（success/warning/danger）保留但极少出现，仍与品牌主色分离。
  */
@@ -71,23 +72,23 @@ data class RoadbookColors(
 )
 
 val LightRoadbookColors = RoadbookColors(
-    bg = Color(0xFFF0F1F5),
+    bg = Color(0xFFF2F3F5),
     surface = Color(0xFFFFFFFF),
-    surfaceAlt = Color(0xFFEFEFF3),
-    surfaceSunken = Color(0xFFE6E7EC),
-    text = Color(0xFF1A1A1A),
-    textSecondary = Color(0xFF8A8F99),
-    textMuted = Color(0xFFA8ADB6),
-    line = Color(0xFFE4E5EA),
-    lineStrong = Color(0xFFCFD1D8),
-    accent = Color(0xFF2563EB),
-    accentPressed = Color(0xFF1D4FD7),
+    surfaceAlt = Color(0xFFEFEFF2),
+    surfaceSunken = Color(0xFFE6E7EA),
+    text = Color(0xFF141414),
+    textSecondary = Color(0xFF878C95),
+    textMuted = Color(0xFFA6AAB2),
+    line = Color(0xFFE5E6E9),
+    lineStrong = Color(0xFFCFD1D5),
+    accent = Color(0xFFC22A26),
+    accentPressed = Color(0xFFA3221E),
     accentSoft = Color(0xFFE9E9EC),
     onAccent = Color(0xFFFFFFFF),
     link = Color(0xFF3478F6),
     linkPressed = Color(0xFF1E5FC4),
     linkSoft = Color(0xFFE8F0FE),
-    chipSoft = Color(0xFFECEDF0),
+    chipSoft = Color(0xFFEBECEF),
     iconDecor = Color(0xFFFBF0DC),
     success = Color(0xFF1A7F4B),
     successSoft = Color(0xFFE7F5EC),
@@ -100,8 +101,8 @@ val LightRoadbookColors = RoadbookColors(
     focus = Color(0xFF3478F6),
     disabled = Color(0xFFB3B7BF),
     skeleton = Color(0xFFE9E9EE),
-    chart1 = Color(0xFF2563EB),
-    chart2 = Color(0xFF3478F6),
+    chart1 = Color(0xFFC22A26),
+    chart2 = Color(0xFF55595F),
     chart3 = Color(0xFF1A7F4B),
     chart4 = Color(0xFFB45309),
     // 功能色板（浅色）：低饱和分类色 + 同系淡底，状态与动作一眼可辨
@@ -111,23 +112,23 @@ val LightRoadbookColors = RoadbookColors(
     funcVentSoft = Color(0xFFCCFBF1),
     funcTrunk = Color(0xFFB45309),     // 后备箱：琥珀橙（储物）
     funcTrunkSoft = Color(0xFFFEF3C7),
-    funcFind = Color(0xFF7C3AED),      // 寻车/闪灯：紫（提示光）
-    funcFindSoft = Color(0xFFEDE9FE),
+    funcFind = Color(0xFFC22A26),      // 寻车/闪灯：BYD 红（警示灯语义）
+    funcFindSoft = Color(0xFFFDECEA),
     overlay = Color(0x800E1116)
 )
 
 val DarkRoadbookColors = RoadbookColors(
-    bg = Color(0xFF0F1013),
-    surface = Color(0xFF1B1C20),
-    surfaceAlt = Color(0xFF24252A),
-    surfaceSunken = Color(0xFF15161A),
+    bg = Color(0xFF0E0F11),
+    surface = Color(0xFF1A1B1E),
+    surfaceAlt = Color(0xFF242528),
+    surfaceSunken = Color(0xFF141518),
     text = Color(0xFFF2F2F4),
-    textSecondary = Color(0xFF8A8F99),
+    textSecondary = Color(0xFF8D929B),
     textMuted = Color(0xFF6E727B),
-    line = Color(0xFF2A2B31),
+    line = Color(0xFF2A2B30),
     lineStrong = Color(0xFF3A3C44),
-    accent = Color(0xFF5A8CFF),
-    accentPressed = Color(0xFF7BA5FF),
+    accent = Color(0xFFF2635C),
+    accentPressed = Color(0xFFF88A84),
     accentSoft = Color(0xFF33343B),
     onAccent = Color(0xFFFFFFFF),
     link = Color(0xFF5A9CFF),
@@ -146,8 +147,8 @@ val DarkRoadbookColors = RoadbookColors(
     focus = Color(0xFF5A9CFF),
     disabled = Color(0xFF5B6673),
     skeleton = Color(0xFF232429),
-    chart1 = Color(0xFF5A8CFF),
-    chart2 = Color(0xFF5A9CFF),
+    chart1 = Color(0xFFF2635C),
+    chart2 = Color(0xFF8D929B),
     chart3 = Color(0xFF64D28B),
     chart4 = Color(0xFFFBBF24),
     // 功能色板（暗色）：提亮分类色 + 深色同系底
@@ -157,8 +158,8 @@ val DarkRoadbookColors = RoadbookColors(
     funcVentSoft = Color(0xFF0A2E2B),
     funcTrunk = Color(0xFFFBBF24),
     funcTrunkSoft = Color(0xFF2E2408),
-    funcFind = Color(0xFFA78BFA),
-    funcFindSoft = Color(0xFF241A3D),
+    funcFind = Color(0xFFF2635C),
+    funcFindSoft = Color(0xFF351416),
     overlay = Color(0xA8000000)
 )
 
@@ -166,8 +167,8 @@ val DarkRoadbookColors = RoadbookColors(
  * 完整 Material3 浅色 scheme。每个槽位都由 Roadbook token 赋值，
  * 保证 Material3 默认紫/灰不会漏进 UI。
  *
- * 注意 [primary] 语义已切换为**主按钮品牌蓝**：浅色 primary = #2563EB、onPrimary = 白；
- * 暗色 primary = 亮蓝 #5A8CFF、onPrimary = 白（[onAccent] 统一白）。
+ * 注意 [primary] 语义已切换为**主按钮 BYD 红**：浅色 primary = #C22A26、onPrimary = 白；
+ * 暗色 primary = 亮红 #F2635C、onPrimary = 白（[onAccent] 统一白）。
  */
 val LightRoadbookColorScheme: ColorScheme = lightColorScheme(
     primary = LightRoadbookColors.accent,
@@ -211,7 +212,7 @@ val LightRoadbookColorScheme: ColorScheme = lightColorScheme(
 /**
  * 完整 Material3 暗色 scheme，由同一套 token 派生。
  *
- * 暗色 [primary] = 亮蓝 #5A8CFF、[onPrimary] = 白，与浅色同为蓝底白字胶囊。
+ * 暗色 [primary] = 亮红 #F2635C、[onPrimary] = 白，与浅色同为红底白字胶囊。
  */
 val DarkRoadbookColorScheme: ColorScheme = darkColorScheme(
     primary = DarkRoadbookColors.accent,

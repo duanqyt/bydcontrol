@@ -78,16 +78,16 @@ data class GlassTokens(
     val shadowSpotBlur: Dp = shadowBlur * 0.5f
 )
 
-/** 浅色（日间）玻璃材质 token。底色取暖纸白，与品牌 surface 一致。 */
+/** 浅色（日间）玻璃材质 token。底色取 BYD 冷灰白面，与品牌 bg/surface 同族。 */
 val LightGlassTokens = mapOf(
     GlassThickness.Thin to GlassTokens(
-        baseColor = Color(0xFFFCFBF7),
-        fill = Color(0x6BFCFBF7),       // ~42% 填充
-        solidFill = Color(0xFFF1EFE7),
+        baseColor = Color(0xFFF7F8FA),
+        fill = Color(0x6BF7F8FA),       // ~42% 填充
+        solidFill = Color(0xFFEFF1F4),
         blur = 18.dp,
         edgeColor = Color(0x54FFFFFF),  // 白 33%
         highlightColor = Color(0x99FFFFFF), // 白 60%
-        shadowColor = Color(0x2615181D), // 品牌墨 15%
+        shadowColor = Color(0x26141416), // BYD 近黑 15%
         shadowBlur = 22.dp,
         shadowOffsetY = 6.dp,
         saturation = 1.4f,
@@ -95,55 +95,55 @@ val LightGlassTokens = mapOf(
         innerHighlightColor = Color(0xB3FFFFFF), // 内衬高光描边
         // D3 去画框：阴影色 alpha 下调，避免浅色下玻璃外缘形成灰厚框。
         // ambient 弥散大气阴影压到 ~6%，spot 近场投影压到 ~12%，观感=浮而不飘。
-        shadowAmbientColor = Color(0x0F15181D), // 环境阴影更淡、更散
+        shadowAmbientColor = Color(0x0F141416), // 环境阴影更淡、更散
         shadowAmbientBlur = 22.dp,
-        shadowSpotColor = Color(0x1F15181D),   // 聚光阴影更淡、更近
+        shadowSpotColor = Color(0x1F141416),   // 聚光阴影更淡、更近
         shadowSpotBlur = 11.dp
     ),
     GlassThickness.Regular to GlassTokens(
-        baseColor = Color(0xFFFCFBF7),
-        fill = Color(0x93FCFBF7),       // ~57% 填充
-        solidFill = Color(0xFFF0EEE6),
+        baseColor = Color(0xFFF7F8FA),
+        fill = Color(0x93F7F8FA),       // ~57% 填充
+        solidFill = Color(0xFFEFF0F3),
         blur = 24.dp,
         edgeColor = Color(0x54FFFFFF),
         highlightColor = Color(0x99FFFFFF),
-        shadowColor = Color(0x2615181D),
+        shadowColor = Color(0x26141416),
         shadowBlur = 30.dp,
         shadowOffsetY = 8.dp,
         saturation = 1.4f,
         rimLightColor = Color(0xCCFFFFFF),
         innerHighlightColor = Color(0xB3FFFFFF),
-        shadowAmbientColor = Color(0x1015181D),
+        shadowAmbientColor = Color(0x10141416),
         shadowAmbientBlur = 30.dp,
-        shadowSpotColor = Color(0x2215181D),
+        shadowSpotColor = Color(0x22141416),
         shadowSpotBlur = 13.dp
     ),
     GlassThickness.Thick to GlassTokens(
-        baseColor = Color(0xFFFCFBF7),
-        fill = Color(0xC0FCFBF7),       // ~75% 填充
-        solidFill = Color(0xFFF2F1EA),
+        baseColor = Color(0xFFF7F8FA),
+        fill = Color(0xC0F7F8FA),       // ~75% 填充
+        solidFill = Color(0xFFF1F2F4),
         blur = 28.dp,
         edgeColor = Color(0x54FFFFFF),
         highlightColor = Color(0x99FFFFFF),
-        shadowColor = Color(0x4015181D), // 层级更高，阴影略深
+        shadowColor = Color(0x40141416), // 层级更高，阴影略深
         shadowBlur = 38.dp,
         shadowOffsetY = 10.dp,
         saturation = 1.4f,
         rimLightColor = Color(0xD9FFFFFF),
         innerHighlightColor = Color(0xBBFFFFFF),
-        shadowAmbientColor = Color(0x1415181D),
+        shadowAmbientColor = Color(0x14141416),
         shadowAmbientBlur = 38.dp,
-        shadowSpotColor = Color(0x2815181D),
+        shadowSpotColor = Color(0x28141416),
         shadowSpotBlur = 15.dp
     )
 )
 
-/** 深色（夜间）玻璃材质 token。底色取石墨面，填充更不透明、高光更暗。 */
+/** 深色（夜间）玻璃材质 token。底色取 BYD 石墨面，填充更不透明、高光更暗。 */
 val DarkGlassTokens = mapOf(
     GlassThickness.Thin to GlassTokens(
-        baseColor = Color(0xFF1B222C),
-        fill = Color(0x801B222C),       // 50% 填充，夜间需更高不透明度
-        solidFill = Color(0xFF1E252E),
+        baseColor = Color(0xFF191A1E),
+        fill = Color(0x8019191E),       // 50% 填充，夜间需更高不透明度
+        solidFill = Color(0xFF1C1D22),
         blur = 18.dp,
         edgeColor = Color(0x2BFFFFFF),  // 白 17%
         highlightColor = Color(0x38FFFFFF), // 白 22%
@@ -159,9 +159,9 @@ val DarkGlassTokens = mapOf(
         shadowSpotBlur = 11.dp
     ),
     GlassThickness.Regular to GlassTokens(
-        baseColor = Color(0xFF1B222C),
-        fill = Color(0xA61B222C),       // ~65% 填充
-        solidFill = Color(0xFF1E252E),
+        baseColor = Color(0xFF191A1E),
+        fill = Color(0xA619191E),       // ~65% 填充
+        solidFill = Color(0xFF1C1D22),
         blur = 24.dp,
         edgeColor = Color(0x2BFFFFFF),
         highlightColor = Color(0x38FFFFFF),
@@ -177,9 +177,9 @@ val DarkGlassTokens = mapOf(
         shadowSpotBlur = 13.dp
     ),
     GlassThickness.Thick to GlassTokens(
-        baseColor = Color(0xFF171D26),
-        fill = Color(0xC5171D26),       // ~77% 填充
-        solidFill = Color(0xFF191F28),
+        baseColor = Color(0xFF15161A),
+        fill = Color(0xC515161A),       // ~77% 填充
+        solidFill = Color(0xFF17181D),
         blur = 28.dp,
         edgeColor = Color(0x2BFFFFFF),
         highlightColor = Color(0x38FFFFFF),
