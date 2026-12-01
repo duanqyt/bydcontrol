@@ -61,8 +61,8 @@ class BydControlService : Service() {
     private var observeJob: Job? = null
     private var tickJob: Job? = null
     private lateinit var controller: BleLiveController
-    /** 当前连续「非 Ready」的起始时刻（0L = 当前 Ready）；用于 2s 后清波形。 */
-    private var notReadySince = 0L
+    /** 当前连续「无新鲜采样」的起始时刻（0L = 刚有样本）；用于 10s 后清波形。 */
+    private var noSampleSince = 0L
     /** 上次因链路中断调用 [RssiBus.resetLink] 的时刻（去重，避免每 tick 重复清空）。 */
     private var lastLinkResetAt = 0L
 
@@ -167,18 +167,20 @@ class BydControlService : Service() {
                 val ui = controller.ui.value
                 val connected = ui.connection
                 val ready = connected is BleState.Ready
-                // 采集门控：只有 Ready 且确有 RSSI 才把样本交给引擎；非 Ready 时传
-                // Int.MIN_VALUE，避免把 UI 上残留的旧 rssi 当新样本推入波形。
-                val rssi = if (ready && ui.rssi != Int.MIN_VALUE) ui.rssi else Int.MIN_VALUE
-                if (ready) {
-                    notReadySince = 0L
-                } else if (notReadySince == 0L) {
-                    notReadySince = now
+                // 采样门控改为“样本新鲜度”：广播扫描在未连接时也会产出 RSSI，
+                // 只有超过 SAMPLE_FRESH_MS 没有新样本才当作断采（不能按连接态门控）。
+                val fresh = ui.rssi != Int.MIN_VALUE &&
+                    now - controller.rssiAt.value <= SAMPLE_FRESH_MS
+                val rssi = if (fresh) ui.rssi else Int.MIN_VALUE
+                if (fresh) {
+                    noSampleSince = 0L
+                } else if (noSampleSince == 0L) {
+                    noSampleSince = now
                 }
-                // 连续非 Ready ≥2s：清一次波形/判定并标记采集中断（同一次中断只清一次）。
-                val linkLost = !ready && now - notReadySince >= LINK_LOST_RESET_MS
+                // 连续无新鲜样本 ≥10s：清一次波形/判定并标记采集中断（同一次中断只清一次）。
+                val noSample = !fresh && now - noSampleSince >= NO_SAMPLE_RESET_MS
                 // lastLinkResetAt 仅当早于本次中断起点时才清：一次中断只 reset 一次。
-                if (linkLost && lastLinkResetAt < notReadySince) {
+                if (noSample && lastLinkResetAt < noSampleSince) {
                     lastLinkResetAt = now
                     RssiBus.resetLink()
                 }
@@ -204,10 +206,14 @@ class BydControlService : Service() {
                         else -> tick.judgment.ifBlank { "--" }
                     }
                 )
-                RssiBus.lastConnState = if (linkLost) "采集中断" else when (connected) {
-                    is BleState.Ready -> "已直连"
-                    is BleState.Connecting, is BleState.Scanning, is BleState.Authenticating -> "连接中"
-                    is BleState.Degraded -> "连接异常"
+                RssiBus.lastConnState = when {
+                    noSample -> "采集中断"
+                    ready -> "已直连"
+                    fresh -> "扫描中"
+                    connected is BleState.Connecting ||
+                        connected is BleState.Scanning ||
+                        connected is BleState.Authenticating -> "连接中"
+                    connected is BleState.Degraded -> "连接异常"
                     else -> "未运行"
                 }
                 // 阶段 3：按决策执行对应自动化链（开关关闭时决策恒为 NONE/PAUSED，不会触发）。
@@ -386,8 +392,10 @@ class BydControlService : Service() {
         private const val CLOUD_REFRESH_MS = 10_000L
         /** 同一自动化链动作冷却，防每 tick 重复触发。 */
         private const val ACTION_COOLDOWN_MS = 20_000L
-        /** 连续非 Ready 达到该时长即清一次波形（采集中断展示）。 */
-        private const val LINK_LOST_RESET_MS = 2_000L
+        /** 采样新鲜度：超过该时长没有新 RSSI 视为断采（扫描广播稀疏时留足窗口）。 */
+        private const val SAMPLE_FRESH_MS = 3_000L
+        /** 连续无新鲜样本达到该时长即清一次波形（采集中断展示）。 */
+        private const val NO_SAMPLE_RESET_MS = 10_000L
 
         fun start(context: Context) {
             val intent = Intent(context, BydControlService::class.java)

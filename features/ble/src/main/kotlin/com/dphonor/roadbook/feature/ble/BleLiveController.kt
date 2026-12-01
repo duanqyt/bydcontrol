@@ -133,6 +133,9 @@ class BleLiveController(context: Context) {
     private val _rssiTimeline = MutableStateFlow<List<RssiSample>>(emptyList())
     val rssiTimeline: StateFlow<List<RssiSample>> = _rssiTimeline.asStateFlow()
 
+    /** 最近一次有效 RSSI 的时间戳（扫描或 GATT），服务据此判断样本是否新鲜。 */
+    val rssiAt: StateFlow<Long> = coordinator.rssiAt
+
     /** 控制事件标记（解锁/锁车/其他指令确认时刻），叠加在时序图上。 */
     private val _controlEvents = MutableStateFlow<List<ControlEvent>>(emptyList())
     val controlEvents: StateFlow<List<ControlEvent>> = _controlEvents.asStateFlow()
@@ -185,15 +188,8 @@ class BleLiveController(context: Context) {
                 if (mac != _boundMac.value) _boundMac.value = mac
             }
         }
-        // 断链/失败时清空本地历史，避免重连后新旧曲线拼接。
-        scope.launch {
-            coordinator.state.collect { state ->
-                if (state is BleState.Idle || state is BleState.Disabled || state is BleState.Degraded) {
-                    _rssiHistory.value = emptyList()
-                    _rssiTimeline.value = emptyList()
-                }
-            }
-        }
+        // 扫描采样时连接态可能是 Idle，不能按连接态清历史；
+        // 历史改由用户主动 disconnect() 清理，避免广播稀疏时误清。
         scope.launch {
             coordinator.rssi.collect { value ->
                 if (value != Int.MIN_VALUE) {
@@ -309,6 +305,9 @@ class BleLiveController(context: Context) {
 
     fun disconnect() {
         coordinator.disconnect()
+        // 主动断开才清本地历史，避免新旧曲线拼接。
+        _rssiHistory.value = emptyList()
+        _rssiTimeline.value = emptyList()
         log("已断开")
     }
 

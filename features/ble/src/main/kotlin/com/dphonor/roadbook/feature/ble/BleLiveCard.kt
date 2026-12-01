@@ -161,7 +161,8 @@ fun BleLiveCard(
     }
 
     // 空图提示：链路仍在（直连/连接中）等采样，否则说明采集已停。
-    val collecting = ui.isReady || ui.isWorking || RssiBus.lastConnState == "已直连"
+    val collecting = ui.isReady || ui.isWorking ||
+        RssiBus.lastConnState == "已直连" || RssiBus.lastConnState == "扫描中"
     val emptyWaveText = stringResource(
         if (collecting) R.string.ble_wave_waiting_sample else R.string.ble_wave_collect_stopped
     )
