@@ -629,8 +629,11 @@ private fun HomeContent(
 
 
 /**
- * 页面级标题区（卡外）：车辆名大粗黑体 + 连接状态副标题 + 右侧 40dp 图标钮
- * （铃铛通知位预留 / 齿轮跳设置 / 刷新图标钮）。
+ * 页面级标题区（v4 重设计）：一行「车辆身份条」。
+ *
+ * 布局：左侧 36dp 圆角方形车辆徽标 + 车辆名（大黑体）+ 带状态圆点的副标题；
+ * 右侧仅保留刷新图标钮（安静样式）。旧版右侧"刷新+设置"两个悬浮图标钮删除
+ * （设置与顶栏「设置」入口重复；审计反馈右侧按钮突兀）。
  */
 @Composable
 private fun TitleArea(
@@ -642,7 +645,6 @@ private fun TitleArea(
     onGoSettings: () -> Unit,
 ) {
     val colors = RoadbookTheme.colors
-    // 车辆名：无授权时诚实显示「车况需授权」而非「未绑定车辆」（避免与「已连接」矛盾）。
     val name = when {
         snapshot.name.value?.takeIf { it.isNotBlank() } != null -> snapshot.name.value!!
         authorized -> stringResource(R.string.home_unknown_vehicle)
@@ -653,44 +655,61 @@ private fun TitleArea(
         authorized -> stringResource(R.string.home_conn_connected)
         else -> stringResource(R.string.home_conn_connected_unauthorized)
     }
+    // 状态圆点：已连接 = success 绿；未连接 = 中性灰。
+    val dotColor = if (connected) colors.success else colors.textMuted
 
-    Column(
+    Row(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.xs)
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+        // 车辆徽标：36dp 圆角方 + surfaceAlt 底 + 车图形（20dp，灰）
+        Surface(
+            shape = RoundedCornerShape(RoadbookTheme.Radius.sm),
+            color = colors.surfaceAlt
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = name,
-                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Black),
-                    color = colors.text,
-                    maxLines = 1
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .padding(8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = painterResource(RoadbookIcon.Car),
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = colors.textSecondary
                 )
-                Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.xs))
+            }
+        }
+        Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.md))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = name,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Black),
+                color = colors.text,
+                maxLines = 1
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .background(dotColor, CircleShape)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textMuted
                 )
             }
-            Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.sm))
-            // 标题区只保留有真实功能的动作：刷新车况 / 设置。
-            // 旧版无功能铃铛占位钮删除（审计：突兀且无用）。
-            TitleIconButton(
-                iconRes = RoadbookIcon.Refresh,
-                contentDescription = stringResource(R.string.home_action_refresh),
-                fetching = fetching,
-                onClick = onRefresh
-            )
-            TitleIconButton(
-                iconRes = RoadbookIcon.Sliders,
-                contentDescription = "设置",
-                onClick = onGoSettings
-            )
         }
+        Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.sm))
+        TitleIconButton(
+            iconRes = RoadbookIcon.Refresh,
+            contentDescription = stringResource(R.string.home_action_refresh),
+            fetching = fetching,
+            onClick = onRefresh
+        )
     }
 }
 
