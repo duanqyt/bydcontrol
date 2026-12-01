@@ -809,9 +809,10 @@ private fun HeroCard(
                 null, PowerState.UNKNOWN -> missing
             }
             val windowStates = snapshot.windowsOpen.values.mapNotNull { it.value }
+            // windowsOpen 语义：true=开，false=关。any{it} = 存在开着的窗 → 未关。
             val windowText = when {
                 windowStates.isEmpty() -> missing
-                windowStates.any { !it } -> stringResource(R.string.home_windows_summary_some_open)
+                windowStates.any { it } -> stringResource(R.string.home_windows_summary_some_open)
                 else -> stringResource(R.string.home_windows_summary_all_closed)
             }
             val trunkText = when (snapshot.trunkOpen.value) {
@@ -841,7 +842,7 @@ private fun HeroCard(
                 })
                 HeroStatusChip(
                     text = windowText,
-                    tone = if (windowStates.any { !it }) StatusTone.Warning else StatusTone.Neutral
+                    tone = if (windowStates.any { it }) StatusTone.Warning else StatusTone.Neutral
                 )
                 HeroStatusChip(
                     text = trunkText,
