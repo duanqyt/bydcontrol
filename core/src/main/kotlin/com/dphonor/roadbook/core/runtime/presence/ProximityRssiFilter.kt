@@ -27,8 +27,11 @@ import kotlin.math.roundToInt
  * 默认参数来源：规格书 §9.1 关键默认参数速查。
  */
 class ProximityRssiFilter(
-    private val config: Config = Config(),
+    config: Config = Config(),
 ) {
+
+    /** 当前生效参数：阈值可运行时更新（[setThresholds]），其余参数初始化后不变。 */
+    private var config: Config = config
 
     /** 净化链默认参数。全部可配置，默认值来源：规格书 §9.1。 */
     data class Config(
@@ -97,6 +100,9 @@ class ProximityRssiFilter(
     /** 上一已接受的净化候选值（原始值经野值判定后的值），用于单步跳变拦截。 */
     private var lastCandidate: Double? = null
 
+    /** 连续被单步跳变拦截的帧数；达到 [Config.maxReject] 视为真实跳变并强制接受。 */
+    private var blockedFrames = 0
+
     /** 当前判定状态：true=靠近中，false=远离。 */
     private var near = false
 
@@ -113,19 +119,42 @@ class ProximityRssiFilter(
         val outlier = pred != null && abs(candidate - pred) > config.outlierDb
 
         // 3) 单步跳变拦截：相邻净化样本差 > stepJumpDb → 拦，沿用上一净化值。
+        //    连续 maxReject 帧仍跳变时视为真实跳变（重连/遮挡恢复），重建窗口并接受，
+        //    避免 judged 永久卡在旧值。
         val prev = lastCandidate
         if (prev != null && abs(candidate - prev) > config.stepJumpDb) {
+            blockedFrames += 1
+            if (blockedFrames < config.maxReject) {
+                return Sample(
+                    raw = raw,
+                    judged = ema?.roundToInt() ?: raw,
+                    outlier = outlier,
+                    blocked = true,
+                    forced = false,
+                    near = near,
+                    far = !near,
+                    event = null,
+                )
+            }
+            window.clear()
+            ema = candidate
+            lastCandidate = candidate
+            blockedFrames = 0
+            rejects = 0
+            val judged = candidate.roundToInt()
+            val event = applyJudgement(judged, now, pocketOffsetDb)
             return Sample(
                 raw = raw,
-                judged = ema?.roundToInt() ?: raw,
+                judged = judged,
                 outlier = outlier,
-                blocked = true,
-                forced = false,
+                blocked = false,
+                forced = true,
                 near = near,
                 far = !near,
-                event = null,
+                event = event,
             )
         }
+        blockedFrames = 0
 
         // 4) 野值连续计数 + 降 alpha 阻尼；连续 maxReject 次 → 强制接受 + 清窗。
         val force = outlier && (rejects + 1) >= config.maxReject
@@ -209,8 +238,23 @@ class ProximityRssiFilter(
         ema = null
         rejects = 0
         lastCandidate = null
+        blockedFrames = 0
         near = false
         farSince = null
+    }
+
+    /**
+     * 更新进入/离开阈值（只改 [Config.enterDb] / [Config.exitDb]，其余参数不动）。
+     *
+     * 合法性校验：enter 必须强于 exit（enter > exit），否则保持原值不变。
+     * 阈值变化不重置净化状态，下一帧采样按新阈值判定。
+     *
+     * @return true=已应用；false=非法被忽略
+     */
+    fun setThresholds(enterDb: Int, exitDb: Int): Boolean {
+        if (enterDb <= exitDb) return false
+        config = config.copy(enterDb = enterDb, exitDb = exitDb)
+        return true
     }
 
     private fun predictCurrent(): Double? = regressionPredict(window.toList())

@@ -9,6 +9,7 @@ import com.dphonor.roadbook.core.domain.CommandResult
 import com.dphonor.roadbook.core.domain.TriggerSource
 import com.dphonor.roadbook.core.protocol.BleState
 import com.dphonor.roadbook.core.protocol.ConnectReason
+import com.dphonor.roadbook.core.runtime.GuardEngine
 import com.dphonor.roadbook.protocol.real.LegacyBleCoordinator
 import com.dphonor.roadbook.protocol.real.StatusSubscriber
 import com.dphonor.roadbook.data.automation.AutomationSettings
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -117,8 +119,11 @@ class BleLiveController(context: Context) {
     private val _keyNumber = MutableStateFlow(coordinator.keyNumber)
     private val _boundMac = MutableStateFlow(coordinator.boundMac)
 
-    private val _automation = MutableStateFlow(BleAutomation())
+    private val _automation = MutableStateFlow(readAutomation(AutomationSettings.readSwitches(appContext)))
     val automation: StateFlow<BleAutomation> = _automation.asStateFlow()
+
+    /** 同步读车钥匙状态：服务冷启动时 ui 首次组合尚未发射，用这里避免漏连。 */
+    val hasKeyNow: Boolean get() = coordinator.hasKey
 
     private val _rssiHistory = MutableStateFlow<List<Int>>(emptyList())
     /** 最近 60 个 RSSI 采样，供蓝牙页波形使用。 */
@@ -164,18 +169,29 @@ class BleLiveController(context: Context) {
 
     init {
         scope.launch { presenceLoop() }
-        // 自动化开关只读同步：唯一事实源在 AutomationSettings（guard prefs），
-        // UI 写入后经 changes 广播回流到这里，BLE 页展示与阈值线同源刷新。
+        // 自动化开关/阈值只读同步：唯一事实源在 AutomationSettings（guard prefs），
+        // UI 写入后经 switches / changes 回流到这里，BLE 页展示与阈值线同源刷新。
         scope.launch {
-            AutomationSettings.switches.collect { s ->
-                val ctx = appContext
-                _automation.value = BleAutomation(
-                    approachUnlock = s.autoUnlock,
-                    leaveLock = s.autoLock,
-                    enterThreshold = AutomationSettings.ENTER_THRESHOLD_DB,
-                    leaveThreshold = AutomationSettings.LEAVE_THRESHOLD_DB,
-                    pausedUntil = AutomationSettings.pausedUntil(ctx),
-                )
+            combine(
+                AutomationSettings.switches,
+                AutomationSettings.changes.onStart { emit(Unit) },
+            ) { switches, _ -> switches }.collect { switches ->
+                _automation.value = readAutomation(switches)
+            }
+        }
+        // 连接成功后协调器会学习车机 MAC 并更新该流；绑定/扫码后也经此回流。
+        scope.launch {
+            coordinator.boundMacFlow.collect { mac ->
+                if (mac != _boundMac.value) _boundMac.value = mac
+            }
+        }
+        // 断链/失败时清空本地历史，避免重连后新旧曲线拼接。
+        scope.launch {
+            coordinator.state.collect { state ->
+                if (state is BleState.Idle || state is BleState.Disabled || state is BleState.Degraded) {
+                    _rssiHistory.value = emptyList()
+                    _rssiTimeline.value = emptyList()
+                }
             }
         }
         scope.launch {
@@ -197,6 +213,30 @@ class BleLiveController(context: Context) {
         }
         // 状态订阅（P0-3）：接线订阅协调器，认证通过后自动发订阅指令、收推送帧。
         statusSubscriber.start()
+    }
+
+    /** 读取同一份 guard prefs 的自动化快照（开关 + 阈值 + 暂停截止）。 */
+    private fun readAutomation(switches: GuardEngine.Switches): BleAutomation = BleAutomation(
+        approachUnlock = switches.autoUnlock,
+        leaveLock = switches.autoLock,
+        enterThreshold = AutomationSettings.enterThreshold(appContext),
+        leaveThreshold = AutomationSettings.leaveThreshold(appContext),
+        pausedUntil = AutomationSettings.pausedUntil(appContext),
+    )
+
+    /**
+     * 落盘进入/离开阈值（唯一事实源 guard prefs，GuardEngine 判定同源）。
+     * 无效值（越界或进入不高于离开）不改动任何状态并返回 false。
+     */
+    fun setThresholds(enter: Int, leave: Int): Boolean {
+        val ok = AutomationSettings.setThresholds(appContext, enter, leave)
+        if (ok) {
+            _automation.value = readAutomation(AutomationSettings.readSwitches(appContext))
+            log("阈值已保存：进入 $enter dBm / 离开 $leave dBm")
+        } else {
+            log("阈值未保存：进入 $enter / 离开 $leave 无效", error = true)
+        }
+        return ok
     }
 
     /** 临时下车：暂停自动解锁/锁车 30 分钟，手动控制不受影响。持久化到 guard prefs。 */
@@ -229,10 +269,11 @@ class BleLiveController(context: Context) {
                 below = 0
                 return@collect
             }
-            if (rssi >= AutomationSettings.ENTER_THRESHOLD_DB) {
+            val thresholds = _automation.value
+            if (rssi >= thresholds.enterThreshold) {
                 above += 1
                 below = 0
-            } else if (rssi <= AutomationSettings.LEAVE_THRESHOLD_DB) {
+            } else if (rssi <= thresholds.leaveThreshold) {
                 below += 1
                 above = 0
             } else {

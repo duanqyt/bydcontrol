@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +45,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -53,7 +55,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dphonor.roadbook.core.protocol.BleState
 import com.dphonor.roadbook.core.runtime.presence.RssiBus
-import com.dphonor.roadbook.data.automation.AutomationSettings
 import com.dphonor.roadbook.designsystem.components.actions.PrimaryButton
 import com.dphonor.roadbook.designsystem.components.actions.QuietButton
 import com.dphonor.roadbook.designsystem.components.actions.StatusPill
@@ -105,10 +106,19 @@ fun BleLiveCard(
     val points = remember(tick) { RssiBus.snapshotPoints() }
     val events = remember(tick) { RssiBus.snapshotEvents() }
     val judgment = remember(tick) { RssiBus.lastJudgment }
+    // 时间轴右端跟随的真实时钟：随同一个 500ms tick 推进，无新采样时刻度也不冻结。
+    val now = remember(tick) { System.currentTimeMillis() }
 
     // 阈值（长按拖动 / 参数区可调；写 guard prefs，服务端同步）。
-    var enterDb by remember { mutableStateOf(AutomationSettings.ENTER_THRESHOLD_DB) }
-    var leaveDb by remember { mutableStateOf(AutomationSettings.LEAVE_THRESHOLD_DB) }
+    // 唯一事实源是 controller.automation（AutomationSettings），本地仅拖动期间暂存。
+    val automation by controller.automation.collectAsStateWithLifecycle()
+    var enterDb by remember { mutableStateOf(automation.enterThreshold) }
+    var leaveDb by remember { mutableStateOf(automation.leaveThreshold) }
+    var thresholdDirty by remember { mutableStateOf(false) }
+    LaunchedEffect(automation) {
+        enterDb = automation.enterThreshold
+        leaveDb = automation.leaveThreshold
+    }
 
     // 窗口缩放（15s ~ 10min）与历史拖动偏移。
     var windowMs by remember { mutableLongStateOf(120_000L) }
@@ -150,6 +160,12 @@ fun BleLiveCard(
         else -> StatusTone.Neutral
     }
 
+    // 空图提示：链路仍在（直连/连接中）等采样，否则说明采集已停。
+    val collecting = ui.isReady || ui.isWorking || RssiBus.lastConnState == "已直连"
+    val emptyWaveText = stringResource(
+        if (collecting) R.string.ble_wave_waiting_sample else R.string.ble_wave_collect_stopped
+    )
+
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
@@ -188,10 +204,31 @@ fun BleLiveCard(
                 leaveDb = leaveDb,
                 windowMs = windowMs,
                 viewEndShiftMs = viewEndShiftMs,
+                now = now,
+                emptyText = emptyWaveText,
                 onWindowChange = { windowMs = it },
                 onViewShiftChange = { viewEndShiftMs = it },
-                onEnterDrag = { enterDb = it.coerceIn(leaveDb + 4, -40) },
-                onLeaveDrag = { leaveDb = it.coerceIn(-100, enterDb - 4) },
+                onEnterDrag = {
+                    enterDb = it.coerceIn(leaveDb + 4, -40)
+                    thresholdDirty = true
+                },
+                onLeaveDrag = {
+                    leaveDb = it.coerceIn(-100, enterDb - 4)
+                    thresholdDirty = true
+                },
+                onThresholdCommit = {
+                    // 拖动结束即落盘；失败时回读 automation 复位阈值线。
+                    if (thresholdDirty) {
+                        thresholdDirty = false
+                        val current = controller.automation.value
+                        if (enterDb != current.enterThreshold || leaveDb != current.leaveThreshold) {
+                            if (!controller.setThresholds(enterDb, leaveDb)) {
+                                enterDb = current.enterThreshold
+                                leaveDb = current.leaveThreshold
+                            }
+                        }
+                    }
+                },
                 onReset = {
                     windowMs = 120_000L
                     viewEndShiftMs = 0L
@@ -432,6 +469,8 @@ private fun WaveChart(
     leaveDb: Int,
     windowMs: Long,
     viewEndShiftMs: Long,
+    now: Long,
+    emptyText: String,
     onWindowChange: (Long) -> Unit,
     onViewShiftChange: (Long) -> Unit,
     onEnterDrag: (Int) -> Unit,
@@ -448,13 +487,18 @@ private fun WaveChart(
     // 手势状态：长按拖动目标（进入/离开阈值线）。
     var dragTarget by remember { mutableStateOf<String?>(null) }
 
-    // 手势 lambda 里读到的最新值（pointerInput key 固定时避免闭包过期）。
-    val windowMsRef = windowMs
-    val viewEndShiftRef = viewEndShiftMs
+    // 手势 lambda 里读到的最新值：pointerInput 不随阈值/窗口变化重启，
+    // 否则拖动过程中每次 onDrag 改阈值都会取消手势、拿不到 onDragEnd（松手不落盘）。
+    val enterDbLatest by rememberUpdatedState(enterDb)
+    val leaveDbLatest by rememberUpdatedState(leaveDb)
+    val windowMsLatest by rememberUpdatedState(windowMs)
+    val viewEndShiftLatest by rememberUpdatedState(viewEndShiftMs)
 
-    // 视窗结束时刻 = 最新采样 - shift。
+    // 视窗结束时刻：未拖动历史时跟随当前时钟（无新采样也持续前进），
+    // 拖动历史时锚在最后采样点减去拖动偏移。
     val lastTs = points.lastOrNull()?.ts ?: 0L
-    val viewEnd = lastTs - viewEndShiftMs
+    val anchorTs = if (lastTs > 0L) lastTs else now
+    val viewEnd = if (viewEndShiftMs == 0L) maxOf(anchorTs, now) else anchorTs - viewEndShiftMs
     val viewStart = viewEnd - windowMs
 
     // 阈值线 y 位置的命中判定需要图表几何；用 Box 包一层记下绘制区域。
@@ -465,7 +509,7 @@ private fun WaveChart(
 
     Canvas(
         modifier = modifier
-            .pointerInput(enterDb, leaveDb) {
+            .pointerInput(Unit) {
                 // 双击还原
                 detectTapGestures(onDoubleTap = { onReset() })
             }
@@ -473,21 +517,21 @@ private fun WaveChart(
                 // 双指缩放窗口（15s ~ 10min）
                 detectTransformGestures { _, _, zoom, _ ->
                     if (zoom != 1f) {
-                        val newWindow = (windowMsRef / zoom).toLong()
+                        val newWindow = (windowMsLatest / zoom).toLong()
                             .coerceIn(WINDOW_CHOICES.first(), WINDOW_CHOICES.last())
                         onWindowChange(newWindow)
                     }
                 }
             }
-            .pointerInput(enterDb, leaveDb, windowMs) {
+            .pointerInput(Unit) {
                 // 长按拖动：先判定目标（阈值线 / 平移），再拖
                 detectDragGesturesAfterLongPress(
                     onDragStart = { offset ->
                         val span = (chartBottomPx - chartTopPx).coerceAtLeast(1f)
                         val rssiAt = (chartBottomPx - offset.y) / span * (maxRssi - minRssi) + minRssi
                         dragTarget = when {
-                            kotlin.math.abs(rssiAt - enterDb) < 4f -> "enter"
-                            kotlin.math.abs(rssiAt - leaveDb) < 4f -> "leave"
+                            kotlin.math.abs(rssiAt - enterDbLatest) < 4f -> "enter"
+                            kotlin.math.abs(rssiAt - leaveDbLatest) < 4f -> "leave"
                             else -> "pan"
                         }
                     },
@@ -507,7 +551,7 @@ private fun WaveChart(
                                 ((chartBottomPx - change.position.y) / span * (maxRssi - minRssi) + minRssi).toInt()
                             )
                             else -> onViewShiftChange(
-                                (viewEndShiftRef + dragAmount.x * windowMs / size.width).toLong().coerceAtLeast(0)
+                                (viewEndShiftLatest + dragAmount.x * windowMsLatest / size.width).toLong().coerceAtLeast(0)
                             )
                         }
                     }
@@ -528,6 +572,8 @@ private fun WaveChart(
             chartBottom - ((rssi - minRssi) / (maxRssi - minRssi)).coerceIn(0f, 1f) * chartHeight
         fun timeToX(at: Long): Float =
             chartLeft + ((at - viewStart).toFloat() / windowMs).coerceIn(0f, 1f) * chartWidth
+
+        val inView = points.filter { it.ts in viewStart..viewEnd }
 
         // 网格与纵轴标签：-100/-80/-60/-40
         listOf(-100, -80, -60, -40).forEach { level ->
@@ -557,6 +603,21 @@ private fun WaveChart(
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 6f)),
         )
 
+        // 空态：窗口内没有采样时在图中央给出提示（等待采样 / 采集已停止）。
+        if (inView.isEmpty()) {
+            val layout = textMeasurer.measure(
+                AnnotatedString(emptyText),
+                style = axisStyle.copy(fontSize = 11.sp),
+            )
+            drawText(
+                layout,
+                topLeft = Offset(
+                    chartLeft + (chartWidth - layout.size.width) / 2f,
+                    chartTop + (chartHeight - layout.size.height) / 2f,
+                ),
+            )
+        }
+
         // 事件竖线
         events.filter { it.first in viewStart..viewEnd }.forEach { (ts, type) ->
             val x = timeToX(ts)
@@ -570,7 +631,6 @@ private fun WaveChart(
         }
 
         // 双线：原始（淡蓝）+ 判定（蓝）
-        val inView = points.filter { it.ts in viewStart..viewEnd }
         if (inView.size >= 2) {
             fun drawSeries(selector: (RssiBus.Pt) -> Int, color: Color, width: Float) {
                 val path = Path()
@@ -584,8 +644,9 @@ private fun WaveChart(
             }
             drawSeries({ it.raw }, colors.chart2.copy(alpha = 0.4f), 2f)
             drawSeries({ it.judged }, colors.accent, 2.5f)
-            // 最新采样点
-            val last = inView.last()
+        }
+        // 最新采样点（窗口内只有一个点时也能看到）
+        inView.lastOrNull()?.let { last ->
             drawCircle(color = colors.accent, radius = 3.dp.toPx(), center = Offset(timeToX(last.ts), rssiToY(last.judged.toFloat())))
         }
 

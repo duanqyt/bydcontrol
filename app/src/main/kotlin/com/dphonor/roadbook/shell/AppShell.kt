@@ -1,5 +1,9 @@
 ﻿package com.dphonor.roadbook.shell
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
@@ -70,6 +74,7 @@ import com.dphonor.roadbook.feature.settings.SettingsScreen
 import com.dphonor.roadbook.feature.trips.TripsScreen
 import com.dphonor.roadbook.runtime.AppRuntime
 import com.dphonor.roadbook.service.BydControlService
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** 悬浮底栏左右外边距（参考商店风格：不贴边悬浮胶囊）。 */
@@ -145,9 +150,17 @@ fun AppShell(
     val keyProvisioner = remember { KeyProvisioningController(appContext) }
     val shellScope = rememberCoroutineScope()
 
-    // P0-3「开关 = 生效」：自动化开关变化时按 shouldRunService 拉起服务
-    // （全关时服务侧自停；ble/settings 模块不依赖 service，启停在 app 层做）。
+    // 服务常驻 + 「开关 = 生效」：App 进入 shell 先无条件拉起一次服务
+    // （覆盖冷启动、上次开关为开但本次没有 changes 事件的情况），随后自动化开关
+    // 变化时按 shouldRunService 补拉（ble/settings 模块不依赖 service，启停在 app 层做）。
+    // 服务不再因开关全关自停；采集由 BydControlService 的 tick 按连接门控（可停）。
     androidx.compose.runtime.LaunchedEffect(Unit) {
+        // connectedDevice 类型的前台服务在 Android 14+ 要求 BLUETOOTH_CONNECT；
+        // 权限未授予时先不拉起，等用户在蓝牙页授权后自动补启，避免 startForeground 崩溃。
+        while (!hasBleConnectPermission(appContext)) {
+            delay(1_000)
+        }
+        BydControlService.start(appContext)
         AutomationSettings.changes.collect {
             val sw = AutomationSettings.readSwitches(appContext)
             if (AutomationSettings.shouldRunService(sw)) {
@@ -432,3 +445,9 @@ private fun GlassBarContainer(
         }
     }
 }
+
+/** Android 14+ 的 connectedDevice 前台服务需要运行时蓝牙权限。 */
+private fun hasBleConnectPermission(context: Context): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+        context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) ==
+        PackageManager.PERMISSION_GRANTED

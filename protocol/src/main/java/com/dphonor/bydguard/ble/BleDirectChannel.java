@@ -194,6 +194,15 @@ public class BleDirectChannel {
     }
 
     /**
+     * 当前 GATT 对应的车机地址（连接成功即由扫描/挂载结果写入，全大写）。
+     * 空串表示尚未连接过、地址未知；上层据此自动记住/更新车机 MAC。
+     */
+    public String getActiveMac() {
+        String mac = activeMac;
+        return mac == null ? "" : mac;
+    }
+
+    /**
      * 常驻会话入口（原版连接方式）：
      * 启动即登记 autoConnect 白名单并长期待命；车端出现自动连上，断了自动重连。
      * 不阻塞、不因「暂时扫不到车」销毁客户端——这正是旧版「点连接等 20 秒然后失败」的根因。

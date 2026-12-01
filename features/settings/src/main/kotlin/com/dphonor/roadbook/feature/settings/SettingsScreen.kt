@@ -185,7 +185,9 @@ fun SettingsScreen(
                         on,
                     )
                     .apply()
-                if (on) BydControlService.start(context) else BydControlService.stop(context)
+                // 官方语义“服务不死、采集可停”：关闭只取消开机自启/后台保活，
+                // 不在当前会话里杀服务，否则蓝牙页波形会立刻断采。
+                if (on) BydControlService.start(context)
             }
         ),
         SettingsEntry.Toggle(

@@ -61,12 +61,27 @@ class RssiBusTest {
     }
 
     @Test
-    fun resetLinkClearsSignalAndSetsIdleConn() {
+    fun resetLinkClearsPointsAndSignalButKeepsEvents() {
         RssiBus.push(1_000L, -55, -57)
+        RssiBus.pushEvent(1_000L, RssiBus.EVENT_JUDGE)
+        RssiBus.setJudgment("靠近")
         RssiBus.lastConnState = "已直连"
         RssiBus.resetLink()
+        assertTrue("断链应清空波形采样点", RssiBus.snapshotPoints().isEmpty())
+        assertEquals("断链不清历史事件", 1, RssiBus.snapshotEvents().size)
         assertEquals(Int.MIN_VALUE, RssiBus.lastRawDbm)
+        assertEquals("--", RssiBus.lastJudgment)
         assertEquals("待命", RssiBus.lastConnState)
+    }
+
+    @Test
+    fun clearPointsKeepsEventsAndSignal() {
+        RssiBus.push(1_000L, -55, -57)
+        RssiBus.pushEvent(1_000L, RssiBus.EVENT_APPROACH)
+        RssiBus.clearPoints()
+        assertTrue(RssiBus.snapshotPoints().isEmpty())
+        assertEquals(1, RssiBus.snapshotEvents().size)
+        assertEquals(-55, RssiBus.lastRawDbm)
     }
 
     @Test

@@ -27,6 +27,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,9 +78,8 @@ fun BleScreen(controller: BleLiveController? = null, onLockConfirmed: ((Long) ->
     val automation by com.dphonor.roadbook.data.automation.AutomationSettings.switches
         .collectAsStateWithLifecycle()
 
-    // P0-3：「开关 = 生效」。写开关 + 同步 bg_service_enabled；
-    // 服务启停由 BydControlService 每 tick 自检 shouldRunService 完成
-    // （ble 模块不依赖 service，避免循环依赖；全关时服务在下一个 tick 自停）。
+    // 「开关 = 生效」：写开关 + 同步 bg_service_enabled；服务由 AppShell/设置页拉起，
+    // 开关只决定自动动作是否生效，不再决定服务与采样是否运行（官方“服务不死、采集可停”）。
     fun applySwitch(key: String, on: Boolean) {
         com.dphonor.roadbook.data.automation.AutomationSettings.setSwitch(appContext, key, on)
     }
@@ -128,7 +128,7 @@ fun BleScreen(controller: BleLiveController? = null, onLockConfirmed: ((Long) ->
                 )
 
                 when (selectedScene) {
-                    BleScene.Wave -> WaveTuneCard()
+                    BleScene.Wave -> WaveTuneCard(controller = controller)
 
                     BleScene.Approach -> ApproachScene(
                         approachUnlock = approachUnlock,
@@ -502,37 +502,47 @@ private fun FeatureTabs(
 }
 
 /**
- * 波形调整卡（对齐官方版「波形调整」）：阈值（进入/离开，可编辑写 guard prefs）
+ * 波形调整卡（对齐官方版「波形调整」）：阈值（进入/离开，与波形阈值线同一份 guard prefs）
  * + 信号平滑度（只读 0.2 + 重置按钮）。
  */
 @Composable
-private fun WaveTuneCard() {
+private fun WaveTuneCard(controller: BleLiveController?) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val appContext = context.applicationContext
     val colors = RoadbookTheme.colors
+    val settings = com.dphonor.roadbook.data.automation.AutomationSettings
 
-    var enterText by remember {
-        mutableStateOf(com.dphonor.roadbook.data.automation.AutomationSettings.ENTER_THRESHOLD_DB.toString())
-    }
-    var leaveText by remember {
-        mutableStateOf(com.dphonor.roadbook.data.automation.AutomationSettings.LEAVE_THRESHOLD_DB.toString())
-    }
+    // 阈值唯一事实源：AutomationSettings.enterThreshold/leaveThreshold（guard prefs）。
+    // controller 已暴露 automation 时同步跟随（波形拖动改阈值后立即回流）。
+    val automation = controller?.automation?.collectAsStateWithLifecycle()?.value
+    var enterText by remember { mutableStateOf(settings.enterThreshold(appContext).toString()) }
+    var leaveText by remember { mutableStateOf(settings.leaveThreshold(appContext).toString()) }
     var smoothText by remember { mutableStateOf("0.2") }
     var hint by remember { mutableStateOf("") }
+    var hintError by remember { mutableStateOf(false) }
+
+    LaunchedEffect(automation) {
+        automation?.let {
+            enterText = it.enterThreshold.toString()
+            leaveText = it.leaveThreshold.toString()
+        }
+    }
 
     fun saveThresholds() {
-        val enter = enterText.toIntOrNull() ?: return
-        val leave = leaveText.toIntOrNull() ?: return
-        if (enter !in -100..-40 || leave !in -100..-40 || enter <= leave + 4) {
-            hint = "阈值无效：进入阈值需高于离开阈值至少 4dB（范围 -100 ~ -40）"
+        val enter = enterText.toIntOrNull()
+        val leave = leaveText.toIntOrNull()
+        if (enter == null || leave == null) {
+            hint = "阈值无效：请输入 -100 ~ -40 的整数"
+            hintError = true
             return
         }
-        com.dphonor.roadbook.data.automation.AutomationSettings.prefs(appContext)
-            .edit()
-            .putString("guard_enter_db", enter.toString())
-            .putString("guard_leave_db", leave.toString())
-            .apply()
-        hint = "阈值已保存：进入 " + enter + " dBm / 离开 " + leave + " dBm"
+        if (settings.setThresholds(appContext, enter, leave)) {
+            hint = "阈值已保存：进入 $enter dBm / 离开 $leave dBm"
+            hintError = false
+        } else {
+            hint = "阈值无效：进入阈值需高于离开阈值至少 4dB（范围 -100 ~ -40）"
+            hintError = true
+        }
     }
 
     BleSettingsGroup {
@@ -608,13 +618,17 @@ private fun WaveTuneCard() {
                 )
                 com.dphonor.roadbook.designsystem.components.actions.QuietButton(
                     label = stringResource(R.string.ble_tune_reset),
-                    onClick = { smoothText = "0.2"; hint = "平滑度已重置为 0.2" },
+                    onClick = { smoothText = "0.2"; hint = "平滑度已重置为 0.2"; hintError = false },
                     modifier = Modifier.width(88.dp)
                 )
             }
             if (hint.isNotBlank()) {
                 Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.sm))
-                Text(text = hint, style = MaterialTheme.typography.bodySmall, color = colors.success)
+                Text(
+                    text = hint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (hintError) colors.danger else colors.success
+                )
             }
         }
     }

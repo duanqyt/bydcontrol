@@ -22,9 +22,12 @@ import kotlinx.coroutines.flow.asStateFlow
  * auto_approach_unlock / auto_leave_lock。首次访问时把旧值搬过来并删除旧键，
  * 避免升级用户丢设置。
  *
- * 阈值同源：PresenceState 的进入/离开 dB 阈值默认 -72/-82（qinl 标定）。
- * UI 不暴露阈值调节入口（死资源已清理），固定值只在此处定义一次，
- * GuardEngine 判定与 BLE 页时序图共用同一常量。
+ * 阈值同源：进入/离开 dB 阈值的唯一事实源是 guard prefs 的 guard_enter_db /
+ * guard_leave_db（官方默认 -70/-80，可在 BLE 页调节）。本对象负责读写与校验，
+ * GuardEngine 每 tick 读同一份并同步给 PresenceState / ProximityRssiFilter。
+ *
+ * 注意：guard prefs 的 KeyValueStore 用 SharedPreferences.getString 读取，
+ * 阈值必须以 String 写入（不能 putInt，否则读取方 ClassCastException）。
  */
 object AutomationSettings {
 
@@ -37,9 +40,20 @@ object AutomationSettings {
     private const val LEGACY_AUTO_LEAVE = "auto_leave_lock"
     private const val MIGRATED_KEY = "automation_migrated_v1"
 
-    /** 进入/离开 RSSI 阈值（dBm）：qinl 标定值，判定与展示共用，不留第二套。 */
-    const val ENTER_THRESHOLD_DB = -72
-    const val LEAVE_THRESHOLD_DB = -82
+    /** 进入/离开 RSSI 阈值（dBm）：官方默认值；实际生效值以 prefs 为准。 */
+    const val ENTER_THRESHOLD_DB = -70
+    const val LEAVE_THRESHOLD_DB = -80
+
+    /** 阈值 prefs 键（GuardEngine 每 tick 读同一份；必须用 String 写入）。 */
+    const val ENTER_DB_KEY = "guard_enter_db"
+    const val LEAVE_DB_KEY = "guard_leave_db"
+
+    /** 阈值合法区间（dBm）：超出即视为非法，读侧回退默认、写侧拒绝落盘。 */
+    private const val THRESHOLD_MIN_DB = -100
+    private const val THRESHOLD_MAX_DB = -40
+
+    /** 滞回死区下限（dB）：enter 至少比 leave 高 4dB，避免两线贴合抖动。 */
+    private const val MIN_HYSTERESIS_DB = 4
 
     /** 锁车复核窗口（ms）：唯一参数，CloudLockReviewer 与 GuardEngine 复核共用。 */
     const val LOCK_VERIFY_WINDOW_MS = 15_000L
@@ -124,6 +138,45 @@ object AutomationSettings {
                 else -> it
             }
         })
+    }
+
+    // ---- RSSI 阈值（唯一事实源：guard prefs，字符串存储）----
+
+    /** 读进入阈值（guard_enter_db）；缺失/非法回退 [ENTER_THRESHOLD_DB]。 */
+    fun enterThreshold(context: Context): Int =
+        readThreshold(context, ENTER_DB_KEY, ENTER_THRESHOLD_DB)
+
+    /** 读离开阈值（guard_leave_db）；缺失/非法回退 [LEAVE_THRESHOLD_DB]。 */
+    fun leaveThreshold(context: Context): Int =
+        readThreshold(context, LEAVE_DB_KEY, LEAVE_THRESHOLD_DB)
+
+    private fun readThreshold(context: Context, key: String, fallback: Int): Int {
+        // 历史版本若误用 putInt 写入，getString 会抛 ClassCastException：按缺失处理。
+        val raw = try {
+            prefs(context).getString(key, null)
+        } catch (_: ClassCastException) {
+            null
+        } ?: return fallback
+        val value = raw.trim().toIntOrNull() ?: return fallback
+        return if (value in THRESHOLD_MIN_DB..THRESHOLD_MAX_DB) value else fallback
+    }
+
+    /**
+     * 写进入/离开阈值（唯一事实源）。
+     *
+     * 校验：两者都在 [-100,-40]，且 enter >= leave + 4（滞回死区至少 4dB）。
+     * 有效才以 String 写入并广播变化，返回 true；无效返回 false 且不落盘。
+     */
+    fun setThresholds(context: Context, enter: Int, leave: Int): Boolean {
+        if (enter !in THRESHOLD_MIN_DB..THRESHOLD_MAX_DB) return false
+        if (leave !in THRESHOLD_MIN_DB..THRESHOLD_MAX_DB) return false
+        if (enter < leave + MIN_HYSTERESIS_DB) return false
+        prefs(context).edit()
+            .putString(ENTER_DB_KEY, enter.toString())
+            .putString(LEAVE_DB_KEY, leave.toString())
+            .apply()
+        changes.tryEmit(Unit)
+        return true
     }
 
     /** 临时下车暂停截止时刻（ms）；0 = 未暂停。持久化，进程重启不丢。 */

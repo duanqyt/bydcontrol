@@ -89,10 +89,23 @@ object RssiBus {
         lastJudgment = "--"
     }
 
-    /** v3.0：链路断开时同步清空「信号/判定/连接」三处显示，避免界面还停在旧的“靠近/已直连”。 */
+    /**
+     * v3.0：链路断开时同步清空「波形/信号/判定/连接」四处显示，
+     * 避免界面还停在旧的采样点、“靠近/已直连”。
+     * 事件序列保留（断链不清历史事件日志）。
+     */
     fun resetLink() {
-        resetSignal()
+        clearPoints()
+        lastRawDbm = Int.MIN_VALUE
+        lastJudgment = "--"
         lastConnState = "待命"
+    }
+
+    /** 只清采样点（波形曲线），保留事件序列与信号/判定显示。 */
+    fun clearPoints() {
+        synchronized(lock) {
+            points.clear()
+        }
     }
 
     /** 只清信号/判定，保留调用方随后写入的连接状态文案。 */

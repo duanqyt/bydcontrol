@@ -68,6 +68,10 @@ class LegacyBleCoordinator(
     private val _rssi = MutableStateFlow(Int.MIN_VALUE)
     val rssi: StateFlow<Int> = _rssi.asStateFlow()
 
+    /** 当前车机地址（连接成功后由底层 activeMac 自动记忆/更新；空串=未知）。 */
+    private val _boundMacFlow = MutableStateFlow(boundMac)
+    val boundMacFlow: StateFlow<String> = _boundMacFlow.asStateFlow()
+
     /** 最近一帧 0x3D 车况（未收到/未识别为 null；字段级 null=未确认）。 */
     private val _vehicleStatus = MutableStateFlow<VehicleStatusFrameParser.VehicleStatus?>(null)
     val vehicleStatus: StateFlow<VehicleStatusFrameParser.VehicleStatus?> = _vehicleStatus.asStateFlow()
@@ -87,7 +91,9 @@ class LegacyBleCoordinator(
 
     /** 绑定车机 MAC 后，底层直接用该地址建连。 */
     fun bindMac(mac: String) {
-        prefs.edit().putString(K_BLE_MAC, mac.trim().uppercase()).apply()
+        val normalized = mac.trim().uppercase()
+        prefs.edit().putString(K_BLE_MAC, normalized).apply()
+        _boundMacFlow.value = normalized
     }
 
     /**
@@ -182,6 +188,9 @@ class LegacyBleCoordinator(
         val dk = prefs.getString(KEY_DK, "").orEmpty()
         val no = prefs.getString(KEY_NO, "0") ?: "0"
         channel.setDk(dk, no)
+        // 扫码授权会直接写 bleMac：这里同步一份给 UI 收集。
+        val storedMac = prefs.getString(K_BLE_MAC, "").orEmpty().trim().uppercase()
+        if (_boundMacFlow.value != storedMac) _boundMacFlow.value = storedMac
     }
 
     override suspend fun connect(reason: ConnectReason): Result<Unit> {
@@ -290,11 +299,39 @@ class LegacyBleCoordinator(
     private fun startObserver() {
         if (!observing.compareAndSet(false, true)) return
         scope.launch {
+            // 底层 lastRssi 会跨链路残留：重连后的首个 READY tick 不转发，
+            // 等 500ms GATT 轮询写入本链路的新样本后再推。
+            var linkRssiFresh = false
             while (isActive) {
-                _connState.value = channel.connState
+                val raw = channel.connState
+                val authReady = channel.isAuthReady()
+                _connState.value = raw
                 _authDetail.value = channel.authDetail.orEmpty()
-                if (channel.lastRssi != Int.MIN_VALUE) _rssi.value = channel.lastRssi
-                _state.value = mapState(channel.connState, channel.isAuthReady())
+                // 自动记忆车机地址：链路 READY 后底层 activeMac 才是可信地址，
+                // 与落盘值不同（首次绑定/地址轮换）就回写 prefs 并通知 UI。
+                val activeMac = channel.getActiveMac().orEmpty().trim().uppercase()
+                val storedMac = prefs.getString(K_BLE_MAC, "").orEmpty().trim().uppercase()
+                val effectiveMac = if (raw == BleDirectChannel.ST_READY &&
+                    activeMac.isNotEmpty() && activeMac != storedMac
+                ) {
+                    prefs.edit().putString(K_BLE_MAC, activeMac).apply()
+                    activeMac
+                } else {
+                    storedMac
+                }
+                if (_boundMacFlow.value != effectiveMac) _boundMacFlow.value = effectiveMac
+                // 只有 READY 且已认证的链路才推 RSSI；断链/认证中/失败时旧采样作废，
+                // 避免断链后传感器把过期的 RSSI 当新样本继续喂给服务。
+                if (raw == BleDirectChannel.ST_READY && authReady) {
+                    if (linkRssiFresh && channel.lastRssi != Int.MIN_VALUE) {
+                        _rssi.value = channel.lastRssi
+                    }
+                    linkRssiFresh = true
+                } else {
+                    linkRssiFresh = false
+                    if (_rssi.value != Int.MIN_VALUE) _rssi.value = Int.MIN_VALUE
+                }
+                _state.value = mapState(raw, authReady)
                 delay(OBSERVE_MS)
             }
         }

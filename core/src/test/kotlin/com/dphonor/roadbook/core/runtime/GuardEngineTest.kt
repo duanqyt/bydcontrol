@@ -10,6 +10,8 @@ import com.dphonor.roadbook.core.model.Window
 import com.dphonor.roadbook.core.runtime.GuardEngine.Decision
 import com.dphonor.roadbook.core.runtime.presence.MotionTracker
 import com.dphonor.roadbook.core.runtime.presence.PresenceFusion
+import com.dphonor.roadbook.core.runtime.presence.PresenceState
+import com.dphonor.roadbook.core.runtime.presence.RssiBus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -68,6 +70,36 @@ class GuardEngineTest {
         return eng.tick(t0 + 1_600, rssi, v).decision
     }
 
+    /**
+     * 按 500ms 固定节拍把原始 RSSI 从 [from] 逐步走弱到 [to]（每步 4dB），
+     * 到达后保持 [holdTicks] 个节拍，返回最后一次 tick。
+     *
+     * 净化链有 20dB 单步跳变拦截：真实扫描每 500ms 只会小幅变化，
+     * 所以离开场景必须按节拍喂入，不能一步从 -55 跳到 -85（那样会被永久拦截）。
+     */
+    private fun tickDescent(
+        eng: GuardEngine,
+        v: VehicleSnapshot,
+        from: Int = -55,
+        to: Int = -88,
+        holdTicks: Int = 14,
+        motion: Boolean = true,
+    ): GuardEngine.Tick {
+        var at = t0
+        var value = from
+        var last = eng.tick(at, value, v, GuardEngine.Env(motionEvent = motion))
+        while (value > to) {
+            at += 500
+            value = (value - 4).coerceAtLeast(to)
+            last = eng.tick(at, value, v, GuardEngine.Env(motionEvent = motion))
+        }
+        repeat(holdTicks) {
+            at += 500
+            last = eng.tick(at, value, v, GuardEngine.Env(motionEvent = motion))
+        }
+        return last
+    }
+
     @Test
     fun allSwitchesOff_producesNoAction_evenWhenNear() {
         val eng = engine()
@@ -97,11 +129,9 @@ class GuardEngineTest {
     fun leave_withAutoLock_producesLock() {
         val eng = engine()
         eng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
-        // 模拟离开：judged 越过 exit(-82)，且给 departure 运动事件满足 OUTSIDE 双证据，
+        // 模拟离开：judged 逐拍越过 exit(-80)，且给 departure 运动事件满足 OUTSIDE 双证据，
         // 离开滞回保持满 3s 后触发锁车。
-        eng.tick(t0, -55, cleanVehicle(), GuardEngine.Env(motionEvent = true))
-        eng.tick(t0 + 4_000, -85, cleanVehicle(), GuardEngine.Env(motionEvent = true))
-        val t = eng.tick(t0 + 8_000, -85, cleanVehicle(), GuardEngine.Env(motionEvent = true))
+        val t = tickDescent(eng, cleanVehicle())
         assertEquals(Decision.LOCK, t.decision)
     }
 
@@ -209,10 +239,7 @@ class GuardEngineTest {
         eng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
         eng.setSwitch(GuardEngine.SwitchKeys.AUTO_CLOSE_WINDOWS_ON_LOCK, true)
         // 离开 + 车窗开着 → 锁车伴随关窗（窗开不拦锁车，先关窗再锁）。
-        eng.tick(t0, -55, cleanVehicle(windowsOpen = true), GuardEngine.Env(motionEvent = true))
-        eng.tick(t0 + 4_000, -85, cleanVehicle(windowsOpen = true), GuardEngine.Env(motionEvent = true))
-        val t = eng.tick(t0 + 8_000, -85, cleanVehicle(windowsOpen = true),
-            GuardEngine.Env(motionEvent = true))
+        val t = tickDescent(eng, cleanVehicle(windowsOpen = true))
         assertEquals(Decision.LOCK_CLOSE_WINDOWS, t.decision)
     }
 
@@ -222,9 +249,7 @@ class GuardEngineTest {
         eng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
         eng.setSwitch(GuardEngine.SwitchKeys.FLAMEOUT_ON_LOCK, true)
         // 离开 + 车已下电 + 无车窗问题 → 锁车伴随熄火。
-        eng.tick(t0, -55, cleanVehicle(), GuardEngine.Env(motionEvent = true))
-        eng.tick(t0 + 4_000, -85, cleanVehicle(), GuardEngine.Env(motionEvent = true))
-        val t = eng.tick(t0 + 8_000, -85, cleanVehicle(), GuardEngine.Env(motionEvent = true))
+        val t = tickDescent(eng, cleanVehicle())
         assertEquals(Decision.LOCK_FLAMEOUT, t.decision)
     }
 
@@ -233,10 +258,7 @@ class GuardEngineTest {
         val eng = engine()
         eng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
         // 行车（车速>0）→ 在场判 IN_CAR，不触发离开锁车。
-        eng.tick(t0, -55, cleanVehicle(speed = 30, gear = Gear.D), GuardEngine.Env(motionEvent = true))
-        eng.tick(t0 + 4_000, -85, cleanVehicle(speed = 30, gear = Gear.D), GuardEngine.Env(motionEvent = true))
-        val t = eng.tick(t0 + 8_000, -85, cleanVehicle(speed = 30, gear = Gear.D),
-            GuardEngine.Env(motionEvent = true))
+        val t = tickDescent(eng, cleanVehicle(speed = 30, gear = Gear.D))
         assertEquals("行车中不应自动锁车", Decision.NONE, t.decision)
     }
 
@@ -246,9 +268,7 @@ class GuardEngineTest {
         val eng = engine()
         eng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
         eng.setSwitch(GuardEngine.SwitchKeys.TEMP_PARK, true)
-        eng.tick(t0, -55, cleanVehicle(), GuardEngine.Env(motionEvent = true))
-        eng.tick(t0 + 4_000, -85, cleanVehicle(), GuardEngine.Env(motionEvent = true))
-        val leave = eng.tick(t0 + 8_000, -85, cleanVehicle(), GuardEngine.Env(motionEvent = true))
+        val leave = tickDescent(eng, cleanVehicle())
         assertEquals(Decision.NONE, leave.decision)
 
         // 但靠近仍解锁（临时下车只拦锁车/熄火）。
@@ -269,9 +289,7 @@ class GuardEngineTest {
                 Field(it == Door.FR, Source.CLOUD, t0)
             },
         )
-        eng.tick(t0, -55, v, GuardEngine.Env(motionEvent = true))
-        eng.tick(t0 + 4_000, -85, v, GuardEngine.Env(motionEvent = true))
-        val t = eng.tick(t0 + 8_000, -85, v, GuardEngine.Env(motionEvent = true))
+        val t = tickDescent(eng, v)
         assertEquals(Decision.NONE, t.decision)
         assertTrue("应记录门拦截原因", t.blockReason.isNotEmpty())
     }
@@ -285,6 +303,56 @@ class GuardEngineTest {
         // reset 后滞回清零，强信号也需重新累计保持。
         val t = eng.tick(t0, -50, cleanVehicle())
         assertEquals(Decision.NONE, t.decision)
+    }
+
+    @Test
+    fun tick_pushesRawAndJudgedToBus() {
+        RssiBus.clear()
+        val eng = engine()
+        eng.tick(t0, -61, cleanVehicle())
+        val pts = RssiBus.snapshotPoints()
+        assertEquals("每个有效 tick 应推一个采样点", 1, pts.size)
+        assertEquals("原始值原样入总线", -61, pts.last().raw)
+        assertEquals("judged 为净化值（首帧等于原始值）", -61, pts.last().judged)
+    }
+
+    @Test
+    fun noSampleTick_resetsFilterAndSkipsBus() {
+        RssiBus.clear()
+        val eng = engine()
+        eng.tick(t0, -61, cleanVehicle())
+        // 断链：不推点，同时复位净化链。
+        eng.tick(t0 + 500, Int.MIN_VALUE, cleanVehicle())
+        assertEquals(1, RssiBus.snapshotPoints().size)
+        // 复位后首帧重新以原始值为起点，不沿用断链前的 EMA。
+        eng.tick(t0 + 1_000, -75, cleanVehicle())
+        assertEquals(-75, RssiBus.snapshotPoints().last().judged)
+    }
+
+    @Test
+    fun thresholdsFromStore_drivePresenceAndFilter() {
+        val store = InMemoryKeyValueStore()
+        store.write(GuardEngine.ENTER_DB_KEY, "-60")
+        store.write(GuardEngine.LEAVE_DB_KEY, "-70")
+        val eng = GuardEngine(store)
+        eng.setSwitch(GuardEngine.SwitchKeys.AUTO_UNLOCK, true)
+        // -65 未达到 store 的 enter(-60)，不应解锁（旧默认 -70 会误判靠近）。
+        eng.tick(t0, -65, cleanVehicle())
+        val t = eng.tick(t0 + 1_600, -65, cleanVehicle())
+        assertEquals(Decision.NONE, t.decision)
+        assertEquals("阈值应同步进 PresenceState", -60, PresenceState.enterDb)
+        assertEquals(-70, PresenceState.exitDb)
+    }
+
+    @Test
+    fun invalidStoredThresholds_fallBackToOfficialDefaults() {
+        val store = InMemoryKeyValueStore()
+        store.write(GuardEngine.ENTER_DB_KEY, "abc")
+        store.write(GuardEngine.LEAVE_DB_KEY, "-80")
+        val eng = GuardEngine(store)
+        eng.tick(t0, -50, cleanVehicle())
+        assertEquals(-70, PresenceState.enterDb)
+        assertEquals(-80, PresenceState.exitDb)
     }
 
     @Test

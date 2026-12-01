@@ -8,6 +8,7 @@ import com.dphonor.roadbook.core.runtime.presence.MotionTracker
 import com.dphonor.roadbook.core.runtime.presence.PocketSense
 import com.dphonor.roadbook.core.runtime.presence.PresenceFusion
 import com.dphonor.roadbook.core.runtime.presence.PresenceState
+import com.dphonor.roadbook.core.runtime.presence.ProximityRssiFilter
 import com.dphonor.roadbook.core.runtime.presence.RssiBus
 import com.dphonor.roadbook.core.runtime.presence.SceneGuard
 
@@ -19,7 +20,8 @@ import com.dphonor.roadbook.core.runtime.presence.SceneGuard
  *  → SceneGuard.decide → 输出决策（无动作/解锁/锁车复核/锁车+关窗/锁车+熄火/暂停）。
  *
  * 阈值/滞回/冷却照抄 qinl GuardService（由语料 guard.csv 实测日志与 presence 模块常量还原）：
- *  - tick 周期 500ms；RSSI 滞回 enter=-72 / exit=-82（[PresenceState]）；
+ *  - tick 周期 500ms；RSSI 滞回默认 enter=-70 / exit=-80（官方默认，可在 guard prefs
+ *    的 guard_enter_db / guard_leave_db 调节，每 tick 读取并同步给 PresenceState 与净化链）；
  *  - 车内停留宽限：judged≥-60 持续时 LEAVING 延长 120s（IN_CAR_GRACE_MS）；
  *  - 靠近/离开滞回保持：nearHoldMs=1500 / leaveHoldMs=3000（rawHold 实测 1743ms 量级）；
  *  - 口袋静默 3s（[PocketSense.isGuardActive]），口袋解锁阈值偏移照 [PocketSense.offsetDb]；
@@ -39,6 +41,9 @@ class GuardEngine(
     private val pocketSense: PocketSense = PocketSense(),
     private val sceneGuard: SceneGuard = SceneGuard(),
 ) {
+
+    /** RSSI 净化链（原始值 → 判定用 judged；500ms 一拍，由 [tick] 喂入）。 */
+    private val rssiFilter = ProximityRssiFilter()
 
     /** 守护决策（阶段 1 判定循环的输出）。 */
     enum class Decision {
@@ -183,6 +188,19 @@ class GuardEngine(
         const val LOSS_LOCK_MS = 5L * 60L * 1000L
         /** 洗车模式暂停时长 30min。 */
         const val WASH_PAUSE_MS = 30L * 60L * 1000L
+
+        /**
+         * 阈值 prefs 键（与 data 模块 AutomationSettings.ENTER_DB_KEY / LEAVE_DB_KEY
+         * 同名字符串；core 不依赖 data，这里用同值锚定）。
+         */
+        const val ENTER_DB_KEY = "guard_enter_db"
+        const val LEAVE_DB_KEY = "guard_leave_db"
+        /** 官方默认阈值（阈值缺失/非法时回退）。 */
+        const val DEFAULT_ENTER_DB = -70
+        const val DEFAULT_LEAVE_DB = -80
+        /** 阈值合法区间（dBm），与 AutomationSettings 一致。 */
+        private const val THRESHOLD_MIN_DB = -100
+        private const val THRESHOLD_MAX_DB = -40
         /** 车况新鲜度窗口（ms），与 CloudControlSafety 口径一致。 */
         private const val VEHICLE_FRESH_MS = 120_000L
         /** 车内停留宽限：judged≥-60 时 LEAVING 延长 120s。 */
@@ -239,16 +257,34 @@ class GuardEngine(
         slotNow = now
         val sw = switches()
 
-        // 0) 传感器喂入（纯逻辑推进：运动窗口 / 口袋状态机）。
+        // 0) 阈值同源：每 tick 从 store 读 guard_enter_db / guard_leave_db（字符串），
+        //    校验后同步给在场判定与净化链；缺失/非法回退官方默认 -70/-80。
+        val (enterDb, leaveDb) = loadThresholds()
+        PresenceState.setThresholds(enterDb, leaveDb)
+        rssiFilter.setThresholds(enterDb, leaveDb)
+
+        // 0.1) 传感器喂入（纯逻辑推进：运动窗口 / 口袋状态机）。
         if (env.motionEvent) motionTracker.onEvent(now)
         if (!env.lightLux.isNaN()) pocketSense.onLight(env.lightLux, now)
         pocketSense.onProximity(env.proximityCovered, now)
 
-        // 1) RSSI 样本推入总线；judged 取净化值（口袋偏移仅放宽解锁侧阈值，锁车不动）。
-        val judged = if (rssi == Int.MIN_VALUE) Int.MIN_VALUE else rssi
-        if (judged != Int.MIN_VALUE) {
-            RssiBus.push(now, rssi, judged)
+        // 1) RSSI 净化：原始值喂净化链，judged 取净化值；总线按 raw/judged 双线记录。
+        //    断链/无样本（Int.MIN_VALUE）时复位净化链，不推点。
+        val judged = if (rssi == Int.MIN_VALUE) {
+            rssiFilter.reset()
+            Int.MIN_VALUE
+        } else {
+            val sample = rssiFilter.feed(rssi, now)
+            // 靠近/离开翻转写入事件序列，波形上的事件竖线与日志同源。
+            when (sample.event) {
+                ProximityRssiFilter.Event.APPROACH -> RssiBus.pushEvent(now, RssiBus.EVENT_APPROACH)
+                ProximityRssiFilter.Event.LEAVE -> RssiBus.pushEvent(now, RssiBus.EVENT_LEAVE)
+                null -> Unit
+            }
+            val j = sample.judged
+            RssiBus.push(now, rssi, j)
             lastSampleAt = now
+            j
         }
 
         // 2) 融合 + 在场判定（照 qinl 调用图：PresenceFusion → PresenceState）。
@@ -266,7 +302,8 @@ class GuardEngine(
         val presence = PresenceState.evaluate(
             PresenceState.Evidence(
                 now = now,
-                rssi = if (judged == Int.MIN_VALUE) -999 else judged,
+                // raw 只用于尖峰门/强近场校验，判定仍只认 judged（官方六层链语义）。
+                rssi = if (rssi == Int.MIN_VALUE) -999 else rssi,
                 judged = if (judged == Int.MIN_VALUE) -999 else judged,
                 walking = motionTracker.isWalking(now),
                 departure = motionTracker.isDepartureActive(now),
@@ -403,7 +440,33 @@ class GuardEngine(
         )
     }
 
-    // ---- 内部：子决策 ----
+    // ---- 内部：阈值 / 子决策 ----
+
+    /**
+     * 读当前阈值（guard_enter_db / guard_leave_db 均为字符串）。
+     *
+     * @return enter to leave；未绑定 store / 缺失 / 解析失败 / 越界 / enter≤leave 时回退官方默认。
+     */
+    private fun loadThresholds(): Pair<Int, Int> {
+        val enter = readPref(ENTER_DB_KEY)?.trim()?.toIntOrNull()
+        val leave = readPref(LEAVE_DB_KEY)?.trim()?.toIntOrNull()
+        return if (enter != null && leave != null &&
+            enter in THRESHOLD_MIN_DB..THRESHOLD_MAX_DB &&
+            leave in THRESHOLD_MIN_DB..THRESHOLD_MAX_DB &&
+            enter > leave
+        ) {
+            enter to leave
+        } else {
+            DEFAULT_ENTER_DB to DEFAULT_LEAVE_DB
+        }
+    }
+
+    /** 安全读 prefs：历史 Int 值会让 getString 抛 ClassCastException，按缺失处理。 */
+    private fun readPref(key: String): String? = try {
+        store?.read(key)
+    } catch (_: ClassCastException) {
+        null
+    }
 
     private var pendingSceneDecision: GuardDecision? = null
 
@@ -524,6 +587,7 @@ class GuardEngine(
     fun reset() {
         motionTracker.reset()
         pocketSense.stop()
+        rssiFilter.reset()
         leavingGraceUntil = 0L
         nearSince = 0L
         leaveSince = 0L

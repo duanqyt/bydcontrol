@@ -62,8 +62,10 @@
 
     <!-- 波形面板（对齐官方版 BLE3） -->
     <string name="ble_wave_title">蓝牙信号波形</string>
-    <string name="ble_wave_no_device">BLE · 未绑定</string>
+    <string name="ble_wave_no_device">BLE · --</string>
     <string name="ble_wave_device">BLE · %1$s</string>
+    <string name="ble_wave_waiting_sample">等待蓝牙采样…</string>
+    <string name="ble_wave_collect_stopped">采集已停止</string>
     <string name="ble_wave_gesture_hint">双指缩放 15 秒 ~ 10 分钟 · 单指左右拖动看历史 · 双击还原 · 长按绿/橙阈值线上下拖动设定</string>
     <string name="ble_legend_sample">采样点</string>
     <string name="ble_legend_judged">判定曲线</string>

@@ -139,6 +139,44 @@ class ProximityRssiFilterTest {
     }
 
     @Test
+    fun setThresholdsUpdatesEnterExitOnly() {
+        val f = ProximityRssiFilter()
+        assertTrue(f.setThresholds(-60, -72))
+        // 新进入阈值 -60：-65 不再算靠近（默认 -70 下会算）。
+        assertFalse(f.feed(-65, 0L).near)
+        assertEquals(ProximityRssiFilter.Event.APPROACH, f.applyJudgement(-60, 600L))
+        // -75 落在新死区（-72 < -75 < -60），维持 near。
+        assertNull(f.applyJudgement(-75, 1_000L))
+        // 其余参数不变：离开确认窗仍是默认 5000ms。
+        assertNull(f.applyJudgement(-80, 2_000L))
+        assertEquals(ProximityRssiFilter.Event.LEAVE, f.applyJudgement(-80, 7_100L))
+    }
+
+    @Test
+    fun setThresholdsRejectsNonHystereticPair() {
+        val f = ProximityRssiFilter()
+        assertFalse(f.setThresholds(-80, -70))
+        assertFalse(f.setThresholds(-70, -70))
+        // 非法值被忽略，仍按默认阈值判定：-75 在死区，不判 near。
+        assertFalse(f.feed(-75, 0L).near)
+    }
+
+    @Test
+    fun stepJumpEscapesAfterMaxRejectFrames() {
+        val f = warmupNear(-55)
+        // 真实跳变 -55 → -85（30dB > stepJumpDb 20）：前两帧拦截，第三帧强制接受。
+        val s1 = f.feed(-85, 6_000L)
+        assertTrue(s1.blocked)
+        assertEquals(-55, s1.judged)
+        val s2 = f.feed(-85, 6_500L)
+        assertTrue(s2.blocked)
+        val s3 = f.feed(-85, 7_000L)
+        assertFalse(s3.blocked)
+        assertTrue(s3.forced)
+        assertEquals(-85, s3.judged)
+    }
+
+    @Test
     fun resetClearsFilterAndState() {
         val f = warmupNear()
         assertTrue(f.feed(-60, 6_000L).near)

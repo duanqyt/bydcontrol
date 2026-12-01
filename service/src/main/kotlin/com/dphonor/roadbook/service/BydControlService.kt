@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import com.dphonor.roadbook.core.domain.ActionId
 import com.dphonor.roadbook.core.runtime.ActionFeedback
 import com.dphonor.roadbook.core.runtime.GuardActionGate
@@ -44,12 +45,15 @@ import kotlinx.coroutines.withContext
  *  - 每 tick 调 [GuardEngine.tick] 跑判定循环，输出决策供阶段 3 执行。
  *
  * 生命周期：START_STICKY + [GuardWatchdogJobService.schedule] 15min 看门狗接入。
+ * 「服务不死、采集可停」：服务在 App 运行时常驻，仅由 [ACTION_STOP] 手动停止；
+ * 采集在 tick 内按 BLE 连接态门控（非 Ready 不推样本，连续 2s 非 Ready 清一次波形）。
  * widget 的 6 个动作分发（UNLOCK/LOCK/FLASH/FIND/TRUNK/AC）原样保留。
  *
  * 已知重复（收敛冲刺处理）：features/ble 的 BleLiveController.presenceLoop 曾是
  * 第二套自动化循环；现已收敛为近/远场状态展示，不再自动发帧。
  * 自动化判定唯一由本服务 GuardEngine 驱动，开关唯一事实源为 AutomationSettings
- * （prefs("guard")），UI 打开开关即拉起本服务（开关 = 生效）。
+ * （prefs("guard")），UI 打开开关即拉起本服务（开关 = 生效）；App 进入 shell 时也会
+ * 无条件拉起一次，保证服务常驻、采集随连接态启停。
  */
 class BydControlService : Service() {
 
@@ -57,8 +61,10 @@ class BydControlService : Service() {
     private var observeJob: Job? = null
     private var tickJob: Job? = null
     private lateinit var controller: BleLiveController
-    /** 上次「开关全关自检」时刻（避免每 tick 读 prefs）。 */
-    private var lastAutoOffCheck = 0L
+    /** 当前连续「非 Ready」的起始时刻（0L = 当前 Ready）；用于 2s 后清波形。 */
+    private var notReadySince = 0L
+    /** 上次因链路中断调用 [RssiBus.resetLink] 的时刻（去重，避免每 tick 重复清空）。 */
+    private var lastLinkResetAt = 0L
 
     /** 守护引擎：纯逻辑判定（阈值/滞回照 qinl，自动化默认 OFF）。 */
     private lateinit var guardEngine: GuardEngine
@@ -96,7 +102,15 @@ class BydControlService : Service() {
             feedback = guardFeedback,
             sender = ServiceSender(controller, this),
         )
-        startForeground(NOTIF_ID, buildNotification("正在准备车控通道…"))
+        try {
+            startForeground(NOTIF_ID, buildNotification("正在准备车控通道…"))
+        } catch (t: Throwable) {
+            // Android 14+ connectedDevice 类型的前台服务缺蓝牙权限时会抛 SecurityException；
+            // 不能把异常留在 onCreate 里（会做成启动崩溃），直接停服等下次权限就绪再拉起。
+            Log.w("BydControlService", "startForeground 失败，服务停止: ${t.message}")
+            stopSelf()
+            return
+        }
 
         // 看门狗：15min 检查守护存活，被回收时拉起。
         GuardWatchdogJobService.schedule(this)
@@ -104,7 +118,7 @@ class BydControlService : Service() {
         observeJob = scope.launch {
             controller.ui.collectLatest { ui -> notify(ui) }
         }
-        if (controller.ui.value.hasKey) {
+        if (controller.hasKeyNow) {
             if (controller.mode.value != BleMode.REAL) controller.setMode(BleMode.REAL)
             controller.connect()
         }
@@ -150,7 +164,24 @@ class BydControlService : Service() {
                     lastCloudRefresh = now
                     refreshCloudVehicle(now)
                 }
-                val rssi = controller.ui.value.rssi
+                val ui = controller.ui.value
+                val connected = ui.connection
+                val ready = connected is BleState.Ready
+                // 采集门控：只有 Ready 且确有 RSSI 才把样本交给引擎；非 Ready 时传
+                // Int.MIN_VALUE，避免把 UI 上残留的旧 rssi 当新样本推入波形。
+                val rssi = if (ready && ui.rssi != Int.MIN_VALUE) ui.rssi else Int.MIN_VALUE
+                if (ready) {
+                    notReadySince = 0L
+                } else if (notReadySince == 0L) {
+                    notReadySince = now
+                }
+                // 连续非 Ready ≥2s：清一次波形/判定并标记采集中断（同一次中断只清一次）。
+                val linkLost = !ready && now - notReadySince >= LINK_LOST_RESET_MS
+                // lastLinkResetAt 仅当早于本次中断起点时才清：一次中断只 reset 一次。
+                if (linkLost && lastLinkResetAt < notReadySince) {
+                    lastLinkResetAt = now
+                    RssiBus.resetLink()
+                }
                 val snapshot = vehicleRepo.snapshot.value
                 val env = readEnv(snapshot, now)
                 val tick = try {
@@ -173,7 +204,7 @@ class BydControlService : Service() {
                         else -> tick.judgment.ifBlank { "--" }
                     }
                 )
-                RssiBus.lastConnState = when (controller.ui.value.connection) {
+                RssiBus.lastConnState = if (linkLost) "采集中断" else when (connected) {
                     is BleState.Ready -> "已直连"
                     is BleState.Connecting, is BleState.Scanning, is BleState.Authenticating -> "连接中"
                     is BleState.Degraded -> "连接异常"
@@ -181,18 +212,6 @@ class BydControlService : Service() {
                 }
                 // 阶段 3：按决策执行对应自动化链（开关关闭时决策恒为 NONE/PAUSED，不会触发）。
                 dispatchDecision(tick, snapshot, now, rssi)
-                // 「开关 = 生效」自检（收敛冲刺 P0-3）：自动化开关全关且用户未显式开
-                // 后台常驻 → 服务自停，不留无职责前台通知。
-                if (now - lastAutoOffCheck > AUTO_OFF_CHECK_MS) {
-                    lastAutoOffCheck = now
-                    val sw = guardEngine.switches()
-                    val bgKeep = AutomationSettings.prefs(this@BydControlService)
-                        .getBoolean(AutomationSettings.BG_SERVICE_KEY, false)
-                    if (!AutomationSettings.shouldRunService(sw) && !bgKeep) {
-                        stopSelf()
-                        return@launch
-                    }
-                }
             }
         }
     }
@@ -367,8 +386,8 @@ class BydControlService : Service() {
         private const val CLOUD_REFRESH_MS = 10_000L
         /** 同一自动化链动作冷却，防每 tick 重复触发。 */
         private const val ACTION_COOLDOWN_MS = 20_000L
-        /** 开关全关自检节流（服务自停检查每 5s 一次）。 */
-        private const val AUTO_OFF_CHECK_MS = 5_000L
+        /** 连续非 Ready 达到该时长即清一次波形（采集中断展示）。 */
+        private const val LINK_LOST_RESET_MS = 2_000L
 
         fun start(context: Context) {
             val intent = Intent(context, BydControlService::class.java)
