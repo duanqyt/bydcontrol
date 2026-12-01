@@ -290,9 +290,14 @@ private fun HomeContent(
         localNotice = null
     }
 
-    // 进页 LaunchedEffect 拉取一次真实车况（阶段 2：真实车况上屏）
+    // 进页拉取一次真实车况，此后 30s 轮询自刷新（标题区不再放手动刷新按钮）。
+    // 服务在跑时另有 10s 节流的云端拉取双保险；这里保证无服务时页面数据也新鲜。
     LaunchedEffect(Unit) {
         VehicleStatusRefresher.refresh(appContext)
+        while (true) {
+            delay(30_000)
+            VehicleStatusRefresher.refresh(appContext)
+        }
     }
 
     // 未授权时显示「去授权」引导卡，点击跳账户页扫码
@@ -523,17 +528,6 @@ private fun HomeContent(
                     visible = localNotice != null
                 )
             }
-            item(key = "title") {
-                // 页面级标题区（卡外）：车辆名 + 连接状态副标题 + 右侧图标钮（铃铛/齿轮/刷新）
-                TitleArea(
-                    snapshot = snapshot,
-                    connected = connected,
-                    fetching = fetching,
-                    authorized = statusError != VehicleStatusRefresher.ERR_NOT_AUTHORIZED,
-                    onRefresh = onRefresh,
-                    onGoSettings = onGoSettings,
-                )
-            }
             item(key = "authorize") {
                 // 未授权引导卡（审计 V17）：hero 区显示引导卡
                 if (showAuthorize) {
@@ -629,144 +623,6 @@ private fun HomeContent(
 
 
 /**
- * 页面级标题区（v4 重设计）：一行「车辆身份条」。
- *
- * 布局：左侧 36dp 圆角方形车辆徽标 + 车辆名（大黑体）+ 带状态圆点的副标题；
- * 右侧仅保留刷新图标钮（安静样式）。旧版右侧"刷新+设置"两个悬浮图标钮删除
- * （设置与顶栏「设置」入口重复；审计反馈右侧按钮突兀）。
- */
-@Composable
-private fun TitleArea(
-    snapshot: VehicleSnapshot,
-    connected: Boolean,
-    fetching: Boolean,
-    authorized: Boolean,
-    onRefresh: () -> Unit,
-    onGoSettings: () -> Unit,
-) {
-    val colors = RoadbookTheme.colors
-    val name = when {
-        snapshot.name.value?.takeIf { it.isNotBlank() } != null -> snapshot.name.value!!
-        authorized -> stringResource(R.string.home_unknown_vehicle)
-        else -> stringResource(R.string.home_unauthorized_title)
-    }
-    val subtitle = when {
-        !connected -> stringResource(R.string.home_conn_disconnected)
-        authorized -> stringResource(R.string.home_conn_connected)
-        else -> stringResource(R.string.home_conn_connected_unauthorized)
-    }
-    // 状态圆点：已连接 = success 绿；未连接 = 中性灰。
-    val dotColor = if (connected) colors.success else colors.textMuted
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // 车辆徽标：36dp 圆角方 + surfaceAlt 底 + 车图形（20dp，灰）
-        Surface(
-            shape = RoundedCornerShape(RoadbookTheme.Radius.sm),
-            color = colors.surfaceAlt
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .padding(8.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    painter = painterResource(RoadbookIcon.Car),
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = colors.textSecondary
-                )
-            }
-        }
-        Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.md))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = name,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Black),
-                color = colors.text,
-                maxLines = 1
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .background(dotColor, CircleShape)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textMuted
-                )
-            }
-        }
-        Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.sm))
-        TitleIconButton(
-            iconRes = RoadbookIcon.Refresh,
-            contentDescription = stringResource(R.string.home_action_refresh),
-            fetching = fetching,
-            onClick = onRefresh
-        )
-    }
-}
-
-/**
- * 标题区安静图标钮（v3 重设计）：无边框、无投影、无底色的 44dp 触控区，
- * 图标本身是按钮（textSecondary 灰），按压反馈用 pressable 缩放。
- * 旧版「白圆底 + 灰细边 + 阴影」三个圆点挂在标题旁，视觉重量超过正文（审计：突兀）。
- */
-@Composable
-private fun TitleIconButton(
-    iconRes: Int,
-    contentDescription: String,
-    onClick: () -> Unit,
-    fetching: Boolean = false,
-) {
-    val transition = rememberInfiniteTransition(label = "refresh-rotate")
-    val rotation by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1000),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "refresh-rotate"
-    )
-    val pressTransition = rememberInfiniteTransition(label = "refresh-rotate")
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = Color.Transparent,
-        contentColor = RoadbookTheme.colors.textSecondary,
-        modifier = Modifier
-            .size(44.dp)
-            .pressable(
-                enabled = true,
-                pressedScale = 0.9f,
-                highlightColor = null,
-                restHighlightAlpha = 0f,
-                pressedHighlightAlpha = 0f
-            )
-    ) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .rotate(if (fetching) rotation else 0f),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                painter = painterResource(iconRes),
-                contentDescription = contentDescription,
-                tint = RoadbookTheme.colors.textSecondary
-            )
-        }
-    }
-}
-
-/**
  * 未授权引导卡（审计 V17）：未扫码授权时引导跳账户页。
  */
 @Composable
@@ -842,6 +698,47 @@ private fun HeroCard(
                 .fillMaxWidth()
                 .padding(RoadbookTheme.Spacing.xl)
         ) {
+            // 卡顶身份行：车辆名 + 状态圆点副标题（独立标题区已取消，身份信息并入主卡）
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    val authorized = batteryKnown || snapshot.evRangeKm.value != null ||
+                        snapshot.online.value != null || snapshot.locked.value != null
+                    val cardName = if (authorized) {
+                        snapshot.name.value?.takeIf { it.isNotBlank() }
+                            ?: stringResource(R.string.home_unknown_vehicle)
+                    } else {
+                        stringResource(R.string.home_unauthorized_title)
+                    }
+                    val cardSub = if (connected) {
+                        stringResource(R.string.home_conn_connected)
+                    } else {
+                        stringResource(R.string.home_conn_disconnected)
+                    }
+                    Text(
+                        text = cardName,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Black),
+                        color = colors.text,
+                        maxLines = 1
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .background(
+                                    if (connected) colors.success else colors.textMuted,
+                                    CircleShape
+                                )
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = cardSub,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textMuted
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.lg))
             // 主体：RingGauge 居左 + 右侧四宫格两列
             Row(
                 modifier = Modifier.fillMaxWidth(),
