@@ -13,6 +13,7 @@ import com.dphonor.roadbook.core.runtime.presence.SceneGuard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -36,6 +37,14 @@ class GuardActionExecutor(
     private val sceneGuard: SceneGuard,
     private val feedback: ActionFeedback,
     private val sender: Sender,
+    /** 当前车况快照提供者（服务注入 vehicleRepo.snapshot.value）。 */
+    private val snapshotProvider: () -> VehicleSnapshot? = { null },
+    /** 发帧后强制刷新车况（服务注入云端/车况刷新）。 */
+    private val refreshSnapshot: suspend () -> Unit = {},
+    /** 发帧后等待「新鲜车况」的最长时间；超时只记待确认，不用旧车况判失败。 */
+    private val verifyTimeoutMs: Long = 12_000L,
+    /** 等待新鲜车况的轮询间隔。 */
+    private val verifyPollMs: Long = 400L,
 ) {
 
     /** 发帧抽象：BLE 直连或云端兜底。 */
@@ -102,9 +111,18 @@ class GuardActionExecutor(
             } else {
                 sender.sendBle(actionOf(chain))
             }
-            // 3) ControlVerifier 按当前车况复核（动作前快照；未达成不谎报成功）。
+            // 3) ControlVerifier 按「动作后新鲜车况」复核（旧快照不能证明动作结果）。
             val action = actionOf(chain)
-            val verify = ControlVerifier.verify(controlAction(action), snapshot, now)
+            val sentAt = System.currentTimeMillis()
+            val verifySnapshot = awaitFreshSnapshot(sentAt)
+            val verify = if (verifySnapshot == null) {
+                ControlVerifier.Result(
+                    ControlVerifier.Verdict.UNCONFIRMED,
+                    "无可用车况，待确认",
+                )
+            } else {
+                ControlVerifier.verify(controlAction(action), verifySnapshot, System.currentTimeMillis())
+            }
             // 4) ActionFeedback 记录动作、回执与复核结果。
             val ok = result is CommandResult.Confirmed
             feedback.begin(
@@ -123,6 +141,28 @@ class GuardActionExecutor(
                 )
             }
         }
+    }
+
+    /**
+     * 等一份「动作之后」的车况：发帧时刻之后采到的快照才算证据。
+     * 期间主动触发车况刷新（默认 3s 一次），超时返回 null，调用方只记待确认。
+     */
+    private suspend fun awaitFreshSnapshot(sentAt: Long): VehicleSnapshot? {
+        val initial = snapshotProvider() ?: return null
+        if (initial.observedAt > sentAt) return initial
+        val deadline = sentAt + verifyTimeoutMs
+        var lastRefresh = 0L
+        while (System.currentTimeMillis() < deadline) {
+            val nowMs = System.currentTimeMillis()
+            if (nowMs - lastRefresh >= 3_000L) {
+                lastRefresh = nowMs
+                runCatching { refreshSnapshot() }
+            }
+            delay(verifyPollMs)
+            val snap = snapshotProvider() ?: continue
+            if (snap.observedAt > sentAt) return snap
+        }
+        return null
     }
 
     /** 把 ActionId 映射到 ControlVerifier 的动作枚举。 */

@@ -31,6 +31,7 @@ class PresenceStateTest {
         fusionZone: String = "",
         fusionConfidence: Float = 0f,
         driving: Boolean = false,
+        pocketOffsetDb: Int = 0,
     ): PresenceState.Result = PresenceState.evaluate(
         PresenceState.Evidence(
             now = 1_000_000L,
@@ -44,10 +45,25 @@ class PresenceStateTest {
             poweredOn = poweredOn,
             gearP = gearP,
             driving = driving,
+            pocketOffsetDb = pocketOffsetDb,
             fusionZone = fusionZone,
             fusionConfidence = fusionConfidence,
         ),
     )
+
+    @Test
+    fun pocketOffsetLowersNearThresholdForUnlockOnly() {
+        PresenceState.setThresholds(-70, -80)
+        // -75 未达 -70：不算强近场。
+        val without = eval(rssi = -75, judged = -75, fusionZone = "IN_CAR", fusionConfidence = 0.9f)
+        assertFalse(without.zone == PresenceState.Zone.IN_CAR)
+        // 口袋补偿 10dB 后，-75 ≥ -80：仍按近场处理。
+        val withPocket = eval(
+            rssi = -75, judged = -75, pocketOffsetDb = 10,
+            fusionZone = "IN_CAR", fusionConfidence = 0.9f,
+        )
+        assertEquals(PresenceState.Zone.IN_CAR, withPocket.zone)
+    }
 
     @Test
     fun poweredOnAndGearPAloneAreUnknown() {

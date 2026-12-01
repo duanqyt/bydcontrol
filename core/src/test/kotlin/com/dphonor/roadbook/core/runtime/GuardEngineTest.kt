@@ -317,16 +317,31 @@ class GuardEngineTest {
     }
 
     @Test
-    fun noSampleTick_resetsFilterAndSkipsBus() {
+    fun noSampleTick_holdsFilterAcrossShortGap_andResetsAfterLongGap() {
         RssiBus.clear()
         val eng = engine()
         eng.tick(t0, -61, cleanVehicle())
-        // 断链：不推点，同时复位净化链。
+        // 短断采（口袋遮挡/广播稀疏）：不推点，但保留净化窗，避免掏出后瞬跳。
         eng.tick(t0 + 500, Int.MIN_VALUE, cleanVehicle())
         assertEquals(1, RssiBus.snapshotPoints().size)
-        // 复位后首帧重新以原始值为起点，不沿用断链前的 EMA。
         eng.tick(t0 + 1_000, -75, cleanVehicle())
+        assertTrue("短断采后 judged 应继续平滑，而不是直接落到 -75",
+            RssiBus.snapshotPoints().last().judged > -75)
+        // 超过 30s 仍无样本：重建净化窗，下一帧以原始值为起点。
+        eng.tick(t0 + 32_000, Int.MIN_VALUE, cleanVehicle())
+        eng.tick(t0 + 32_500, -75, cleanVehicle())
         assertEquals(-75, RssiBus.snapshotPoints().last().judged)
+    }
+
+    @Test
+    fun staleSample_holdsJudgedButDoesNotFakeWavePoints() {
+        RssiBus.clear()
+        val eng = engine()
+        eng.tick(t0, -61, cleanVehicle())
+        val before = RssiBus.snapshotPoints().size
+        // 广播稀疏：服务把最后样本标记为 stale，判定可保持，但总线不能再造新点。
+        eng.tick(t0 + 5_000, -61, cleanVehicle(), GuardEngine.Env(rssiStale = true))
+        assertEquals(before, RssiBus.snapshotPoints().size)
     }
 
     @Test

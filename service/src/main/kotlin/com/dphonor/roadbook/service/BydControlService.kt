@@ -7,6 +7,10 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
@@ -33,6 +37,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.sqrt
 
 /**
  * 前台常驻服务：保活 BLE 会话，承载守护判定循环（阶段 2）。
@@ -65,6 +71,19 @@ class BydControlService : Service() {
     private var noSampleSince = 0L
     /** 上次因链路中断调用 [RssiBus.resetLink] 的时刻（去重，避免每 tick 重复清空）。 */
     private var lastLinkResetAt = 0L
+
+    /** 最近一次真实 RSSI（广播/ GATT），用于广播稀疏时的官方 advFallback 保持。 */
+    private var lastRssi = Int.MIN_VALUE
+    private var lastRssiAt = 0L
+
+    /** 传感器（口袋/光照/运动）：官方 PocketSense + MotionTracker 的输入。 */
+    private var sensorManager: SensorManager? = null
+    private var sensorListener: SensorEventListener? = null
+    @Volatile
+    private var proximityCovered = false
+    @Volatile
+    private var lightLux = Float.NaN
+    private val motionPending = AtomicBoolean(false)
 
     /** 守护引擎：纯逻辑判定（阈值/滞回照 qinl，自动化默认 OFF）。 */
     private lateinit var guardEngine: GuardEngine
@@ -101,6 +120,8 @@ class BydControlService : Service() {
             sceneGuard = guardEngine.sceneGuard(),
             feedback = guardFeedback,
             sender = ServiceSender(controller, this),
+            snapshotProvider = { vehicleRepo.snapshot.value },
+            refreshSnapshot = { refreshCloudVehicle(System.currentTimeMillis()) },
         )
         try {
             startForeground(NOTIF_ID, buildNotification("正在准备车控通道…"))
@@ -122,6 +143,7 @@ class BydControlService : Service() {
             if (controller.mode.value != BleMode.REAL) controller.setMode(BleMode.REAL)
             controller.connect()
         }
+        startSensors()
         startGuardLoop()
     }
 
@@ -171,13 +193,25 @@ class BydControlService : Service() {
                 // 只有超过 SAMPLE_FRESH_MS 没有新样本才当作断采（不能按连接态门控）。
                 val fresh = ui.rssi != Int.MIN_VALUE &&
                     now - controller.rssiAt.value <= SAMPLE_FRESH_MS
-                val rssi = if (fresh) ui.rssi else Int.MIN_VALUE
+                if (fresh) {
+                    lastRssi = ui.rssi
+                    lastRssiAt = controller.rssiAt.value
+                }
+                // 官方 advFallback：广播稀疏/口袋遮挡时，45s 内用最后样本保持判定；
+                // 波形只画真实样本（RssiBus 不推保持值）。
+                val holding = !fresh && lastRssiAt > 0 &&
+                    now - lastRssiAt <= DECISION_HOLD_MS
+                val rssi = when {
+                    fresh -> ui.rssi
+                    holding -> lastRssi
+                    else -> Int.MIN_VALUE
+                }
                 if (fresh) {
                     noSampleSince = 0L
                 } else if (noSampleSince == 0L) {
                     noSampleSince = now
                 }
-                // 连续无新鲜样本 ≥10s：清一次波形/判定并标记采集中断（同一次中断只清一次）。
+                // 连续无真实样本 ≥10s：清一次波形/判定并标记采集中断（同一次中断只清一次）。
                 val noSample = !fresh && now - noSampleSince >= NO_SAMPLE_RESET_MS
                 // lastLinkResetAt 仅当早于本次中断起点时才清：一次中断只 reset 一次。
                 if (noSample && lastLinkResetAt < noSampleSince) {
@@ -185,7 +219,7 @@ class BydControlService : Service() {
                     RssiBus.resetLink()
                 }
                 val snapshot = vehicleRepo.snapshot.value
-                val env = readEnv(snapshot, now)
+                val env = readEnv(snapshot, now).copy(rssiStale = holding)
                 val tick = try {
                     guardEngine.tick(now, rssi, snapshot, env)
                 } catch (t: Throwable) {
@@ -210,6 +244,7 @@ class BydControlService : Service() {
                     noSample -> "采集中断"
                     ready -> "已直连"
                     fresh -> "扫描中"
+                    holding -> "信号保持（广播稀疏）"
                     connected is BleState.Connecting ||
                         connected is BleState.Scanning ||
                         connected is BleState.Authenticating -> "连接中"
@@ -281,9 +316,9 @@ class BydControlService : Service() {
         val ui = controller.ui.value
         val pausedUntil = AutomationSettings.pausedUntil(this)
         return GuardEngine.Env(
-            motionEvent = false,
-            proximityCovered = false,
-            lightLux = Float.NaN,
+            motionEvent = motionPending.getAndSet(false),
+            proximityCovered = proximityCovered,
+            lightLux = lightLux,
             charging = snapshot.charging.value == true,
             tempPaused = pausedUntil > now,
             connected = ui.isReady,
@@ -291,9 +326,61 @@ class BydControlService : Service() {
         )
     }
 
+    /**
+     * 注册口袋/光照/运动传感器（官方 PocketSense + MotionTracker 的输入）。
+     * 距离遮挡用 maximumRange×0.6 判定；有计步器用计步器，否则用加速度峰值当运动事件。
+     */
+    private fun startSensors() {
+        if (sensorListener != null) return
+        val sm = getSystemService(SensorManager::class.java) ?: return
+        sensorManager = sm
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                when (event.sensor.type) {
+                    Sensor.TYPE_PROXIMITY -> {
+                        val max = event.sensor.maximumRange
+                        val v = event.values.firstOrNull() ?: return
+                        proximityCovered = v < max * 0.6f
+                    }
+                    Sensor.TYPE_LIGHT -> {
+                        lightLux = event.values.firstOrNull() ?: return
+                    }
+                    Sensor.TYPE_STEP_DETECTOR -> motionPending.set(true)
+                    Sensor.TYPE_ACCELEROMETER -> {
+                        val x = event.values.getOrNull(0) ?: 0f
+                        val y = event.values.getOrNull(1) ?: 0f
+                        val z = event.values.getOrNull(2) ?: 0f
+                        if (sqrt(x * x + y * y + z * z) > 12.5f) motionPending.set(true)
+                    }
+                }
+            }
+
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        }
+        sm.getDefaultSensor(Sensor.TYPE_PROXIMITY)?.let {
+            sm.registerListener(listener, it, SensorManager.SENSOR_DELAY_NORMAL)
+        }
+        sm.getDefaultSensor(Sensor.TYPE_LIGHT)?.let {
+            sm.registerListener(listener, it, SensorManager.SENSOR_DELAY_NORMAL)
+        }
+        val step = sm.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR)
+            ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        step?.let { sm.registerListener(listener, it, SensorManager.SENSOR_DELAY_NORMAL) }
+        sensorListener = listener
+    }
+
+    private fun stopSensors() {
+        sensorManager?.let { sm ->
+            sensorListener?.let { sm.unregisterListener(it) }
+        }
+        sensorManager = null
+        sensorListener = null
+    }
+
     override fun onDestroy() {
         tickJob?.cancel()
         observeJob?.cancel()
+        stopSensors()
         scope.launch { controller.disconnect() }
         guardEngine.reset()
         RssiBus.resetLink()
@@ -394,6 +481,8 @@ class BydControlService : Service() {
         private const val ACTION_COOLDOWN_MS = 20_000L
         /** 采样新鲜度：超过该时长没有新 RSSI 视为断采（扫描广播稀疏时留足窗口）。 */
         private const val SAMPLE_FRESH_MS = 3_000L
+        /** 官方 advFallback：超过新鲜期后仍用最后样本保持判定（覆盖 ~30s 广播间隔）。 */
+        private const val DECISION_HOLD_MS = 45_000L
         /** 连续无新鲜样本达到该时长即清一次波形（采集中断展示）。 */
         private const val NO_SAMPLE_RESET_MS = 10_000L
 

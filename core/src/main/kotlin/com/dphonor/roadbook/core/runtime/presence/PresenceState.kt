@@ -68,6 +68,8 @@ object PresenceState {
         val gearP: Boolean,
         /** 车速/挡位已明确显示车辆在行驶；这是比 RSSI 更强的“人在车内”证据。 */
         val driving: Boolean = false,
+        /** 口袋遮挡补偿（dB）：仅放宽“靠近”方向阈值，离开阈值不补偿（官方 PocketSense）。 */
+        val pocketOffsetDb: Int = 0,
         val fusionZone: String,
         val fusionConfidence: Float,
     )
@@ -214,8 +216,8 @@ object PresenceState {
         // walking 只是 MOTION_ANY，不参与四态判定；只有 departure latch 才是“下车运动”证据。
         val strongStableNear = rawKnown &&
             judgedKnown &&
-            e.rssi >= STRONG_NEAR_RAW_DB &&
-            e.judged >= enterDb
+            e.rssi >= STRONG_NEAR_RAW_DB - e.pocketOffsetDb &&
+            e.judged >= enterDb - e.pocketOffsetDb
         // v4.0-R 尖峰门：raw 比 judged 高 6dB 以上时，这帧不能作为“离车”证据。
         val rawNotSpiking = !rawKnown || !judgedKnown ||
             kotlin.math.abs(e.rssi - e.judged) <= MAX_RAW_JUDGED_SPIKE_DB
@@ -256,7 +258,7 @@ object PresenceState {
         //    - departure latch 需要有信号走弱（≤enter），避免车内晃动被当成下车；
         //    - 门关事件同样需要信号走弱；
         //    - 融合 LEAVING 高置信可以作为独立证据，但不能与强近信号同时成立。
-        if (e.departure && judgedKnown && e.judged <= enterDb && rawNotSpiking) {
+        if (e.departure && judgedKnown && e.judged <= enterDb - e.pocketOffsetDb && rawNotSpiking) {
             return Result(Zone.LEAVING, 0.85f, "下车运动 latch + 信号已走弱")
         }
         if (doorClosedEvent && judgedKnown && e.judged <= exitDb + 4 && rawNotSpiking) {

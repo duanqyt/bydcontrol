@@ -10,6 +10,8 @@ import com.dphonor.roadbook.core.domain.TriggerSource
 import com.dphonor.roadbook.core.protocol.BleState
 import com.dphonor.roadbook.core.protocol.ConnectReason
 import com.dphonor.roadbook.core.runtime.GuardEngine
+import com.dphonor.roadbook.core.runtime.presence.PresenceState
+import com.dphonor.roadbook.core.runtime.presence.RssiBus
 import com.dphonor.roadbook.protocol.real.LegacyBleCoordinator
 import com.dphonor.roadbook.protocol.real.StatusSubscriber
 import com.dphonor.roadbook.data.automation.AutomationSettings
@@ -24,6 +26,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -368,12 +371,13 @@ class BleLiveController(context: Context) {
         scope.launch {
             _busyAction.value = label
             log("发送：$label")
+            val startedAt = System.currentTimeMillis()
             val result = coordinator.execute(
                 CommandRequest(
                     action = action,
                     policy = ChannelPolicy.BLE_ONLY,
                     trigger = TriggerSource.UI,
-                    createdAt = System.currentTimeMillis(),
+                    createdAt = startedAt,
                 )
             )
             when (result) {
@@ -384,6 +388,24 @@ class BleLiveController(context: Context) {
                 is CommandResult.Failed -> log(
                     "$label 失败：${result.error.userMessage}", error = true,
                 )
+            }
+            val uiNow = ui.value
+            trace(
+                "$label result=${resultLabel(result)} cost=${System.currentTimeMillis() - startedAt}ms " +
+                    "latency=${(result as? CommandResult.Confirmed)?.latencyMs ?: "-"} " +
+                    "rssi=${uiNow.rssi} state=${uiNow.connStateRaw} auth=${uiNow.authDetail.ifBlank { "-" }}"
+            )
+            if (result is CommandResult.Confirmed) {
+                val now = System.currentTimeMillis()
+                when (action) {
+                    ActionId.UNLOCK -> RssiBus.pushEvent(now, RssiBus.EVENT_UNLOCK)
+                    ActionId.LOCK -> {
+                        RssiBus.pushEvent(now, RssiBus.EVENT_LOCK)
+                        // 官方语义：手动锁车成功记一笔，避免自动补锁重复动作。
+                        PresenceState.reportManualLockOk(now)
+                    }
+                    else -> Unit
+                }
             }
             // 指令回执时刻记为控制事件，供蓝牙页时序图叠加标记线。
             val kind = when (action) {
@@ -453,6 +475,22 @@ class BleLiveController(context: Context) {
     fun log(text: String, error: Boolean = false) {
         val at = TIME.format(Date())
         _log.value = (listOf(BleLogEntry(at, text, error)) + _log.value).take(LOG_LIMIT)
+    }
+
+    /** 控车结果落一份外部文件（logcat 缓冲区易被其他应用刷掉，便于事后回查）。 */
+    private fun trace(text: String) {
+        runCatching {
+            val dir = appContext.getExternalFilesDir(null) ?: appContext.filesDir
+            val file = File(dir, "ble_actions.log")
+            if (file.length() > 256_000L) file.writeText("")
+            file.appendText("${TIME.format(Date())} $text\n")
+        }
+    }
+
+    private fun resultLabel(result: CommandResult): String = when (result) {
+        is CommandResult.Confirmed -> "CONFIRMED"
+        is CommandResult.Sent -> "SENT"
+        is CommandResult.Failed -> "FAILED(${result.error})"
     }
 
     private data class Base(

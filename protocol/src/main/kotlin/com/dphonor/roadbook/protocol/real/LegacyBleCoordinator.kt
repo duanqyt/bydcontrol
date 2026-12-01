@@ -403,7 +403,17 @@ class LegacyBleCoordinator(
         if (scanner.isScanning) {
             // 系统关蓝牙时扫描会被静默终止且不会回调 onScanFailed：
             // 这里兜底复位，蓝牙重新打开后下一轮观察循环自动重启扫描。
-            if (!isBluetoothEnabled()) scanner.stop()
+            if (!isBluetoothEnabled()) {
+                scanner.stop()
+                return
+            }
+            // 部分 ROM（含口袋/息屏场景）会静默停扫但仍认为已注册：
+            // 样本断流超过 45s 时重启一次扫描，避免“信号没检测到”永久卡死。
+            if (lastScanAt > 0L && System.currentTimeMillis() - lastScanAt > SCAN_RESTART_MS) {
+                Log.i(TAG, "扫描样本断流超过 ${SCAN_RESTART_MS}ms，重启常驻扫描")
+                scanner.stop()
+                scanner.start()
+            }
             return
         }
         scanner.start()
@@ -540,6 +550,8 @@ class LegacyBleCoordinator(
         private const val OBSERVE_MS = 800L
         /** 扫描样本新鲜期：超过则回落到 GATT lastRssi。 */
         private const val SCAN_FRESH_MS = 2_500L
+        /** 扫描样本断流超过该时长就重启扫描（兜底部分 ROM 的静默停扫）。 */
+        private const val SCAN_RESTART_MS = 45_000L
         /** 手动扫描结束后多留一点余量，等 BLE 栈释放旧扫描再恢复常驻扫描。 */
         private const val MANUAL_SCAN_GRACE_MS = 1_500L
         private val HEX = Regex("^[0-9a-fA-F]+$")

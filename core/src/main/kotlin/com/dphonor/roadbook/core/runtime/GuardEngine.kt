@@ -136,6 +136,8 @@ class GuardEngine(
         val connected: Boolean = false,
         /** 座椅是否有人（车型提供时为强证据）。 */
         val seatOccupied: Boolean? = null,
+        /** RSSI 是否为“保持值”（超过新鲜期但仍在官方 advFallback 窗口内）。 */
+        val rssiStale: Boolean = false,
     )
 
     /** 一次 tick 的判定结果（决策 + 供阶段 4 自检消费的中间值）。 */
@@ -168,6 +170,12 @@ class GuardEngine(
     private var leaveSince = 0L
     /** 最近一次收到有效 RSSI 样本的时刻。 */
     private var lastSampleAt = 0L
+    /** 最近一次净化值（广播稀疏时按官方 advFallback 保持）。 */
+    private var lastJudged = Int.MIN_VALUE
+    /** 最近一次口袋状态（塞兜/掏出翻转时重建净化窗）。 */
+    private var lastPocket = false
+    /** 上一帧车门开合（用于识别“车门关闭”事件；不能用手机运动事件代替）。 */
+    private var lastDoorOpen: Boolean? = null
     /** 上次锁车动作时刻（锁车复核计时起点）。 */
     private var lastLockAt = 0L
     /** 洗车模式暂停截止时刻。 */
@@ -198,6 +206,8 @@ class GuardEngine(
         /** 官方默认阈值（阈值缺失/非法时回退）。 */
         const val DEFAULT_ENTER_DB = -70
         const val DEFAULT_LEAVE_DB = -80
+        /** 断采超过该时长才重建净化窗（口袋遮挡/广播稀疏期间保留历史）。 */
+        private const val SAMPLE_GAP_RESET_MS = 30_000L
         /** 阈值合法区间（dBm），与 AutomationSettings 一致。 */
         private const val THRESHOLD_MIN_DB = -100
         private const val THRESHOLD_MAX_DB = -40
@@ -208,7 +218,7 @@ class GuardEngine(
         /** 靠近滞回保持（rawHold 实测 1743ms 量级）。 */
         private const val NEAR_HOLD_MS = 1_500L
         /** 离开滞回保持。 */
-        private const val LEAVE_HOLD_MS = 3_000L
+        private const val LEAVE_HOLD_MS = 5_000L
         /** 锁车复核窗口：锁车后 5s 车况未确认则补发复核。 */
         private const val LOCK_RECHECK_MS = 5_000L
     }
@@ -268,23 +278,40 @@ class GuardEngine(
         if (!env.lightLux.isNaN()) pocketSense.onLight(env.lightLux, now)
         pocketSense.onProximity(env.proximityCovered, now)
 
-        // 1) RSSI 净化：原始值喂净化链，judged 取净化值；总线按 raw/judged 双线记录。
-        //    断链/无样本（Int.MIN_VALUE）时复位净化链，不推点。
-        val judged = if (rssi == Int.MIN_VALUE) {
+        // 口袋翻转（塞兜/掏出）瞬间重建净化窗，避免 10~15dB 台阶污染判定；
+        // 翻转后的 3 秒由 PocketSense.isGuardActive 做双方向静默。
+        val pocketNow = pocketSense.inPocket
+        if (pocketNow != lastPocket) {
+            lastPocket = pocketNow
             rssiFilter.reset()
-            Int.MIN_VALUE
-        } else {
-            val sample = rssiFilter.feed(rssi, now)
-            // 靠近/离开翻转写入事件序列，波形上的事件竖线与日志同源。
-            when (sample.event) {
-                ProximityRssiFilter.Event.APPROACH -> RssiBus.pushEvent(now, RssiBus.EVENT_APPROACH)
-                ProximityRssiFilter.Event.LEAVE -> RssiBus.pushEvent(now, RssiBus.EVENT_LEAVE)
-                null -> Unit
+        }
+        val pocketOffset = if (pocketNow) pocketSense.offsetDb else 0
+
+        // 1) RSSI 净化：原始值喂净化链，judged 取净化值；总线按 raw/judged 双线记录。
+        //    短时断采（口袋遮挡/广播稀疏）保留净化窗，超过 30s 才复位，避免掏出后瞬跳。
+        val judged = when {
+            rssi == Int.MIN_VALUE -> {
+                if (lastSampleAt == 0L || now - lastSampleAt > SAMPLE_GAP_RESET_MS) {
+                    rssiFilter.reset()
+                }
+                Int.MIN_VALUE
             }
-            val j = sample.judged
-            RssiBus.push(now, rssi, j)
-            lastSampleAt = now
-            j
+            // 官方 advFallback：广播稀疏时用最后一次 judged 保持判定，但不伪造波形点。
+            env.rssiStale -> lastJudged
+            else -> {
+                val sample = rssiFilter.feed(rssi, now, pocketOffset)
+                // 靠近/离开翻转写入事件序列，波形上的事件竖线与日志同源。
+                when (sample.event) {
+                    ProximityRssiFilter.Event.APPROACH -> RssiBus.pushEvent(now, RssiBus.EVENT_APPROACH)
+                    ProximityRssiFilter.Event.LEAVE -> RssiBus.pushEvent(now, RssiBus.EVENT_LEAVE)
+                    null -> Unit
+                }
+                val j = sample.judged
+                RssiBus.push(now, rssi, j)
+                lastSampleAt = now
+                lastJudged = j
+                j
+            }
         }
 
         // 2) 融合 + 在场判定（照 qinl 调用图：PresenceFusion → PresenceState）。
@@ -299,6 +326,11 @@ class GuardEngine(
             pocket = pocketSense.inPocket,
         )
         val fusion = PresenceFusion.update(obs)
+        // 车门关闭事件只能来自车况翻转；手机运动事件不能冒充“车门关闭”。
+        val doorKnownNow = ev?.doorKnown == true
+        val doorOpenNow = ev?.doorOpen == true
+        val doorClosedEvent = doorKnownNow && lastDoorOpen == true && !doorOpenNow
+        if (doorKnownNow) lastDoorOpen = doorOpenNow
         val presence = PresenceState.evaluate(
             PresenceState.Evidence(
                 now = now,
@@ -307,13 +339,14 @@ class GuardEngine(
                 judged = if (judged == Int.MIN_VALUE) -999 else judged,
                 walking = motionTracker.isWalking(now),
                 departure = motionTracker.isDepartureActive(now),
-                recentDoorEvent = env.motionEvent && (ev?.doorOpen == false),
+                recentDoorEvent = doorClosedEvent,
                 doorOpen = ev?.doorOpen == true,
                 seatOccupied = env.seatOccupied,
                 poweredOn = ev?.poweredOn == true,
                 gearP = ev?.isGearP() == true,
                 driving = (ev?.speedKnown == true && ev.speedKmh > 0) ||
                     (ev?.gearKnown == true && ev.gear != Gear.P),
+                pocketOffsetDb = pocketOffset,
                 fusionZone = fusion.zone.name,
                 fusionConfidence = fusion.confidence,
             ),
@@ -350,9 +383,12 @@ class GuardEngine(
             Decision.PAUSED
         } else {
             // 滞回保持：靠近/离开分别累计保持时长，防抖（照 qinl rawHold 语义）。
-            val nearNow = judged != Int.MIN_VALUE && judged >= PresenceState.enterDb
-            val leaveNow = presence.zone == PresenceState.Zone.OUTSIDE ||
-                presence.zone == PresenceState.Zone.LEAVING
+            val nearNow = judged != Int.MIN_VALUE &&
+                judged >= PresenceState.enterDb - pocketOffset
+            // 官方 farConfirm：判定值持续低于离开阈值 5s 才锁车（不再绑在 zone 上，
+            // LEAVING latch 过期后 zone 变 UNKNOWN 会重置计时）。
+            val leaveNow = judged != Int.MIN_VALUE &&
+                judged <= PresenceState.exitDb
             nearSince = if (nearNow) if (nearSince == 0L) now else nearSince else 0L
             leaveSince = if (leaveNow) if (leaveSince == 0L) now else leaveSince else 0L
             val nearHoldOk = nearNow && now - nearSince >= NEAR_HOLD_MS
@@ -503,6 +539,11 @@ class GuardEngine(
         sgInput: SceneGuard.Input,
         motion: MotionGate.Check,
     ): Decision {
+        // 口袋翻转静默期：塞兜/掏出瞬间双方向都不判（官方 PocketSense 语义）。
+        if (pocketSense.isGuardActive(now)) {
+            pendingSceneDecision = null
+            return Decision.NONE
+        }
         if (!motion.allow) {
             pendingSceneDecision = null
             return Decision.NONE
@@ -592,6 +633,9 @@ class GuardEngine(
         nearSince = 0L
         leaveSince = 0L
         lastSampleAt = 0L
+        lastJudged = Int.MIN_VALUE
+        lastPocket = false
+        lastDoorOpen = null
         lastLockAt = 0L
         washUntil = 0L
         pendingSceneDecision = null
