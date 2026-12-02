@@ -14,15 +14,18 @@ import com.dphonor.roadbook.core.model.Window
 import com.dphonor.roadbook.core.runtime.ActionFeedback
 import com.dphonor.roadbook.core.runtime.GuardActionGate
 import com.dphonor.roadbook.core.runtime.InMemoryKeyValueStore
+import com.dphonor.roadbook.core.runtime.presence.RssiBus
 import com.dphonor.roadbook.core.runtime.presence.SceneGuard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 /**
@@ -36,6 +39,16 @@ import org.junit.Test
 class GuardActionExecutorTest {
 
     private val guard = SceneGuard()
+
+    @Before
+    fun clearRssiBusBefore() {
+        RssiBus.clear()
+    }
+
+    @After
+    fun clearRssiBusAfter() {
+        RssiBus.clear()
+    }
 
     /** 测试用可变化的车辆状态：发帧后由假 Sender 改写，快照每次按时钟重新生成。 */
     private class VehicleState(
@@ -294,6 +307,62 @@ class GuardActionExecutorTest {
         waitFor(feedback)
         assertEquals("云端兜底应走云通道", 1, sender.cloudActions.size)
         assertEquals(0, sender.bleActions.size)
+    }
+
+    @Test
+    fun approachUnlockConfirmed_pushesUnlockEvent() = runBlocking {
+        val state = VehicleState(locked = true)
+        val sender = EffectSender(state) {
+            CommandResult.Confirmed("r", Channel.BLE, Confirmation.STATE_0X3D, 50)
+        }
+        val (ex, feedback) = executor(sender, state)
+        ex.execute(
+            chain = GuardActionGate.Chain.APPROACH_UNLOCK,
+            snapshot = state.snapshot(),
+            now = System.currentTimeMillis(),
+            lastRssi = -50,
+            charging = false,
+            tempPaused = false,
+            tempPark = false,
+            cloudFallback = false,
+        )
+        waitFor(feedback)
+
+        val events = RssiBus.snapshotEvents()
+        assertTrue(
+            "走近解锁确认成功应写入 UNLOCK 事件：$events",
+            events.any { it.second == RssiBus.EVENT_UNLOCK },
+        )
+        assertFalse(
+            "解锁不应写入 LOCK 事件：$events",
+            events.any { it.second == RssiBus.EVENT_LOCK },
+        )
+    }
+
+    @Test
+    fun cloudFallbackLockConfirmed_pushesLockEvent() = runBlocking {
+        val state = VehicleState(locked = false)
+        val sender = EffectSender(state) {
+            CommandResult.Confirmed("r", Channel.CLOUD, Confirmation.STATE_0X3D, 50)
+        }
+        val (ex, feedback) = executor(sender, state)
+        ex.execute(
+            chain = GuardActionGate.Chain.CLOUD_FALLBACK_LOCK,
+            snapshot = state.snapshot(),
+            now = System.currentTimeMillis(),
+            lastRssi = -90,
+            charging = false,
+            tempPaused = false,
+            tempPark = false,
+            cloudFallback = true,
+        )
+        waitFor(feedback)
+
+        val events = RssiBus.snapshotEvents()
+        assertTrue(
+            "云端兜底锁车确认成功应写入 LOCK 事件：$events",
+            events.any { it.second == RssiBus.EVENT_LOCK },
+        )
     }
 
     /** 轮询等待反馈记录完成（发帧协程异步完成，条目非 pending）。 */

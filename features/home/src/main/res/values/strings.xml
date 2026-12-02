@@ -194,7 +194,7 @@
     <string name="home_automation_summary">走近解锁 %1$s · 离开锁车 %2$s</string>
     <string name="home_automation_on">开</string>
     <string name="home_automation_off">关</string>
-    <string name="home_automation_paused">已暂停</string>
+    <string name="home_automation_temp_away">临时下车 · 剩余 %1$d 分钟 / 仅拦自动锁车</string>
     <string name="home_automation_off_all">自动化未开启</string>
 
     <!-- 启动/熄火合并按钮 -->

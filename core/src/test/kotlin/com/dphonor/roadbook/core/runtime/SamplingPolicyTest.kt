@@ -26,10 +26,10 @@ class SamplingPolicyTest {
     )
 
     @Test
-    fun tempAway_pauses() {
+    fun tempAway_usesSparseScanToKeepApproachUnlock() {
         val d = decide(input(tempAway = true))
-        assertEquals(SamplingMode.PAUSED, d.mode)
-        assertEquals("临时下车", d.reason)
+        assertEquals(SamplingMode.SPARSE, d.mode)
+        assertEquals("临时下车·稀疏扫描", d.reason)
     }
 
     @Test
@@ -82,7 +82,7 @@ class SamplingPolicyTest {
     }
 
     @Test
-    fun tempAway_hasHighestPriority() {
+    fun manualPause_precedesTempAwayAndCharging() {
         val d = decide(
             input(
                 tempAway = true,
@@ -94,7 +94,20 @@ class SamplingPolicyTest {
             ),
         )
         assertEquals(SamplingMode.PAUSED, d.mode)
-        assertEquals("临时下车", d.reason)
+        assertEquals("手动停采", d.reason)
+    }
+
+    @Test
+    fun chargingPause_precedesTempAway() {
+        val d = decide(
+            input(
+                tempAway = true,
+                charging = true,
+                chargingPause = true,
+            ),
+        )
+        assertEquals(SamplingMode.PAUSED, d.mode)
+        assertEquals("充电停采", d.reason)
     }
 
     @Test

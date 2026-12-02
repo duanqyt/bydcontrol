@@ -64,6 +64,8 @@ import kotlin.math.sqrt
  * 采集在 tick 内按 BLE 连接态门控（非 Ready 不推样本，连续 2s 非 Ready 清一次波形）。
  * Wave 2 采样节奏由 [SamplingPolicy] 每 5s 决策：临时下车/手动停采/充电停采 → 停采，
  * 息屏且未直连 → 稀疏扫描，其余正常采集；只在模式变化时下发控制器。
+ * 临时下车按官方 TEMP_AWAY 语义：GuardEngine 只拦自动锁车/熄火，自动解锁照常判定；
+ * 手动/自动解锁成功后清除 pausedUntil（BLE 侧在 BleLiveController.run 的 UNLOCK 回执里做）。
  * widget 的 6 个动作分发（UNLOCK/LOCK/FLASH/FIND/TRUNK/AC）原样保留。
  *
  * 已知重复（收敛冲刺处理）：features/ble 的 BleLiveController.presenceLoop 曾是
@@ -316,8 +318,9 @@ class BydControlService : Service() {
             now = now,
             lastRssi = rssi,
             charging = env.charging,
+            // 通知栏临时暂停当前无入口；TEMP_AWAY 只压制锁车族，不能复用 tempPaused（它会拦解锁）。
             tempPaused = env.tempPaused,
-            tempPark = sw.tempPark,
+            tempPark = sw.tempPark || env.tempAwayActive,
             cloudFallback = chain == GuardActionGate.Chain.CLOUD_FALLBACK_LOCK,
             outsidePresence = tick.zone == PresenceState.Zone.OUTSIDE ||
                 tick.zone == PresenceState.Zone.LEAVING,
@@ -352,7 +355,14 @@ class BydControlService : Service() {
         }
     }
 
-    /** 装配守护引擎的传感器/环境输入（暂停状态从 AutomationSettings 持久化读，进程重启不丢）。 */
+    /**
+     * 装配守护引擎的传感器/环境输入（TEMP_AWAY 从 AutomationSettings 持久化读，进程重启不丢）。
+     *
+     * 旧的 “pausedUntil → tempPaused → 全部自动动作 PAUSED” 链路已移除：
+     * 通知栏临时暂停语义保留参数但当前无入口，恒为 false；
+     * pausedUntil 只映射为 tempAwayActive（只拦自动锁车/熄火，不拦自动解锁）。
+     * 停采仍由 SamplingPolicy 读同一 pausedUntil 决定。
+     */
     private fun readEnv(snapshot: com.dphonor.roadbook.core.model.VehicleSnapshot, now: Long): GuardEngine.Env {
         val ui = controller.ui.value
         val pausedUntil = AutomationSettings.pausedUntil(this)
@@ -361,7 +371,8 @@ class BydControlService : Service() {
             proximityCovered = proximityCovered,
             lightLux = lightLux,
             charging = snapshot.charging.value == true,
-            tempPaused = pausedUntil > now,
+            tempPaused = false,
+            tempAwayActive = pausedUntil > now,
             connected = ui.isReady,
             seatOccupied = null,
             // 服务重启静默 10s：重建瞬间传感器/车况可能尚未稳定，自动锁/解锁先不动。
@@ -500,7 +511,8 @@ class BydControlService : Service() {
         sb.appendLine("锁车关窗: ${sw.autoCloseWindowsOnLock}")
         sb.appendLine("云端兜底: ${sw.cloudFallback}")
         sb.appendLine("充电暂停: ${sw.pauseWhenCharging}")
-        sb.appendLine("临时下车: ${sw.tempPark}")
+        sb.appendLine("临时下车(开关): ${sw.tempPark}")
+        sb.appendLine("TEMP_AWAY: ${AutomationSettings.isTempAwayActive(this)}")
         sb.appendLine("洗车模式: ${sw.washMode}")
         sb.append("-- 动作反馈 --")
         sb.append("\n")

@@ -9,7 +9,7 @@
     <string name="ble_scene_pause">暂停</string>
     <string name="ble_scene_approach_description">走近车辆时自动解锁；开关在本机生效，打开后保持后台服务运行。</string>
     <string name="ble_scene_leave_description">离开车辆后自动锁车，由后台守护执行并复核。</string>
-    <string name="ble_scene_pause_description">暂停自动动作，不影响手动控制。</string>
+    <string name="ble_scene_pause_description">临时下车最长 60 分钟，仅拦自动锁车/熄火，不拦自动解锁。</string>
 
     <string name="ble_not_wired_subtitle">未接入</string>
     <string name="ble_approach_unlock_title">走近解锁</string>
@@ -25,8 +25,8 @@
     <string name="ble_lock_check_title">锁车复核窗口</string>
     <string name="ble_lock_check_value">15 秒</string>
     <string name="ble_lock_check_caption">锁车后等待云端回读状态的时间窗口，超时视为未确认。</string>
-    <string name="ble_temp_park_action">临时下车</string>
-    <string name="ble_temp_park_notice">临时下车：自动动作已暂停 30 分钟，手动控制不受影响</string>
+    <string name="ble_temp_park_action">临时下车（60 分钟）</string>
+    <string name="ble_temp_park_notice">临时下车已开启：60 分钟内仅拦自动锁车/熄火，不拦自动解锁</string>
     <string name="ble_resume_automation_action">恢复自动化</string>
     <string name="ble_pause_wifi_title">WiFi 停采</string>
     <string name="ble_pause_time_title">定时停采</string>

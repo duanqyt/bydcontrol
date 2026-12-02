@@ -5,8 +5,8 @@ package com.dphonor.roadbook.core.runtime
  *
  * 只描述「采集节奏」，不涉及 UI：
  *  - [ACTIVE] 正常采集（连接/扫描保持常开）；
- *  - [SPARSE] 息屏且未直连时稀疏扫描，降低后台功耗；
- *  - [PAUSED] 停采（临时下车 / 手动停采 / 充电停采）。
+ *  - [SPARSE] 稀疏扫描（临时下车 / 息屏且未直连），降低功耗但保留靠近解锁能力；
+ *  - [PAUSED] 完全停采（手动停采 / 充电停采）。
  */
 enum class SamplingMode { ACTIVE, SPARSE, PAUSED }
 
@@ -34,9 +34,9 @@ data class SamplingDecision(val mode: SamplingMode, val reason: String)
 
 /**
  * 按固定优先级给出采样决策：
- *  1. 临时下车 → 停采
- *  2. 手动停采 → 停采
- *  3. 充电 + 充电停采开关 → 停采
+ *  1. 手动停采 → 停采
+ *  2. 充电 + 充电停采开关 → 停采
+ *  3. 临时下车 → 稀疏扫描（仍要能靠近解锁并取消 TEMP_AWAY）
  *  4. 息屏且未直连 → 稀疏扫描
  *  5. 其余 → 正常采集
  *
@@ -45,9 +45,9 @@ data class SamplingDecision(val mode: SamplingMode, val reason: String)
 object SamplingPolicy {
 
     fun decide(input: SamplingInput): SamplingDecision = when {
-        input.tempAway -> SamplingDecision(SamplingMode.PAUSED, "临时下车")
         input.manualPaused -> SamplingDecision(SamplingMode.PAUSED, "手动停采")
         input.charging && input.chargingPause -> SamplingDecision(SamplingMode.PAUSED, "充电停采")
+        input.tempAway -> SamplingDecision(SamplingMode.SPARSE, "临时下车·稀疏扫描")
         !input.screenOn && !input.connected -> SamplingDecision(SamplingMode.SPARSE, "息屏稀疏扫描")
         else -> SamplingDecision(SamplingMode.ACTIVE, "")
     }

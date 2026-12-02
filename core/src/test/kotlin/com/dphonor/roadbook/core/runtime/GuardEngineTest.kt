@@ -84,7 +84,8 @@ class GuardEngineTest {
         to: Int = -88,
         holdTicks: Int = 14,
         motion: Boolean = true,
-    ): GuardEngine.Tick = tickDescentTicks(eng, v, from, to, holdTicks, motion).last()
+        tempAway: Boolean = false,
+    ): GuardEngine.Tick = tickDescentTicks(eng, v, from, to, holdTicks, motion, tempAway).last()
 
     /** 同 [tickDescent]，但返回整段 tick（用于断言过程中没有复核）。 */
     private fun tickDescentTicks(
@@ -94,19 +95,20 @@ class GuardEngineTest {
         to: Int = -88,
         holdTicks: Int = 14,
         motion: Boolean = true,
+        tempAway: Boolean = false,
     ): List<GuardEngine.Tick> {
         val ticks = ArrayList<GuardEngine.Tick>()
         var at = t0
         var value = from
-        ticks += eng.tick(at, value, v, GuardEngine.Env(motionEvent = motion))
+        ticks += eng.tick(at, value, v, GuardEngine.Env(motionEvent = motion, tempAwayActive = tempAway))
         while (value > to) {
             at += 500
             value = (value - 4).coerceAtLeast(to)
-            ticks += eng.tick(at, value, v, GuardEngine.Env(motionEvent = motion))
+            ticks += eng.tick(at, value, v, GuardEngine.Env(motionEvent = motion, tempAwayActive = tempAway))
         }
         repeat(holdTicks) {
             at += 500
-            ticks += eng.tick(at, value, v, GuardEngine.Env(motionEvent = motion))
+            ticks += eng.tick(at, value, v, GuardEngine.Env(motionEvent = motion, tempAwayActive = tempAway))
         }
         return ticks
     }
@@ -388,6 +390,51 @@ class GuardEngineTest {
         eng2.setSwitch(GuardEngine.SwitchKeys.TEMP_PARK, true)
         val near = tickNearToUnlock(eng2, cleanVehicle())
         assertEquals(Decision.UNLOCK, near)
+    }
+
+    @Test
+    fun tempAwayActive_strongNear_stillUnlocks() {
+        // 官方 TEMP_AWAY：窗口内自动解锁照常走 nearUnlockDecision，不能被当成 PAUSED。
+        val eng = engine()
+        eng.setSwitch(GuardEngine.SwitchKeys.AUTO_UNLOCK, true)
+        val v = cleanVehicle(locked = true)
+        val env = GuardEngine.Env(tempAwayActive = true)
+        eng.tick(t0, -50, v, env)
+        val t = eng.tick(t0 + 1_600, -50, v, env)
+        assertEquals(Decision.UNLOCK, t.decision)
+    }
+
+    @Test
+    fun tempAwayActive_blocksCloudFallbackLock() {
+        // TEMP_AWAY 期间 SamplingPolicy 会停采，5min 后不能把停采误判为失联而发云端补锁。
+        val eng = engine()
+        eng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
+        eng.setSwitch(GuardEngine.SwitchKeys.CLOUD_FALLBACK, true)
+        eng.tick(t0, -55, cleanVehicle())
+        val t = eng.tick(
+            t0 + GuardEngine.LOSS_LOCK_MS + 1_000, Int.MIN_VALUE, cleanVehicle(),
+            GuardEngine.Env(tempAwayActive = true),
+        )
+        assertEquals(Decision.NONE, t.decision)
+    }
+
+    @Test
+    fun tempAwayActive_blocksLock_thenResumesAfterCleared() {
+        // 窗口内低信号离开：只拦自动锁车，不返回 PAUSED。
+        val eng = engine()
+        eng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
+        val blocked = tickDescent(eng, cleanVehicle(locked = false), tempAway = true)
+        assertEquals(Decision.NONE, blocked.decision)
+        assertTrue("应记录临时下车拦截原因", blocked.blockReason.contains("临时下车"))
+
+        // 取消 TEMP_AWAY 后，同一段离场证据应立即恢复锁车。
+        val at = blocked.at + 500
+        val resumed = eng.tick(
+            at, -88,
+            cleanVehicle(locked = false).copy(observedAt = at),
+            GuardEngine.Env(motionEvent = true),
+        )
+        assertEquals("取消临时下车后应恢复自动锁车", Decision.LOCK, resumed.decision)
     }
 
     @Test

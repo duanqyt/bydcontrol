@@ -146,6 +146,12 @@ class GuardEngine(
         val rssiStale: Boolean = false,
         /** 服务重启静默截止时刻（ms）：在此之前自动解锁/锁车决策强制 NONE。 */
         val quietUntil: Long = 0L,
+        /**
+         * 官方 TEMP_AWAY（临时下车）是否生效：只拦自动锁车/熄火，不拦自动解锁，
+         * 也不返回 PAUSED。停采由 SamplingPolicy 读 pausedUntil 单独负责。
+         * 放在末位，保持既有位置参数调用的兼容性。
+         */
+        val tempAwayActive: Boolean = false,
     )
 
     /** 一次 tick 的判定结果（决策 + 供阶段 4 自检消费的中间值）。 */
@@ -307,6 +313,10 @@ class GuardEngine(
         // 每 tick 清空上一次拦截结论，避免场景恢复后仍沿用旧 blockReason（通知会反复误报）。
         pendingSceneDecision = null
         val sw = switches()
+        // 临时下车（开关或 TEMP_AWAY 窗口）：只压制锁车族动作，解锁照常判定。
+        // 等价 SceneGuard.Input.tempPark；但云兜底/锁车复核不经过 SceneGuard，
+        // 这里一并挡住，避免停采 5min 后被误判为失联而发云端补锁。
+        val lockSuppressed = sw.tempPark || env.tempAwayActive
 
         // 0) 阈值同源：每 tick 从 store 读 guard_enter_db / guard_leave_db（字符串），
         //    校验后同步给在场判定与净化链；缺失/非法回退官方默认 -70/-80。
@@ -460,7 +470,8 @@ class GuardEngine(
                 windowBlockEnabled = false,
                 blockLockWhenPowered = false,
                 pauseWhenCharging = sw.pauseWhenCharging,
-                tempPark = sw.tempPark,
+                // TEMP_AWAY 并入场景守卫的临时下车拦截：锁车方向拦截，解锁方向不受影响。
+                tempPark = lockSuppressed,
             )
 
             // 已确认离场（车外/离开中）：锁车复核只在这个状态下补发。
@@ -473,7 +484,8 @@ class GuardEngine(
             } else when {
                 // 失联 5min 补锁（无样本超时 + 自动锁车总开关 + 云端兜底开关 → 交给云端链处理）。
                 // 单独输出 CLOUD_LOCK：执行器必须走云端通道，不能复用普通 BLE 锁车链。
-                judged == Int.MIN_VALUE && lastSampleAt > 0L &&
+                !lockSuppressed &&
+                    judged == Int.MIN_VALUE && lastSampleAt > 0L &&
                     now - lastSampleAt >= LOSS_LOCK_MS &&
                     now - lastSampleAt <= LOSS_LOCK_MAX_AGE_MS &&
                     now - lastCloudLockAt >= CLOUD_LOCK_INTERVAL_MS &&
@@ -484,7 +496,7 @@ class GuardEngine(
 
                 // 锁车复核：只在「已确认离场」时补发，且单轮最多 MAX_LOCK_RECHECKS 次。
                 // 不在车内/不确定时补锁，也不在用户走近解锁途中补锁（nearHoldOk 期间取消）。
-                lastLockAt > 0L && sw.autoLock && away && !nearHoldOk &&
+                !lockSuppressed && lastLockAt > 0L && sw.autoLock && away && !nearHoldOk &&
                     lockRecheckCount < MAX_LOCK_RECHECKS &&
                     now - lastLockAt >= LOCK_RECHECK_MS &&
                     snapshot?.locked?.value != true -> {

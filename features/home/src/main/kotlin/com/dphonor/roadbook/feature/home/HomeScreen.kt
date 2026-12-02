@@ -75,6 +75,7 @@ import com.dphonor.roadbook.core.protocol.BleState
 import com.dphonor.roadbook.core.runtime.ActionFeedback
 import com.dphonor.roadbook.core.runtime.LockReview
 import com.dphonor.roadbook.core.state.VehicleStateCache
+import com.dphonor.roadbook.data.automation.AutomationSettings
 import com.dphonor.roadbook.designsystem.components.actions.PrimaryActionCard
 import com.dphonor.roadbook.designsystem.components.actions.RoadbookIcon
 import com.dphonor.roadbook.designsystem.components.actions.SectionHeader
@@ -367,6 +368,12 @@ private fun HomeContent(
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                 when (result) {
                     is CommandResult.Confirmed -> {
+                        // 云端手动解锁成功同样立即退出 TEMP_AWAY（与 BLE run 的解锁语义一致）。
+                        if (action == ActionId.UNLOCK) {
+                            val wasTempAway = AutomationSettings.isTempAwayActive(appContext)
+                            AutomationSettings.clearTempAway(appContext)
+                            if (wasTempAway) ble?.log("解锁成功：临时下车已取消")
+                        }
                         localNotice = "$label 已确认"
                         ble?.log("$label 已确认（云端）")
                     }
@@ -970,8 +977,11 @@ private fun SafetyHeroCard(
             val autoOn = stringResource(R.string.home_automation_on)
             val autoOff = stringResource(R.string.home_automation_off)
             val autoText = when {
-                automation.pausedUntil > nowMs ->
-                    stringResource(R.string.home_automation_paused)
+                // 临时下车（TEMP_AWAY）：显示剩余分钟，并明确只拦自动锁车。
+                automation.pausedUntil > nowMs -> stringResource(
+                    R.string.home_automation_temp_away,
+                    ((automation.pausedUntil - nowMs + 59_999L) / 60_000L).toInt(),
+                )
                 !automation.approachUnlock && !automation.leaveLock ->
                     stringResource(R.string.home_automation_off_all)
                 else -> stringResource(

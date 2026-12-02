@@ -352,10 +352,16 @@ class BleLiveController(context: Context) {
         return ok
     }
 
-    /** 临时下车：暂停自动解锁/锁车 30 分钟，手动控制不受影响。持久化到 guard prefs。 */
-    fun pauseAutomation(minutes: Int = 30) {
-        AutomationSettings.pauseAutomation(appContext, minutes)
-        log("临时下车：自动动作暂停 $minutes 分钟（手动控制不受影响）")
+    /**
+     * 临时下车（官方 TEMP_AWAY）：最长 60 分钟。
+     *
+     * 期间只拦自动锁车/熄火，不拦自动解锁；停采由 SamplingPolicy 读 pausedUntil 负责。
+     * 持久化到 guard prefs。
+     */
+    fun pauseAutomation(minutes: Int = AutomationSettings.MAX_TEMP_AWAY_MINUTES) {
+        val effective = minutes.coerceIn(1, AutomationSettings.MAX_TEMP_AWAY_MINUTES)
+        AutomationSettings.startTempAway(appContext, effective)
+        log("临时下车：$effective 分钟内仅拦自动锁车/熄火（解锁仍可用，手动控制不受影响）")
     }
 
     fun resumeAutomation() {
@@ -536,6 +542,11 @@ class BleLiveController(context: Context) {
                     ActionId.UNLOCK -> {
                         RssiBus.pushEvent(now, RssiBus.EVENT_UNLOCK)
                         expectLock(false)
+                        // 官方语义：自动/手动解锁成功都立即退出 TEMP_AWAY（手动与自动都经 run）。
+                        // 锁车链（lockChain）不在此列，锁车成功不取消临时下车。
+                        val wasTempAway = AutomationSettings.isTempAwayActive(appContext)
+                        AutomationSettings.clearTempAway(appContext)
+                        if (wasTempAway) log("解锁成功：临时下车已取消")
                     }
                     ActionId.LOCK -> {
                         RssiBus.pushEvent(now, RssiBus.EVENT_LOCK)

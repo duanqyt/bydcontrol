@@ -10,6 +10,7 @@ import com.dphonor.roadbook.core.runtime.ActionFeedback
 import com.dphonor.roadbook.core.runtime.ControlVerifier
 import com.dphonor.roadbook.core.runtime.GuardActionGate
 import com.dphonor.roadbook.core.runtime.IgnitionGate
+import com.dphonor.roadbook.core.runtime.presence.RssiBus
 import com.dphonor.roadbook.core.runtime.presence.SceneGuard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -159,6 +160,7 @@ class GuardActionExecutor(
     ) {
         val action = actionOf(chain)
         val verified = sendAndVerify(action, cloudFallback)
+        pushEventIfConfirmed(chain, verified)
         feedback.finish(
             id = id,
             ok = verified.step.confirmed,
@@ -186,6 +188,7 @@ class GuardActionExecutor(
             )
             return
         }
+        pushEventIfConfirmed(GuardActionGate.Chain.LOCK_CLOSE_WINDOWS, lock)
 
         val windows = sendAndVerify(ActionId.WINDOWS_CLOSE, cloudFallback = false)
         val ok = windows.step.confirmed
@@ -224,6 +227,7 @@ class GuardActionExecutor(
             )
             return
         }
+        pushEventIfConfirmed(GuardActionGate.Chain.LOCK_FLAMEOUT, lock)
 
         // 熄火前置必须在“锁车后的新鲜车况”上重新判定：锁车成功不等于可以熄火。
         val lockSnapshot = lock.snapshot
@@ -372,6 +376,27 @@ class GuardActionExecutor(
     private fun actionLabel(chain: GuardActionGate.Chain): String =
         if (chain == GuardActionGate.Chain.APPROACH_UNLOCK) ActionFeedback.ACTION_UNLOCK
         else ActionFeedback.ACTION_LOCK
+
+    /**
+     * 自动动作确认成功后写入 [RssiBus]，让蓝牙页波形出现解锁/锁车事件竖线。
+     *
+     * 只在回执为 [CommandResult.Confirmed] 且车况复核确认成功时写；拦截、失败、
+     * 待确认（包括 BLE 只回 Sent）都不写。串行锁车链只由锁车步骤写一次事件，
+     * 后续关窗/熄火即使成功也不重复记锁车。
+     */
+    private fun pushEventIfConfirmed(chain: GuardActionGate.Chain, verified: VerifiedStep) {
+        if (verified.result !is CommandResult.Confirmed || !verified.step.confirmed) return
+        val event = when (chain) {
+            GuardActionGate.Chain.APPROACH_UNLOCK -> RssiBus.EVENT_UNLOCK
+            GuardActionGate.Chain.LEAVE_LOCK,
+            GuardActionGate.Chain.LOCK_RECHECK,
+            GuardActionGate.Chain.LOCK_CLOSE_WINDOWS,
+            GuardActionGate.Chain.LOCK_FLAMEOUT,
+            GuardActionGate.Chain.CLOUD_FALLBACK_LOCK,
+            -> RssiBus.EVENT_LOCK
+        }
+        RssiBus.pushEvent(System.currentTimeMillis(), event)
+    }
 
     private fun triggerOf(chain: GuardActionGate.Chain): String = when (chain) {
         GuardActionGate.Chain.APPROACH_UNLOCK -> ActionFeedback.TRIGGER_AUTO_APPROACH

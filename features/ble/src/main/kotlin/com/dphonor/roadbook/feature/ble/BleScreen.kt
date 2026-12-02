@@ -78,6 +78,20 @@ fun BleScreen(controller: BleLiveController? = null, onLockConfirmed: ((Long) ->
     val automation by com.dphonor.roadbook.data.automation.AutomationSettings.switches
         .collectAsStateWithLifecycle()
 
+    // 临时下车截止时刻：跟随 guard prefs 变化（暂停 / 恢复 / 解锁成功自动取消）。
+    var tempAwayUntil by remember {
+        mutableStateOf(com.dphonor.roadbook.data.automation.AutomationSettings.pausedUntil(appContext))
+    }
+    LaunchedEffect(Unit) {
+        com.dphonor.roadbook.data.automation.AutomationSettings.changes.collect {
+            val until = com.dphonor.roadbook.data.automation.AutomationSettings
+                .pausedUntil(appContext)
+            tempAwayUntil = until
+            // 解锁成功自动取消后，同步收起“已开启”提示，避免状态自相矛盾。
+            if (until <= System.currentTimeMillis()) tempParkNoticeVisible = false
+        }
+    }
+
     // 「开关 = 生效」：写开关 + 同步 bg_service_enabled；服务由 AppShell/设置页拉起，
     // 开关只决定自动动作是否生效，不再决定服务与采样是否运行（官方“服务不死、采集可停”）。
     fun applySwitch(key: String, on: Boolean) {
@@ -176,10 +190,10 @@ fun BleScreen(controller: BleLiveController? = null, onLockConfirmed: ((Long) ->
                         onPauseScheduleChange = { pauseSchedule = it },
                         pauseCharging = pauseCharging,
                         onPauseChargingChange = { pauseCharging = it },
-                        pausedUntil = com.dphonor.roadbook.data.automation.AutomationSettings
-                            .pausedUntil(appContext),
+                        pausedUntil = tempAwayUntil,
                         onTempPark = {
-                            controller?.pauseAutomation(30)
+                            // 官方 TEMP_AWAY：固定最长 60 分钟，只拦自动锁车/熄火。
+                            controller?.pauseAutomation(60)
                             tempParkNoticeVisible = true
                         },
                         onResumeAutomation = {
@@ -361,8 +375,8 @@ private fun PauseScene(
             onCheckedChange = {}
         )
         GroupDivider()
-        // 临时下车：真实行为是 pauseAutomation(30)（自动动作暂停 30 分钟，
-        // 手动控制不受影响）。暂停中显示「恢复自动化」。
+        // 临时下车：官方 TEMP_AWAY，最长 60 分钟，只拦自动锁车/熄火、不拦自动解锁；
+        // 手动控制不受影响。窗口内显示「恢复自动化」。
         val pausedNow = pausedUntil > System.currentTimeMillis()
         Box(
             modifier = Modifier

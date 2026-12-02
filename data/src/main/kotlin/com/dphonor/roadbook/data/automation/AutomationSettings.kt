@@ -58,6 +58,9 @@ object AutomationSettings {
     /** 锁车复核窗口（ms）：唯一参数，CloudLockReviewer 与 GuardEngine 复核共用。 */
     const val LOCK_VERIFY_WINDOW_MS = 15_000L
 
+    /** 临时下车最长 60 分钟（官方 TEMP_AWAY 上限）。 */
+    const val MAX_TEMP_AWAY_MINUTES = 60
+
     private val _switches = MutableStateFlow(GuardEngine.Switches())
 
     /** 自动化开关状态（UI 收集渲染；服务侧 GuardEngine 每 tick 直接读 prefs，双口径同源）。 */
@@ -183,16 +186,39 @@ object AutomationSettings {
     fun pausedUntil(context: Context): Long =
         prefs(context).getLong(KEY_PAUSED_UNTIL, 0L)
 
-    fun pauseAutomation(context: Context, minutes: Int) {
+    /**
+     * 开启官方 TEMP_AWAY（临时下车）：写入暂停截止时刻。
+     *
+     * 语义：最长 60 分钟；期间只拦自动锁车/熄火，不拦自动解锁；停采由
+     * [com.dphonor.roadbook.core.runtime.SamplingPolicy] 读同一 pausedUntil 决定。
+     * 传入分钟数会收敛到 1..60，避免负值/超长窗口。
+     */
+    fun startTempAway(context: Context, minutes: Int = MAX_TEMP_AWAY_MINUTES) {
+        val capped = minutes.coerceIn(1, MAX_TEMP_AWAY_MINUTES)
         prefs(context).edit()
-            .putLong(KEY_PAUSED_UNTIL, System.currentTimeMillis() + minutes * 60_000L)
+            .putLong(KEY_PAUSED_UNTIL, System.currentTimeMillis() + capped * 60_000L)
             .apply()
         changes.tryEmit(Unit)
     }
 
-    fun resumeAutomation(context: Context) {
+    /** 当前是否处于临时下车窗口（pausedUntil 未到期）。 */
+    fun isTempAwayActive(context: Context): Boolean =
+        pausedUntil(context) > System.currentTimeMillis()
+
+    /** 取消临时下车（手动/自动解锁成功后调用）。 */
+    fun clearTempAway(context: Context) {
         prefs(context).edit().putLong(KEY_PAUSED_UNTIL, 0L).apply()
         changes.tryEmit(Unit)
+    }
+
+    /** 兼容旧入口：统一写同一 pausedUntil（TEMP_AWAY 语义，最长 60 分钟）。 */
+    fun pauseAutomation(context: Context, minutes: Int) {
+        startTempAway(context, minutes)
+    }
+
+    /** 兼容旧入口：统一清同一 pausedUntil。 */
+    fun resumeAutomation(context: Context) {
+        clearTempAway(context)
     }
 
     private const val KEY_PAUSED_UNTIL = "automation_paused_until"
