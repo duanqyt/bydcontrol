@@ -84,20 +84,38 @@ class GuardEngineTest {
         to: Int = -88,
         holdTicks: Int = 14,
         motion: Boolean = true,
-    ): GuardEngine.Tick {
+    ): GuardEngine.Tick = tickDescentTicks(eng, v, from, to, holdTicks, motion).last()
+
+    /** 同 [tickDescent]，但返回整段 tick（用于断言过程中没有复核）。 */
+    private fun tickDescentTicks(
+        eng: GuardEngine,
+        v: VehicleSnapshot,
+        from: Int = -55,
+        to: Int = -88,
+        holdTicks: Int = 14,
+        motion: Boolean = true,
+    ): List<GuardEngine.Tick> {
+        val ticks = ArrayList<GuardEngine.Tick>()
         var at = t0
         var value = from
-        var last = eng.tick(at, value, v, GuardEngine.Env(motionEvent = motion))
+        ticks += eng.tick(at, value, v, GuardEngine.Env(motionEvent = motion))
         while (value > to) {
             at += 500
             value = (value - 4).coerceAtLeast(to)
-            last = eng.tick(at, value, v, GuardEngine.Env(motionEvent = motion))
+            ticks += eng.tick(at, value, v, GuardEngine.Env(motionEvent = motion))
         }
         repeat(holdTicks) {
             at += 500
-            last = eng.tick(at, value, v, GuardEngine.Env(motionEvent = motion))
+            ticks += eng.tick(at, value, v, GuardEngine.Env(motionEvent = motion))
         }
-        return last
+        return ticks
+    }
+
+    /** 走到「已离场」（OUTSIDE），返回最后一次 tick 的时刻。 */
+    private fun establishOutside(eng: GuardEngine, v: VehicleSnapshot = cleanVehicle(locked = false)): Long {
+        val last = tickDescent(eng, v)
+        assertEquals("该场景应已确认离场", PresenceState.Zone.OUTSIDE, last.zone)
+        return last.at
     }
 
     @Test
@@ -130,13 +148,13 @@ class GuardEngineTest {
         val eng = engine()
         eng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
         // 模拟离开：judged 逐拍越过 exit(-80)，且给 departure 运动事件满足 OUTSIDE 双证据，
-        // 离开滞回保持满 3s 后触发锁车。
-        val t = tickDescent(eng, cleanVehicle())
-        assertEquals(Decision.LOCK, t.decision)
+        // 离开滞回保持满 5s 后触发锁车；20s 官方锁冷却内后续 tick 不再重复 LOCK。
+        val ticks = tickDescentTicks(eng, cleanVehicle())
+        assertTrue("离开过程中应触发自动锁车", ticks.any { it.decision == Decision.LOCK })
     }
 
     @Test
-    fun lossOfSignal_5min_cloudFallback_producesLock() {
+    fun lossOfSignal_5min_cloudFallback_producesCloudLock() {
         val eng = engine()
         eng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
         eng.setSwitch(GuardEngine.SwitchKeys.CLOUD_FALLBACK, true)
@@ -144,7 +162,8 @@ class GuardEngineTest {
         eng.tick(t0, -55, cleanVehicle())
         // 断链：tick 用 Int.MIN_VALUE，且时间超过 LOSS_LOCK_MS。
         val t = eng.tick(t0 + GuardEngine.LOSS_LOCK_MS + 1_000, Int.MIN_VALUE, cleanVehicle())
-        assertEquals(Decision.LOCK, t.decision)
+        // 失联补锁必须走 CLOUD_LOCK（云端链），不能和普通 BLE 锁车混淆。
+        assertEquals(Decision.CLOUD_LOCK, t.decision)
     }
 
     @Test
@@ -213,24 +232,116 @@ class GuardEngineTest {
     }
 
     @Test
-    fun lockRecheck_afterLock_whenUnconfirmed() {
+    fun lockRecheck_afterLock_whenOutsideAndUnconfirmed() {
         val eng = engine()
         eng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
-        // 模拟一次成功锁车（建立 lastLockAt）。
-        eng.reportLockOk(t0)
-        // 5s 后车况未确认 locked → 补发复核。
-        val t = eng.tick(t0 + 6_000, -70, cleanVehicle(locked = false))
+        val lockAt = establishOutside(eng, cleanVehicle(locked = false))
+        eng.reportLockOk(lockAt)
+        // 已离场 + 5s 后车况仍未确认 locked → 补发复核。
+        val t = eng.tick(lockAt + 6_000, -88, cleanVehicle(locked = false),
+            GuardEngine.Env(motionEvent = true))
         assertEquals(Decision.LOCK_RECHECK, t.decision)
+    }
+
+    @Test
+    fun lockRecheck_cappedAtThreePerDeparture() {
+        val eng = engine()
+        eng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
+        val lockAt = establishOutside(eng, cleanVehicle(locked = false))
+        eng.reportLockOk(lockAt)
+        var at = lockAt
+        val decisions = ArrayList<Decision>()
+        repeat(4) {
+            at += 5_000
+            decisions += eng.tick(at, -88, cleanVehicle(locked = false),
+                GuardEngine.Env(motionEvent = true)).decision
+        }
+        // 前三次按 5s 间隔复核；额度用尽后不再补发（后续由正常离车锁车链兜底）。
+        assertEquals(Decision.LOCK_RECHECK, decisions[0])
+        assertEquals(Decision.LOCK_RECHECK, decisions[1])
+        assertEquals(Decision.LOCK_RECHECK, decisions[2])
+        assertTrue("第 4 次不应再复核", decisions[3] != Decision.LOCK_RECHECK)
+        assertEquals(3, decisions.count { it == Decision.LOCK_RECHECK })
+    }
+
+    @Test
+    fun lockRecheck_requiresConfirmedAway() {
+        val eng = engine()
+        eng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
+        eng.reportLockOk(t0)
+        // 无离场证据（UNKNOWN）：即使超时且未锁，也不能补发复核。
+        val t = eng.tick(t0 + 6_000, -70, cleanVehicle(locked = false))
+        assertEquals(PresenceState.Zone.UNKNOWN, t.zone)
+        assertEquals(Decision.NONE, t.decision)
     }
 
     @Test
     fun lockRecheck_skipped_whenLockedConfirmed() {
         val eng = engine()
         eng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
-        eng.reportLockOk(t0)
-        // 车况已确认 locked → 不复核。
-        val t = eng.tick(t0 + 6_000, -70, cleanVehicle(locked = true))
-        assertEquals(Decision.NONE, t.decision)
+        val lockAt = establishOutside(eng, cleanVehicle(locked = false))
+        eng.reportLockOk(lockAt)
+        // 车况已确认 locked → 不复核（leaveHold 仍可能继续输出普通锁车链，但不能再补发复核）。
+        val t = eng.tick(lockAt + 6_000, -88, cleanVehicle(locked = true),
+            GuardEngine.Env(motionEvent = true))
+        assertTrue(t.decision != Decision.LOCK_RECHECK)
+    }
+
+    @Test
+    fun approachUnlock_cancelsPendingLockRecheck() {
+        val eng = engine()
+        eng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
+        eng.setSwitch(GuardEngine.SwitchKeys.AUTO_UNLOCK, true)
+        // 一个早已到期的复核计时：若未取消，下一次确认离场就会补锁。
+        // 取 30s 前，避开官方「锁后 20s 内不解锁」冷却。
+        eng.reportLockOk(t0 - 30_000)
+        val unlock = tickNearToUnlock(eng, cleanVehicle(locked = true))
+        assertEquals(Decision.UNLOCK, unlock)
+        // 解锁后快速确认离场（2 个运动事件 + judged≤exit）：不应出现 LOCK_RECHECK。
+        val decisions = listOf(
+            eng.tick(t0 + 2_100, -83, cleanVehicle(locked = false),
+                GuardEngine.Env(motionEvent = true)).decision,
+            eng.tick(t0 + 2_600, -88, cleanVehicle(locked = false),
+                GuardEngine.Env(motionEvent = true)).decision,
+        )
+        assertFalse("走近解锁应取消复核", decisions.any { it == Decision.LOCK_RECHECK })
+    }
+
+    @Test
+    fun reportUnlock_cancelsPendingLockRecheck() {
+        val eng = engine()
+        eng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
+        eng.reportLockOk(t0 - 10_000)
+        eng.reportUnlock()
+        val decisions = listOf(
+            eng.tick(t0, -83, cleanVehicle(locked = false),
+                GuardEngine.Env(motionEvent = true)).decision,
+            eng.tick(t0 + 500, -88, cleanVehicle(locked = false),
+                GuardEngine.Env(motionEvent = true)).decision,
+        )
+        assertFalse("解锁后应取消复核", decisions.any { it == Decision.LOCK_RECHECK })
+    }
+
+    @Test
+    fun reportLockOk_resetsRecheckBudget() {
+        val eng = engine()
+        eng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
+        val lockAt = establishOutside(eng, cleanVehicle(locked = false))
+        eng.reportLockOk(lockAt)
+        var at = lockAt
+        repeat(3) {
+            at += 5_000
+            assertEquals(
+                Decision.LOCK_RECHECK,
+                eng.tick(at, -88, cleanVehicle(locked = false),
+                    GuardEngine.Env(motionEvent = true)).decision,
+            )
+        }
+        // 再次确认锁车成功：新一轮额度恢复，5s 后仍可复核。
+        eng.reportLockOk(at)
+        val t = eng.tick(at + 6_000, -88, cleanVehicle(locked = false),
+            GuardEngine.Env(motionEvent = true))
+        assertEquals(Decision.LOCK_RECHECK, t.decision)
     }
 
     @Test
@@ -239,8 +350,8 @@ class GuardEngineTest {
         eng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
         eng.setSwitch(GuardEngine.SwitchKeys.AUTO_CLOSE_WINDOWS_ON_LOCK, true)
         // 离开 + 车窗开着 → 锁车伴随关窗（窗开不拦锁车，先关窗再锁）。
-        val t = tickDescent(eng, cleanVehicle(windowsOpen = true))
-        assertEquals(Decision.LOCK_CLOSE_WINDOWS, t.decision)
+        val ticks = tickDescentTicks(eng, cleanVehicle(windowsOpen = true))
+        assertTrue("应出现锁车+关窗伴随决策", ticks.any { it.decision == Decision.LOCK_CLOSE_WINDOWS })
     }
 
     @Test
@@ -249,8 +360,8 @@ class GuardEngineTest {
         eng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
         eng.setSwitch(GuardEngine.SwitchKeys.FLAMEOUT_ON_LOCK, true)
         // 离开 + 车已下电 + 无车窗问题 → 锁车伴随熄火。
-        val t = tickDescent(eng, cleanVehicle())
-        assertEquals(Decision.LOCK_FLAMEOUT, t.decision)
+        val ticks = tickDescentTicks(eng, cleanVehicle())
+        assertTrue("应出现锁车+熄火伴随决策", ticks.any { it.decision == Decision.LOCK_FLAMEOUT })
     }
 
     @Test
@@ -292,6 +403,243 @@ class GuardEngineTest {
         val t = tickDescent(eng, v)
         assertEquals(Decision.NONE, t.decision)
         assertTrue("应记录门拦截原因", t.blockReason.isNotEmpty())
+    }
+
+    @Test
+    fun hoodBlockedLock_armsRearm() {
+        val eng = engine()
+        eng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
+        val hoodOpen = cleanVehicle(locked = false).copy(
+            doorsOpen = Door.entries.associateWith {
+                Field(it == Door.HOOD, Source.CLOUD, t0)
+            },
+        )
+        val blocked = tickDescent(eng, hoodOpen)
+        assertEquals(Decision.NONE, blocked.decision)
+        assertTrue("应记录引擎盖拦截原因", blocked.blockReason.contains("引擎盖"))
+        assertTrue("引擎盖拦截后也应布防补锁", eng.lockRecoveryState().active)
+    }
+
+    @Test
+    fun doorBlockedLock_rearmsAndLocksOnce_afterDoorClosed() {
+        val eng = engine()
+        eng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
+        val doorOpen = cleanVehicle(locked = false).copy(
+            doorsOpen = Door.entries.associateWith {
+                Field(it == Door.FR, Source.CLOUD, t0)
+            },
+        )
+        val blocked = tickDescent(eng, doorOpen)
+        assertEquals(Decision.NONE, blocked.decision)
+        assertTrue("门开拦截应记录原因", blocked.blockReason.contains("车门"))
+        assertTrue("门开拦截后应布防 3min 补锁", eng.lockRecoveryState().active)
+
+        // 3min 内关好门、信号仍持续低 → 补发一次 LOCK。
+        val closeAt = blocked.at + 500
+        val closed = cleanVehicle(locked = false).copy(observedAt = closeAt)
+        val rearm = eng.tick(closeAt, -88, closed, GuardEngine.Env(motionEvent = true))
+        assertEquals("布防窗口内关好门应补锁", Decision.LOCK, rearm.decision)
+        assertFalse("补锁成功后布防应清空", eng.lockRecoveryState().active)
+
+        // 同一段离场证据内只补一次；后续有 LOCK_RECHECK / 20s 冷却兜底。
+        val nextAt = closeAt + 500
+        val next = eng.tick(
+            nextAt, -88,
+            cleanVehicle(locked = false).copy(observedAt = nextAt),
+            GuardEngine.Env(motionEvent = true),
+        )
+        assertEquals("补锁只发一次", Decision.NONE, next.decision)
+    }
+
+    @Test
+    fun doorBlockedLock_doesNotRearmAfter3minuteWindow() {
+        val eng = engine()
+        eng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
+        val doorOpen = cleanVehicle(locked = false).copy(
+            doorsOpen = Door.entries.associateWith {
+                Field(it == Door.FR, Source.CLOUD, t0)
+            },
+        )
+        val blocked = tickDescent(eng, doorOpen)
+        assertTrue(eng.lockRecoveryState().active)
+        val expiredAt = eng.lockRecoveryState().until + 1_000
+        // 窗口过期时门仍开着：确保是 3min 超时，而不是“场景恢复”消费了布防。
+        eng.tick(
+            expiredAt, -88,
+            doorOpen.copy(observedAt = expiredAt),
+            GuardEngine.Env(motionEvent = true),
+        )
+        assertFalse("3min 后布防应超时清空", eng.lockRecoveryState().active)
+        assertTrue("超时应标记本轮已超时", eng.lockRecoveryState().expired)
+
+        // 超时后再关门：同一段离场证据内不再补锁。
+        val closeAt = expiredAt + 500
+        val closed = cleanVehicle(locked = false).copy(observedAt = closeAt)
+        val t = eng.tick(closeAt, -88, closed, GuardEngine.Env(motionEvent = true))
+        assertEquals("超时后关好门不应补锁", Decision.NONE, t.decision)
+    }
+
+    @Test
+    fun rearmLock_stillRespectsSceneGuard() {
+        val eng = engine()
+        eng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
+        val doorOpen = cleanVehicle(locked = false).copy(
+            doorsOpen = Door.entries.associateWith {
+                Field(it == Door.FR, Source.CLOUD, t0)
+            },
+        )
+        val blocked = tickDescent(eng, doorOpen)
+        assertTrue(eng.lockRecoveryState().active)
+
+        // 门关好但尾箱仍开：补锁也必须重新过 SceneGuard。
+        val closeAt = blocked.at + 500
+        val trunkOpen = cleanVehicle(locked = false).copy(
+            trunkOpen = Field(true, Source.CLOUD, closeAt),
+            observedAt = closeAt,
+        )
+        val stillBlocked = eng.tick(closeAt, -88, trunkOpen, GuardEngine.Env(motionEvent = true))
+        assertEquals(Decision.NONE, stillBlocked.decision)
+        assertTrue("应记录尾箱拦截原因", stillBlocked.blockReason.contains("后备箱"))
+        assertTrue("尾箱未关时布防应保留", eng.lockRecoveryState().active)
+
+        val okAt = closeAt + 500
+        val t = eng.tick(
+            okAt, -88,
+            cleanVehicle(locked = false).copy(observedAt = okAt),
+            GuardEngine.Env(motionEvent = true),
+        )
+        assertEquals("尾箱关好后应补锁", Decision.LOCK, t.decision)
+    }
+
+    @Test
+    fun restartQuietPeriod_blocksAutoActionsFor10s() {
+        val quiet = GuardEngine.Env(quietUntil = t0 + 10_000)
+
+        // 解锁方向：静默期内信号再强也不解锁。
+        val unlockEng = engine()
+        unlockEng.setSwitch(GuardEngine.SwitchKeys.AUTO_UNLOCK, true)
+        val locked = cleanVehicle(locked = true)
+        unlockEng.tick(t0, -50, locked, quiet)
+        val duringUnlock = unlockEng.tick(t0 + 1_600, -50, locked, quiet)
+        assertEquals(Decision.NONE, duringUnlock.decision)
+        assertEquals("服务重启静默期", duringUnlock.judgment)
+        val afterUnlock = unlockEng.tick(t0 + 10_100, -50, locked, quiet)
+        assertEquals("静默期结束应恢复自动解锁", Decision.UNLOCK, afterUnlock.decision)
+
+        // 锁车方向：静默期内离开证据已满也不锁。
+        val lockEng = engine()
+        lockEng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
+        val unlocked = cleanVehicle(locked = false)
+        val quietMotion = quiet.copy(motionEvent = true)
+        lockEng.tick(t0, -88, unlocked, quietMotion)
+        val duringLock = lockEng.tick(t0 + 6_000, -88, unlocked, quietMotion)
+        assertEquals(Decision.NONE, duringLock.decision)
+        assertEquals("服务重启静默期", duringLock.judgment)
+        val at = t0 + 10_100
+        val afterLock = lockEng.tick(
+            at, -88,
+            cleanVehicle(locked = false).copy(observedAt = at),
+            quietMotion,
+        )
+        assertEquals("静默期结束应恢复自动锁车", Decision.LOCK, afterLock.decision)
+
+        // 静默期不覆盖暂停层：用户手动暂停仍应返回 PAUSED。
+        val paused = engine().tick(
+            t0, -50, cleanVehicle(),
+            quiet.copy(tempPaused = true),
+        )
+        assertEquals(Decision.PAUSED, paused.decision)
+    }
+
+    @Test
+    fun autoUnlock_cooldown30s_blocksSecondUnlock() {
+        val eng = engine()
+        eng.setSwitch(GuardEngine.SwitchKeys.AUTO_UNLOCK, true)
+        val v = cleanVehicle(locked = true)
+        eng.tick(t0, -50, v)
+        val first = eng.tick(t0 + 1_600, -50, v)
+        assertEquals(Decision.UNLOCK, first.decision)
+
+        val second = eng.tick(t0 + 3_000, -50, v)
+        assertEquals("30s 内不重复自动解锁", Decision.NONE, second.decision)
+
+        val third = eng.tick(t0 + 1_600 + GuardEngine.AUTO_UNLOCK_MIN_GAP_MS, -50, v)
+        assertEquals("超过 30s 后可再次解锁", Decision.UNLOCK, third.decision)
+    }
+
+    @Test
+    fun autoUnlock_blockedWithin20sAfterAutoLock() {
+        val eng = engine()
+        eng.setSwitch(GuardEngine.SwitchKeys.AUTO_UNLOCK, true)
+        // 模拟刚完成一次自动锁车（服务回调口径）。
+        eng.reportLockOk(t0)
+        val v = cleanVehicle(locked = true)
+        eng.tick(t0, -50, v)
+        val early = eng.tick(t0 + 1_600, -50, v)
+        assertEquals("锁后 20s 内不解锁", Decision.NONE, early.decision)
+
+        val later = eng.tick(t0 + GuardEngine.AUTO_UNLOCK_AFTER_LOCK_MS + 100, -50, v)
+        assertEquals("超过 20s 后恢复解锁", Decision.UNLOCK, later.decision)
+    }
+
+    @Test
+    fun autoLock_cooldown20s_blocksSecondLock() {
+        val eng = engine()
+        eng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
+        val locked = cleanVehicle(locked = true)
+        val ticks = tickDescentTicks(eng, locked)
+        val first = ticks.first { it.decision == Decision.LOCK }
+        assertEquals("锁车成功", Decision.LOCK, first.decision)
+
+        val earlyAt = first.at + 1_000
+        val early = eng.tick(
+            earlyAt, -88,
+            cleanVehicle(locked = true).copy(observedAt = earlyAt),
+            GuardEngine.Env(motionEvent = true),
+        )
+        assertEquals("20s 内不重复自动锁车", Decision.NONE, early.decision)
+
+        val laterAt = first.at + GuardEngine.AUTO_LOCK_MIN_GAP_MS + 100
+        val later = eng.tick(
+            laterAt, -88,
+            cleanVehicle(locked = true).copy(observedAt = laterAt),
+            GuardEngine.Env(motionEvent = true),
+        )
+        assertEquals("超过 20s 后可再次锁车", Decision.LOCK, later.decision)
+    }
+
+    @Test
+    fun rearmLock_obeysLockCooldown() {
+        val eng = engine()
+        eng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
+        // 模拟 20s 内刚完成一次自动锁车；车况仍显示已锁，避免复核链抢先。
+        eng.reportLockOk(t0)
+        val doorOpen = cleanVehicle(locked = true).copy(
+            doorsOpen = Door.entries.associateWith {
+                Field(it == Door.FR, Source.CLOUD, t0)
+            },
+        )
+        val blocked = tickDescent(eng, doorOpen)
+        assertTrue("门开拦截应布防", eng.lockRecoveryState().active)
+
+        // 关门后仍在 20s 锁冷却内：布防保留，但不能立刻补锁。
+        val closeAt = blocked.at + 500
+        val early = eng.tick(
+            closeAt, -88,
+            cleanVehicle(locked = true).copy(observedAt = closeAt),
+            GuardEngine.Env(motionEvent = true),
+        )
+        assertEquals("20s 锁冷却内不补锁", Decision.NONE, early.decision)
+        assertTrue("冷却期内布防应保留", eng.lockRecoveryState().active)
+
+        // 冷却结束后补锁。
+        val lateAt = t0 + GuardEngine.AUTO_LOCK_MIN_GAP_MS + 100
+        val late = eng.tick(
+            lateAt, -88,
+            cleanVehicle(locked = true).copy(observedAt = lateAt),
+            GuardEngine.Env(motionEvent = true),
+        )
+        assertEquals("锁冷却结束后应补锁", Decision.LOCK, late.decision)
     }
 
     @Test

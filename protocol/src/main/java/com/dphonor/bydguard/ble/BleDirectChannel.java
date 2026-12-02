@@ -350,7 +350,8 @@ public class BleDirectChannel {
      * 状态订阅回调（additive API，P0-3 状态订阅帧）。
      * [onAuthReady] 认证通过时触发，协调器应在此发送订阅指令；
      * [onSubscribeSent] 订阅指令帧已写出；[onSubscribeRejected] 车端拒绝订阅（永久停订）；
-     * [onStatePush] 收到推送的状态帧（0x23/0x28/0x32/0x36），raw 为原始帧，type 为帧类型。
+     * [onStatePush] 收到推送的状态帧（0x23/0x28/0x32/0x36），raw 为归一化载荷
+     * （[0]=帧类型：明文帧去掉 2 字节 magic，5BB5 帧取解密后的 data12），与 qinl 的 pl 下标一致。
      */
     public interface StateSubscribeListener {
         void onAuthReady();
@@ -2508,8 +2509,9 @@ public class BleDirectChannel {
             }
         }
         // 状态订阅推送帧（P0-3）：0x23/0x28/0x32/0x36，交订阅协调器。
+        // 明文帧去掉 2 字节 magic，使载荷 [0]=type，与 qinl 的 pl 下标一致。
         if (isStatePushType(decoded.typeCode)) {
-            notifyStatePush(decoded.typeCode, decoded.raw);
+            notifyStatePush(decoded.typeCode, codec.toDataInfo(decoded.raw));
         }
         Pending p = peekPending(decoded.seqNo);
 
@@ -2633,8 +2635,9 @@ public class BleDirectChannel {
             }
         }
         // 状态订阅推送帧（P0-3，加密）：data12 首字节为 0x23/0x28/0x32/0x36。
+        // 直接交付解密后的 data12（[0]=type），与 qinl 的 pl 下标一致。
         if (enc.data12.length >= 1 && isStatePushType(enc.data12[0] & 0xFF)) {
-            notifyStatePush(enc.data12[0] & 0xFF, frame);
+            notifyStatePush(enc.data12[0] & 0xFF, enc.data12);
         }
         if (p == null) {
             return;

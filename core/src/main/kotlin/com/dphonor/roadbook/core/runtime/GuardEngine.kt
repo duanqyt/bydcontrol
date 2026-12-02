@@ -25,8 +25,12 @@ import com.dphonor.roadbook.core.runtime.presence.SceneGuard
  *  - 车内停留宽限：judged≥-60 持续时 LEAVING 延长 120s（IN_CAR_GRACE_MS）；
  *  - 靠近/离开滞回保持：nearHoldMs=1500 / leaveHoldMs=3000（rawHold 实测 1743ms 量级）；
  *  - 口袋静默 3s（[PocketSense.isGuardActive]），口袋解锁阈值偏移照 [PocketSense.offsetDb]；
- *  - 锁车复核 LOCK_RECHECK：锁车后 5s 车况未确认 → 补发复核（语料 11:54:37/11:54:40）；
- *  - 失联补锁：无样本 5min 后尝试补锁（LOSS_LOCK_MS）。
+ *  - 锁车复核 LOCK_RECHECK：锁车后 5s 车况未确认且已确认离场 → 补发复核，
+ *    单轮最多 [MAX_LOCK_RECHECKS] 次；走近解锁/锁车确认后取消并清零；
+ *  - 失联补锁：无样本 5min 后输出 CLOUD_LOCK（云端兜底链），不再复用普通 LOCK（LOSS_LOCK_MS）；
+ *  - 锁车被门/尾箱/引擎盖拦截：布防 3min，场景恢复且仍在离场时补锁一次（[LOCK_REARM_MS]）；
+ *  - 服务重启静默：Env.quietUntil 之前强制 NONE，避免重建瞬间误判；
+ *  - 官方冷却窗：自动解锁 30s / 自动锁车 20s / 锁后 20s 内不解锁。
  *
  * 适配：原 qinl GuardService 是 Android Service 内私有循环，这里改为无 Android 依赖的纯
  * Kotlin 类——传感器读数、车况、开关由调用方（阶段 2 的 BydControlService）按 tick 喂入，
@@ -53,7 +57,9 @@ class GuardEngine(
         UNLOCK,
         /** 自动锁车（离开锁车链）。 */
         LOCK,
-        /** 锁车复核：锁车后车况未确认，补发一次锁车（LOCK_RECHECK）。 */
+        /** 失联补锁：无样本超 5min 时的云端兜底锁车（不走 BLE 普通锁车链）。 */
+        CLOUD_LOCK,
+        /** 锁车复核：锁车后车况未确认，补发一次锁车（LOCK_RECHECK，最多 3 次）。 */
         LOCK_RECHECK,
         /** 锁车并自动关窗（锁车自动关窗链）。 */
         LOCK_CLOSE_WINDOWS,
@@ -138,6 +144,8 @@ class GuardEngine(
         val seatOccupied: Boolean? = null,
         /** RSSI 是否为“保持值”（超过新鲜期但仍在官方 advFallback 窗口内）。 */
         val rssiStale: Boolean = false,
+        /** 服务重启静默截止时刻（ms）：在此之前自动解锁/锁车决策强制 NONE。 */
+        val quietUntil: Long = 0L,
     )
 
     /** 一次 tick 的判定结果（决策 + 供阶段 4 自检消费的中间值）。 */
@@ -178,6 +186,23 @@ class GuardEngine(
     private var lastDoorOpen: Boolean? = null
     /** 上次锁车动作时刻（锁车复核计时起点）。 */
     private var lastLockAt = 0L
+    /** 上次自动解锁时刻（官方 AUTO_UNLOCK_MIN_GAP_MS 冷却）。 */
+    private var lastAutoUnlockAt = 0L
+    /** 上次自动锁车时刻（官方 AUTO_LOCK_MIN_GAP_MS / AUTO_UNLOCK_AFTER_LOCK_MS 冷却）。 */
+    private var lastAutoLockAt = 0L
+    /** 锁车被门/尾箱/引擎盖拦截后的补锁布防截止时刻（0=未布防）。 */
+    @Volatile
+    private var lockRearmUntil = 0L
+    /** 补锁布防原因（诊断/日志）。 */
+    @Volatile
+    private var lockRearmReason = ""
+    /** 本轮离车补锁布防是否已超时（超时后在离场证据中断前不再重复布防）。 */
+    @Volatile
+    private var lockRearmExpired = false
+    /** 上次云端兜底锁车时刻（失联补锁限频，避免每 20s 反复发云锁）。 */
+    private var lastCloudLockAt = 0L
+    /** 本轮离车已补发复核次数（上限 [MAX_LOCK_RECHECKS]；锁车确认/走近解锁后清零）。 */
+    private var lockRecheckCount = 0
     /** 洗车模式暂停截止时刻。 */
     private var washUntil = 0L
     /** 最近一次决策。 */
@@ -194,8 +219,18 @@ class GuardEngine(
     companion object {
         /** 失联补锁：无有效样本 5min 后尝试补锁。 */
         const val LOSS_LOCK_MS = 5L * 60L * 1000L
+        /** 失联补锁只对“最近 30min 还有信号”的离开场景生效，避免停车数日后反复云锁。 */
+        const val LOSS_LOCK_MAX_AGE_MS = 30L * 60L * 1000L
         /** 洗车模式暂停时长 30min。 */
         const val WASH_PAUSE_MS = 30L * 60L * 1000L
+        /** 锁车被门/尾箱/引擎盖拦截后的补锁布防窗口：3min 内关好后补锁一次。 */
+        const val LOCK_REARM_MS = 3L * 60L * 1000L
+        /** 官方冷却：两次自动解锁最小间隔。 */
+        const val AUTO_UNLOCK_MIN_GAP_MS = 30_000L
+        /** 官方冷却：两次自动锁车最小间隔。 */
+        const val AUTO_LOCK_MIN_GAP_MS = 20_000L
+        /** 官方冷却：自动锁车后 20s 内不自动解锁（避免锁后立刻被拉门上电）。 */
+        const val AUTO_UNLOCK_AFTER_LOCK_MS = 20_000L
 
         /**
          * 阈值 prefs 键（与 data 模块 AutomationSettings.ENTER_DB_KEY / LEAVE_DB_KEY
@@ -221,6 +256,10 @@ class GuardEngine(
         private const val LEAVE_HOLD_MS = 5_000L
         /** 锁车复核窗口：锁车后 5s 车况未确认则补发复核。 */
         private const val LOCK_RECHECK_MS = 5_000L
+        /** 云端兜底锁车最小间隔：失联期间最多每 10min 补一次，避免云端风暴。 */
+        const val CLOUD_LOCK_INTERVAL_MS = 10L * 60L * 1000L
+        /** 单轮离车最多补发复核次数（防止复核失控反复发锁车帧）。 */
+        const val MAX_LOCK_RECHECKS = 3
     }
 
     /** 当前开关（从 [store] 读取；未绑定 store 时全默认 OFF）。 */
@@ -265,6 +304,8 @@ class GuardEngine(
      */
     fun tick(now: Long, rssi: Int, snapshot: VehicleSnapshot?, env: Env = Env()): Tick {
         slotNow = now
+        // 每 tick 清空上一次拦截结论，避免场景恢复后仍沿用旧 blockReason（通知会反复误报）。
+        pendingSceneDecision = null
         val sw = switches()
 
         // 0) 阈值同源：每 tick 从 store 读 guard_enter_db / guard_leave_db（字符串），
@@ -394,6 +435,16 @@ class GuardEngine(
             val nearHoldOk = nearNow && now - nearSince >= NEAR_HOLD_MS
             val leaveHoldOk = leaveNow && now - leaveSince >= LEAVE_HOLD_MS
 
+            // 补锁布防到期：清空并标记超时，同一段离场证据内不再重复布防。
+            if (lockRearmUntil > 0L && now >= lockRearmUntil) {
+                lockRearmUntil = 0L
+                lockRearmReason = ""
+                lockRearmExpired = true
+            }
+            val rearmActive = lockRearmUntil > 0L
+            // 离场证据中断（人回来/信号恢复）：本轮结束，下一次离场允许重新布防/锁车。
+            if (!leaveHoldOk) lockRearmExpired = false
+
             // 场景守卫输入（由本 tick 实测数据装配，照 qinl 语义逐条）。
             val sgInput = SceneGuard.Input(
                 charging = env.charging,
@@ -412,29 +463,80 @@ class GuardEngine(
                 tempPark = sw.tempPark,
             )
 
-            val d = when {
+            // 已确认离场（车外/离开中）：锁车复核只在这个状态下补发。
+            val away = presence.zone == PresenceState.Zone.OUTSIDE ||
+                presence.zone == PresenceState.Zone.LEAVING
+            // 服务重启静默期：暂停层（PAUSED）仍优先返回，其余自动动作一律 NONE。
+            val d = if (now < env.quietUntil) {
+                judgment = "服务重启静默期"
+                Decision.NONE
+            } else when {
                 // 失联 5min 补锁（无样本超时 + 自动锁车总开关 + 云端兜底开关 → 交给云端链处理）。
-                judged == Int.MIN_VALUE && now - lastSampleAt > LOSS_LOCK_MS &&
+                // 单独输出 CLOUD_LOCK：执行器必须走云端通道，不能复用普通 BLE 锁车链。
+                judged == Int.MIN_VALUE && lastSampleAt > 0L &&
+                    now - lastSampleAt >= LOSS_LOCK_MS &&
+                    now - lastSampleAt <= LOSS_LOCK_MAX_AGE_MS &&
+                    now - lastCloudLockAt >= CLOUD_LOCK_INTERVAL_MS &&
                     sw.autoLock && sw.cloudFallback -> {
-                    Decision.LOCK
+                    lastCloudLockAt = now
+                    Decision.CLOUD_LOCK
                 }
 
-                // 锁车复核：上次锁车后 5s 车况未确认 locked → 补发复核（自动锁车总开关开启时）。
-                lastLockAt > 0L && sw.autoLock &&
+                // 锁车复核：只在「已确认离场」时补发，且单轮最多 MAX_LOCK_RECHECKS 次。
+                // 不在车内/不确定时补锁，也不在用户走近解锁途中补锁（nearHoldOk 期间取消）。
+                lastLockAt > 0L && sw.autoLock && away && !nearHoldOk &&
+                    lockRecheckCount < MAX_LOCK_RECHECKS &&
                     now - lastLockAt >= LOCK_RECHECK_MS &&
                     snapshot?.locked?.value != true -> {
+                    lockRecheckCount++
+                    // 以本次复核为新的计时起点：3 次复核按 5s 间隔补发，而不是同 tick 连发。
+                    lastLockAt = now
                     Decision.LOCK_RECHECK
                 }
 
+                // 3min 布防补锁：被门/尾箱/引擎盖拦下后，场景恢复且仍在离场时补发一次。
+                // 仍完整经过 MotionGate + SceneGuard（lockChainDecision 内部），不绕过拦截链。
+                rearmActive && leaveHoldOk && sw.autoLock -> {
+                    if (!motion.allow) {
+                        blockReason = motion.reason
+                        judgment = "运动门拦截：${motion.detail}"
+                        Decision.NONE
+                    } else {
+                        val lock = lockChainDecision(sw, snapshot, now, sgInput, motion)
+                        if (lock.isLockFamily()) {
+                            // 补锁成功：清空布防；后续重复锁车由 20s 冷却与复核链兜底。
+                            clearLockRearm()
+                        } else {
+                            val pd = pendingSceneDecision
+                            if (pd != null && !pd.allow && pd.reason.isLockRearmBlock()) {
+                                // 仍被门/尾箱/引擎盖拦住：只更新原因，不刷新 3min 窗口。
+                                lockRearmReason = pd.reason.label
+                            }
+                        }
+                        lock
+                    }
+                }
+
                 // 离开锁车（含锁车后熄火 / 锁车自动关窗的伴随决策）。
-                leaveHoldOk && sw.autoLock -> {
+                leaveHoldOk && sw.autoLock && !lockRearmExpired -> {
                     if (!motion.allow) {
                         // 运动门拦截：行车/非 P/未知 → 不动作（拦截链由阶段 3 记录原因）。
                         blockReason = motion.reason
                         judgment = "运动门拦截：${motion.detail}"
                         Decision.NONE
                     } else {
-                        lockChainDecision(sw, snapshot, now, sgInput, motion)
+                        val lock = lockChainDecision(sw, snapshot, now, sgInput, motion)
+                        if (lock == Decision.NONE) {
+                            val pd = pendingSceneDecision
+                            if (pd != null && !pd.allow && pd.reason.isLockRearmBlock()) {
+                                // 锁车被门态拦下：布防 3min；后续拦截只更新原因，不延长窗口。
+                                if (lockRearmUntil == 0L) {
+                                    lockRearmUntil = now + LOCK_REARM_MS
+                                }
+                                lockRearmReason = pd.reason.label
+                            }
+                        }
+                        lock
                     }
                 }
 
@@ -457,6 +559,16 @@ class GuardEngine(
         }
 
         lastDecision = decision
+        // 官方冷却计时：只统计引擎实际输出的自动动作（NONE/PAUSED 不占冷却）。
+        when (decision) {
+            Decision.UNLOCK -> lastAutoUnlockAt = now
+            Decision.LOCK,
+            Decision.LOCK_RECHECK,
+            Decision.CLOUD_LOCK,
+            Decision.LOCK_CLOSE_WINDOWS,
+            Decision.LOCK_FLAMEOUT -> lastAutoLockAt = now
+            else -> Unit
+        }
         if (judged != Int.MIN_VALUE) sampleCount++
         lastTickZone = presence.zone.name
         lastTickFusion = fusion.zone.name
@@ -525,10 +637,24 @@ class GuardEngine(
             pendingSceneDecision = null
             return Decision.NONE
         }
+        // 官方冷却：距上次自动解锁 <30s，或自动锁车后 <20s，不重复解锁
+        //（后者避免锁车后用户贴着车走触发“拉门上电”）。时间戳 0=从未发生。
+        if ((lastAutoUnlockAt > 0L && slotNow - lastAutoUnlockAt < AUTO_UNLOCK_MIN_GAP_MS) ||
+            (lastAutoLockAt > 0L && slotNow - lastAutoLockAt < AUTO_UNLOCK_AFTER_LOCK_MS)
+        ) {
+            pendingSceneDecision = null
+            return Decision.NONE
+        }
         val d = sceneGuard.decide(true, sgInput)
         pendingSceneDecision = d
         sceneGuard.syncScene(d.scene, d.reason)
-        return if (d.allow) Decision.UNLOCK else Decision.NONE
+        // 走近解锁成功：本轮离车结束，取消未完成的锁车复核（lastLockAt/count 一并清零）。
+        if (d.allow) {
+            cancelLockReview()
+            clearLockRearm()
+            return Decision.UNLOCK
+        }
+        return Decision.NONE
     }
 
     /** 锁车链判定：锁车 → （开启时）自动关窗 / 锁车后熄火 的伴随决策。 */
@@ -552,14 +678,22 @@ class GuardEngine(
         pendingSceneDecision = d
         sceneGuard.syncScene(d.scene, d.reason)
         if (!d.allow) return Decision.NONE
+        // 官方冷却：距上次自动锁车 <20s 不重复锁车。3min 布防补锁也经过这里。
+        // 放在 SceneGuard 之后：冷却期内仍要能看到并记录门/尾箱拦截，避免告警被冷却吞掉。
+        if (lastAutoLockAt > 0L && now - lastAutoLockAt < AUTO_LOCK_MIN_GAP_MS) {
+            return Decision.NONE
+        }
 
-        lastLockAt = now
-        // 锁车伴随：先关窗再熄火（顺序照 qinl：先确保车窗关闭再熄火）。
+        // 只在本轮离车第一次锁车时启动复核计时：leaveHold 每个 tick 都成立，
+        // 若每次都刷新 lastLockAt，锁车复核会永远不到 5s，复核形同虚设。
+        if (lastLockAt == 0L) lastLockAt = now
+        // 注意：以下伴随决策不在这里发帧。执行器必须先发 LOCK 并确认锁车成功，
+        // 再执行关窗 / 熄火（见 GuardActionExecutor 的串行链）。
         if (sw.autoCloseWindowsOnLock && anyWindowOpen(snapshot)) {
             return Decision.LOCK_CLOSE_WINDOWS
         }
         if (sw.flameoutOnLock) {
-            // 熄火前置：IgnitionGate 拦截链在阶段 3 执行；此处只输出伴随决策。
+            // 熄火前置：执行器在锁车确认后用新鲜车况重新过 IgnitionGate，此处只输出伴随决策。
             return Decision.LOCK_FLAMEOUT
         }
         return Decision.LOCK
@@ -637,6 +771,13 @@ class GuardEngine(
         lastPocket = false
         lastDoorOpen = null
         lastLockAt = 0L
+        lastAutoUnlockAt = 0L
+        lastAutoLockAt = 0L
+        lockRearmUntil = 0L
+        lockRearmReason = ""
+        lockRearmExpired = false
+        lastCloudLockAt = 0L
+        lockRecheckCount = 0
         washUntil = 0L
         pendingSceneDecision = null
         PresenceFusion.resetState()
@@ -652,9 +793,72 @@ class GuardEngine(
         washUntil = 0L
     }
 
-    /** 记录一次锁车成功（锁车复核计时起点）。 */
+    /** 记录一次锁车成功（锁车复核计时起点；新一轮复核额度恢复，布防补锁视为已完成）。 */
     fun reportLockOk(now: Long) {
         lastLockAt = now
+        lastAutoLockAt = now
+        lockRecheckCount = 0
+        clearLockRearm()
+    }
+
+    /** 记录一次解锁成功：取消本轮锁车复核（lastLockAt/count 清零）并撤销布防。 */
+    fun reportUnlock() {
+        cancelLockReview()
+        clearLockRearm()
+    }
+
+    /** 取消锁车复核（走近解锁成功/手动解锁后调用）。 */
+    private fun cancelLockReview() {
+        lastLockAt = 0L
+        lockRecheckCount = 0
+    }
+
+    /** 清空布防补锁状态（成功补锁/解锁/锁车确认后调用），并允许下一轮重新布防。 */
+    private fun clearLockRearm() {
+        lockRearmUntil = 0L
+        lockRearmReason = ""
+        lockRearmExpired = false
+    }
+
+    /** 决策是否属于锁车族（含复核/云端/关窗/熄火伴随链）。 */
+    private fun Decision.isLockFamily(): Boolean = this == Decision.LOCK ||
+        this == Decision.LOCK_RECHECK ||
+        this == Decision.CLOUD_LOCK ||
+        this == Decision.LOCK_CLOSE_WINDOWS ||
+        this == Decision.LOCK_FLAMEOUT
+
+    /** 会触发 3min 布防补锁的门态拦截原因（qinl CarStateGate 语义）。 */
+    private fun SceneGuard.BlockReason.isLockRearmBlock(): Boolean = this == SceneGuard.BlockReason.DOOR_OPEN ||
+        this == SceneGuard.BlockReason.TRUNK_OPEN ||
+        this == SceneGuard.BlockReason.HOOD_OPEN
+
+    /**
+     * 补锁布防状态（服务通知/日志/自检用）。
+     *
+     * @param active 3min 窗口是否仍有效
+     * @param until 布防截止时刻（ms）
+     * @param remainingMs 剩余毫秒（未布防时为 0）
+     * @param reason 触发布防的门态原因
+     * @param expired 本轮离车布防是否已超时（超时后同段离场不再布防）
+     */
+    data class LockRecovery(
+        val active: Boolean,
+        val until: Long,
+        val remainingMs: Long,
+        val reason: String,
+        val expired: Boolean,
+    )
+
+    /** 当前补锁布防状态。 */
+    fun lockRecoveryState(now: Long = slotNow): LockRecovery {
+        val active = lockRearmUntil > 0L && now < lockRearmUntil
+        return LockRecovery(
+            active = active,
+            until = lockRearmUntil,
+            remainingMs = if (active) lockRearmUntil - now else 0L,
+            reason = lockRearmReason,
+            expired = lockRearmExpired,
+        )
     }
 
     /** 最近一次决策。 */

@@ -3,13 +3,20 @@ package com.dphonor.roadbook.feature.ble
 import android.content.Context
 import com.dphonor.roadbook.core.state.VehicleStateCache
 import com.dphonor.roadbook.core.domain.ActionId
+import com.dphonor.roadbook.core.domain.Channel
 import com.dphonor.roadbook.core.domain.ChannelPolicy
 import com.dphonor.roadbook.core.domain.CommandRequest
 import com.dphonor.roadbook.core.domain.CommandResult
 import com.dphonor.roadbook.core.domain.TriggerSource
+import com.dphonor.roadbook.core.error.AppError
 import com.dphonor.roadbook.core.protocol.BleState
 import com.dphonor.roadbook.core.protocol.ConnectReason
 import com.dphonor.roadbook.core.runtime.GuardEngine
+import com.dphonor.roadbook.core.runtime.KeyValueStore
+import com.dphonor.roadbook.core.runtime.LockByteCalibration
+import com.dphonor.roadbook.core.runtime.gearNameFrom36
+import com.dphonor.roadbook.core.runtime.parse32
+import com.dphonor.roadbook.core.runtime.parse36
 import com.dphonor.roadbook.core.runtime.presence.PresenceState
 import com.dphonor.roadbook.core.runtime.presence.RssiBus
 import com.dphonor.roadbook.protocol.real.LegacyBleCoordinator
@@ -95,14 +102,31 @@ class BleLiveController(context: Context) {
         LegacyBleCoordinator.PREFS_NAME, Context.MODE_PRIVATE,
     )
 
+    /** guard prefs：锁字节标定与自动化开关共用同一份持久化。 */
+    private val guardPrefs = appContext.getSharedPreferences(
+        AutomationSettings.GUARD_PREFS, Context.MODE_PRIVATE,
+    )
+
+    /** 0x32 锁字节两点标定；未完成标定时 map() 返回 null，不猜锁态。 */
+    private val lockCalibration = LockByteCalibration(object : KeyValueStore {
+        override fun read(key: String): String? = guardPrefs.getString(key, null)
+
+        override fun write(key: String, value: String?) {
+            if (value == null) {
+                guardPrefs.edit().remove(key).apply()
+            } else {
+                guardPrefs.edit().putString(key, value).apply()
+            }
+        }
+    })
+
+    /** 锁动作 Confirmed 后的期望锁态，供 10s 内到达的 0x32 帧学习锁字节。 */
+    private var lockExpectation: LockExpectation? = null
+
     /** 状态订阅协调器（P0-3）：认证后订阅 0x28/0x32/0x36，接收推送状态帧。 */
     private val statusSubscriber = StatusSubscriber(
         coordinator,
-        onPush = { frameType, raw ->
-            // 推送帧字段偏移待 HCI 抓包确认：先落原始帧，确认偏移后再写 VehicleStateCache，
-            // 不把未标定的偏移当作已确认事实写入（与 0x3D 解析器同原则）。
-            log("订阅推送 0x${frameType.toString(16)} ${raw.size}B 原始帧已记录（待标定偏移）")
-        },
+        onPush = { frameType, raw -> handleStatePush(frameType, raw) },
     )
     /** 当前已订阅的帧类型。 */
     val subscribed: StateFlow<Set<Int>> = statusSubscriber.subscribed
@@ -214,6 +238,96 @@ class BleLiveController(context: Context) {
         statusSubscriber.start()
     }
 
+    /**
+     * 状态订阅推送消费：
+     * - 0x32：解析锁/车窗/电源/挡位原始字节，锁字节两点标定完成后写入缓存；
+     * - 0x36：解析电源/挡位并写入缓存；
+     * - 0x23/0x28：依赖车机 so，本轮不解析，只保留原始帧日志。
+     */
+    private fun handleStatePush(frameType: Int, raw: ByteArray) {
+        log("订阅推送 0x${frameType.toString(16)} ${raw.size}B 原始帧已记录（0x23/0x28 偏移待标定）")
+        when (frameType) {
+            0x32 -> handleLockFrame(raw)
+            0x36 -> handleConditionFrame(raw)
+            else -> Unit
+        }
+    }
+
+    /** 0x32：锁字节经两点标定映射后才写 locked；未标定不猜，继续交给云端复核。 */
+    private fun handleLockFrame(raw: ByteArray) {
+        val frame = parse32(raw)
+        if (frame == null) {
+            log("0x32 解析失败：短帧 ${raw.size}B 或帧类型不符，忽略")
+            return
+        }
+        val rawLock = frame.lockRaw
+        val now = System.currentTimeMillis()
+        val expected = lockExpectation
+        if (expected != null) {
+            val age = now - expected.atMs
+            if (age > LOCK_LEARN_WINDOW_MS) {
+                lockExpectation = null
+                log("0x32 锁字节学习超时（>${LOCK_LEARN_WINDOW_MS / 1000}s），本次不学习")
+            } else if (rawLock != null) {
+                if (lockCalibration.learn(rawLock, expected.locked)) {
+                    lockExpectation = null
+                    log("0x32 锁字节学习：${hexByte(rawLock)} → ${lockName(expected.locked)}")
+                } else {
+                    log("0x32 锁字节学习被拒：${hexByte(rawLock)}（255/越界或与已标定点冲突）")
+                }
+            }
+        }
+        val mapped = rawLock?.let(lockCalibration::map)
+        if (mapped != null) {
+            VehicleStateCache.applyVehicleStatus(StatusFields(locked = mapped))
+        }
+        val lockText = when (mapped) {
+            true -> "已上锁"
+            false -> "已解锁"
+            null -> "未标定"
+        } + (rawLock?.let { "(${hexByte(it)})" } ?: "")
+        log(
+            "0x32 解析：锁=$lockText 车窗=${hexByte(frame.windowRaw)} " +
+                "电源=${frame.powerRaw ?: "-"} 挡位=${frame.gearRaw ?: "-"}"
+        )
+    }
+
+    /** 0x36：startState 1=OFF / 2=ON，gearState 1..4=P/R/N/D；字段为 null 不写入。 */
+    private fun handleConditionFrame(raw: ByteArray) {
+        val frame = parse36(raw)
+        if (frame == null) {
+            log("0x36 解析失败：短帧 ${raw.size}B（位域表需≥13B）或帧类型不符，忽略")
+            return
+        }
+        val powerName = when (frame.startState) {
+            1 -> "OFF"
+            2 -> "ON"
+            else -> null
+        }
+        val gearName = frame.gearState?.let { gearNameFrom36(it) }
+        if (powerName != null || gearName != null) {
+            VehicleStateCache.applyVehicleStatus(
+                StatusFields(powerStateName = powerName, gearName = gearName)
+            )
+        }
+        log(
+            "0x36 电源=${powerName ?: "未知"}(start=${frame.startState}, raw=${frame.powerRaw}) " +
+                "挡位=${gearName ?: "未知"}(raw=${frame.gearState}) " +
+                "钥匙位=${frame.keyPos} 车门=${frame.doorCode}"
+        )
+    }
+
+    /** LOCK/UNLOCK Confirmed 后开启 10s 学习窗口；0x32 到达时用该锁字节标定对应锁态。 */
+    private fun expectLock(locked: Boolean) {
+        lockExpectation = LockExpectation(locked, System.currentTimeMillis())
+        log("锁字节学习窗口开启：期望=${lockName(locked)}，${LOCK_LEARN_WINDOW_MS / 1000}s 内等待 0x32")
+    }
+
+    private fun lockName(locked: Boolean): String = if (locked) "锁定" else "解锁"
+
+    private fun hexByte(value: Int?): String =
+        value?.let { "0x" + it.toString(16).uppercase(Locale.US).padStart(2, '0') } ?: "--"
+
     /** 读取同一份 guard prefs 的自动化快照（开关 + 阈值 + 暂停截止）。 */
     private fun readAutomation(switches: GuardEngine.Switches): BleAutomation = BleAutomation(
         approachUnlock = switches.autoUnlock,
@@ -308,9 +422,12 @@ class BleLiveController(context: Context) {
 
     fun disconnect() {
         coordinator.disconnect()
-        // 主动断开才清本地历史，避免新旧曲线拼接。
+        // 主动断开才清本地历史，避免新旧曲线拼接；波形总线也立即清空，
+        // 不让“待连接 + 旧曲线”同时停在页面上。
         _rssiHistory.value = emptyList()
         _rssiTimeline.value = emptyList()
+        RssiBus.clearPoints()
+        RssiBus.resetSignal()
         log("已断开")
     }
 
@@ -367,7 +484,19 @@ class BleLiveController(context: Context) {
         label: String,
         onResult: ((CommandResult) -> Unit)? = null,
     ) {
-        if (_busyAction.value != null) return
+        if (_busyAction.value != null) {
+            // 忙时不静默丢弃：落日志并把明确的失败回执交给调用方（可重试）。
+            log("$label 未发送：车辆通道忙（${_busyAction.value}）", error = true)
+            onResult?.invoke(
+                CommandResult.Failed(
+                    requestId = "",
+                    channel = Channel.BLE,
+                    error = AppError.BleBusy,
+                    retryable = true,
+                )
+            )
+            return
+        }
         scope.launch {
             _busyAction.value = label
             log("发送：$label")
@@ -398,11 +527,15 @@ class BleLiveController(context: Context) {
             if (result is CommandResult.Confirmed) {
                 val now = System.currentTimeMillis()
                 when (action) {
-                    ActionId.UNLOCK -> RssiBus.pushEvent(now, RssiBus.EVENT_UNLOCK)
+                    ActionId.UNLOCK -> {
+                        RssiBus.pushEvent(now, RssiBus.EVENT_UNLOCK)
+                        expectLock(false)
+                    }
                     ActionId.LOCK -> {
                         RssiBus.pushEvent(now, RssiBus.EVENT_LOCK)
                         // 官方语义：手动锁车成功记一笔，避免自动补锁重复动作。
                         PresenceState.reportManualLockOk(now)
+                        expectLock(true)
                     }
                     else -> Unit
                 }
@@ -447,6 +580,7 @@ class BleLiveController(context: Context) {
                     return@launch
                 }
                 VehicleStateCache.setLocked(true)
+                expectLock(true)
                 log("锁车链：锁车已确认，关窗")
                 // 锁车已确认：触发复核（不阻塞关窗，复核在调用方协程里跑）。
                 onLockConfirmed?.invoke(actionAt)
@@ -505,6 +639,26 @@ class BleLiveController(context: Context) {
     private data class WithRaw(val withState: WithState, val raw: String)
     private data class WithDetail(val withRaw: WithRaw, val detail: String)
 
+    /** 锁动作 Confirmed 后的期望锁态 + 确认时刻。 */
+    private data class LockExpectation(val locked: Boolean, val atMs: Long)
+
+    /**
+     * 0x32/0x36 的缓存写入适配器：只暴露本帧实际解析出的字段，
+     * 其余保持 null，[VehicleStateCache.applyVehicleStatus] 不会覆盖既有值。
+     */
+    private class StatusFields(
+        override val locked: Boolean? = null,
+        override val powerStateName: String? = null,
+        override val gearName: String? = null,
+    ) : VehicleStateCache.VehicleStatusFields {
+        override val doorOpenMap: Map<VehicleStateCache.VehicleStatusFields.DoorSlot, Boolean?>
+            get() = emptyMap()
+        override val windowOpenMap: Map<VehicleStateCache.VehicleStatusFields.WindowSlot, Boolean?>
+            get() = emptyMap()
+        override val tireKpaList: List<Int?>
+            get() = emptyList()
+    }
+
     companion object {
         private const val LOG_LIMIT = 40
         private const val KEY_MODE = "control_mode"
@@ -514,6 +668,8 @@ class BleLiveController(context: Context) {
         private const val RSSI_TIMELINE = 120
         /** 时序图保留最近 20 个控制事件标记。 */
         private const val CONTROL_EVENT_LIMIT = 20
+        /** 锁动作确认后，仅在该窗口内到达的 0x32 才用于锁字节学习。 */
+        private const val LOCK_LEARN_WINDOW_MS = 10_000L
         private val TIME = SimpleDateFormat("HH:mm:ss", Locale.CHINA)
     }
 }

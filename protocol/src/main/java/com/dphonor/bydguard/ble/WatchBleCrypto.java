@@ -229,20 +229,22 @@ public final class WatchBleCrypto {
 
     /**
      * 状态订阅指令帧（qinl 自创能力，规格书 §4.4）。
-     * data12 = [0x2A, on(1/0), intervalHi, intervalLo, typeHi, typeLo, 0xFF×6]。
-     * 布局「0x2A? 类型 + on/off + interval + type」来自规格书 §4.4，
-     * 字段偏移待 HCI 抓包确认；interval 为推送间隔（ms），type 为目标状态帧类型（0x28/0x32/0x36）。
+     *
+     * 布局按 qinl `BleDirectSession.sendSubOne` 的 DK 分支确认：
+     * data12 = [0xD2, on(1/0), interval(单字节), type, 0, 0xFF×7]。
+     * qinl 的 interval 是秒（实际调用传 4/5），本项目 API 用毫秒，这里换算为秒；
+     * type 为目标状态帧类型（0x28/0x32/0x36）。
      */
     public byte[] buildSubscribeFrame(String dkHex, byte[] carRandom8, byte[] appRandom8,
                                       boolean on, int intervalMs, int frameType) {
         byte[] bArr = new byte[12];
-        bArr[0] = (byte) 0x2A;
+        int intervalSec = Math.max(1, Math.min(0xFF, intervalMs / 1000));
+        bArr[0] = (byte) 0xD2;
         bArr[1] = (byte) (on ? 1 : 0);
-        bArr[2] = (byte) ((intervalMs >>> 8) & 0xFF);
-        bArr[3] = (byte) (intervalMs & 0xFF);
-        bArr[4] = (byte) ((frameType >>> 8) & 0xFF);
-        bArr[5] = (byte) (frameType & 0xFF);
-        for (int i = 6; i < 12; i++) {
+        bArr[2] = (byte) intervalSec;
+        bArr[3] = (byte) (frameType & 0xFF);
+        bArr[4] = 0;
+        for (int i = 5; i < 12; i++) {
             bArr[i] = (byte) 0xFF;
         }
         return build5bb5(dkHex, carRandom8, appRandom8, bArr);

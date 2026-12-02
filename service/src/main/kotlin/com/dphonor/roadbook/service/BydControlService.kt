@@ -19,10 +19,12 @@ import com.dphonor.roadbook.core.runtime.ActionFeedback
 import com.dphonor.roadbook.core.runtime.GuardActionGate
 import com.dphonor.roadbook.core.runtime.GuardEngine
 import com.dphonor.roadbook.core.runtime.KeyValueStore
+import com.dphonor.roadbook.core.runtime.presence.PresenceState
 import com.dphonor.roadbook.core.runtime.presence.RssiBus
+import com.dphonor.roadbook.core.runtime.presence.SceneGuard
 import com.dphonor.roadbook.core.protocol.BleState
+import com.dphonor.roadbook.core.state.VehicleStateCache
 import com.dphonor.roadbook.data.automation.AutomationSettings
-import com.dphonor.roadbook.data.repository.DefaultVehicleRepository
 import com.dphonor.roadbook.feature.ble.BleControllerProvider
 import com.dphonor.roadbook.feature.ble.BleLiveController
 import com.dphonor.roadbook.feature.ble.BleLiveUi
@@ -46,9 +48,11 @@ import kotlin.math.sqrt
  * 与 UI 共用 [BleControllerProvider] 的同一个 [BleLiveController]，避免双 GATT 所有者。
  * 相比原「保活空壳」，本服务新增 500ms 守护 tick 循环：
  *  - RSSI 来自 [BleLiveController]（底层即 LegacyBleCoordinator 的 rssi 流）；
- *  - 车况来自 [CloudStatusBridge]（云端 0x3D 车况拉取，经 [DefaultVehicleRepository]
- *    单写者合并，字段级新鲜度），VehicleStatusFrameParser 0x3D 帧字段未标定前以云端为主源；
- *  - 每 tick 调 [GuardEngine.tick] 跑判定循环，输出决策供阶段 3 执行。
+ *  - 车况来自 [CloudStatusBridge]（云端车况拉取，经 [VehicleStateCache] 统一写者合并，
+ *    字段级新鲜度），首页与守护读同一份状态；
+ *  - 每 tick 调 [GuardEngine.tick] 跑判定循环，输出决策供阶段 3 执行；
+ *  - 服务重建后 10s 静默（不自动锁/解锁）；锁车被门/尾箱/引擎盖拦截时
+ *    发普通通知提示原因与 3min 补锁窗口（同原因 60s 去重）。
  *
  * 生命周期：START_STICKY + [GuardWatchdogJobService.schedule] 15min 看门狗接入。
  * 「服务不死、采集可停」：服务在 App 运行时常驻，仅由 [ACTION_STOP] 手动停止；
@@ -66,6 +70,11 @@ class BydControlService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var observeJob: Job? = null
     private var tickJob: Job? = null
+    /** 服务启动时刻：前 10s 为重启静默期，避免重建瞬间误判自动锁/解锁。 */
+    @Volatile
+    private var startedAt = 0L
+    /** 门态拦截通知去重：同一原因 60s 内只发一条。 */
+    private val lockBlockedNoticeAt = HashMap<String, Long>()
     private lateinit var controller: BleLiveController
     /** 当前连续「无新鲜采样」的起始时刻（0L = 刚有样本）；用于 10s 后清波形。 */
     private var noSampleSince = 0L
@@ -94,8 +103,8 @@ class BydControlService : Service() {
     /** 自动化动作执行器（拦截链 → 发帧 → 复核 → 记录）。 */
     private lateinit var actionExecutor: GuardActionExecutor
 
-    /** 车况单写者：云端车况合并，字段级新鲜度。 */
-    private val vehicleRepo = DefaultVehicleRepository()
+    /** 车况单写者：云端/ BLE 都写入 [VehicleStateCache]，首页与守护共用同一份真相。 */
+    private val vehicleState get() = VehicleStateCache.state.value
 
     /** 守护持久化（开关/策略），与看门狗同源。 */
     private lateinit var guardStore: KeyValueStore
@@ -110,6 +119,7 @@ class BydControlService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        startedAt = System.currentTimeMillis()
         createChannel()
         controller = BleControllerProvider.get(this)
         guardStore = PrefsKeyValueStore(getSharedPreferences("guard", MODE_PRIVATE))
@@ -120,7 +130,7 @@ class BydControlService : Service() {
             sceneGuard = guardEngine.sceneGuard(),
             feedback = guardFeedback,
             sender = ServiceSender(controller, this),
-            snapshotProvider = { vehicleRepo.snapshot.value },
+            snapshotProvider = { VehicleStateCache.state.value },
             refreshSnapshot = { refreshCloudVehicle(System.currentTimeMillis()) },
         )
         try {
@@ -218,7 +228,7 @@ class BydControlService : Service() {
                     lastLinkResetAt = now
                     RssiBus.resetLink()
                 }
-                val snapshot = vehicleRepo.snapshot.value
+                val snapshot = vehicleState
                 val env = readEnv(snapshot, now).copy(rssiStale = holding)
                 val tick = try {
                     guardEngine.tick(now, rssi, snapshot, env)
@@ -227,18 +237,17 @@ class BydControlService : Service() {
                     continue
                 }
                 lastTick = tick
-                // 波形面板（官方版 BLE3 对齐）：判定文案 + 连接状态同步给 RssiBus，
-                // 蓝牙页三栏状态条直接消费。
-                RssiBus.setJudgment(
-                    when (tick.decision) {
-                        GuardEngine.Decision.UNLOCK -> "解锁"
-                        GuardEngine.Decision.LOCK -> "锁车"
-                        GuardEngine.Decision.LOCK_RECHECK -> "复核"
-                        GuardEngine.Decision.LOCK_CLOSE_WINDOWS -> "锁车+关窗"
-                        GuardEngine.Decision.LOCK_FLAMEOUT -> "锁车+熄火"
-                        GuardEngine.Decision.PAUSED -> "暂停"
-                        else -> tick.judgment.ifBlank { "--" }
-                    }
+                // 锁车被门/尾箱/引擎盖拦截：普通通知提示原因与 3min 补锁窗口（60s 同原因去重）。
+                maybeNotifyLockBlocked(tick, now)
+                // 波形面板（官方版 BLE3 对齐）：在场/决策与内部原因分开写给 RssiBus。
+                // 主状态只展示「在场 + 最近动作」；judgment 里的 raw/judged/融合等
+                // 诊断语言只留给详情，不再直接塞进三格状态条。
+                RssiBus.setJudgment(tick.judgment.ifBlank { "--" })
+                RssiBus.setPresence(
+                    zone = tick.zone.name,
+                    decision = if (tick.decision == GuardEngine.Decision.NONE) "" else tick.decision.name,
+                    blockReason = tick.blockReason,
+                    now = now,
                 )
                 RssiBus.lastConnState = when {
                     noSample -> "采集中断"
@@ -271,6 +280,10 @@ class BydControlService : Service() {
         val last = chainLastAt[chain]
         if (last != null && now - last < ACTION_COOLDOWN_MS) return
         chainLastAt[chain] = now
+        // 走近解锁一旦发生，立刻取消本轮锁车复核，避免“解锁后又被复核锁回”。
+        if (chain == GuardActionGate.Chain.APPROACH_UNLOCK) {
+            guardEngine.reportUnlock()
+        }
         val env = readEnv(snapshot, now)
         actionExecutor.execute(
             chain = chain,
@@ -281,6 +294,8 @@ class BydControlService : Service() {
             tempPaused = env.tempPaused,
             tempPark = sw.tempPark,
             cloudFallback = chain == GuardActionGate.Chain.CLOUD_FALLBACK_LOCK,
+            outsidePresence = tick.zone == PresenceState.Zone.OUTSIDE ||
+                tick.zone == PresenceState.Zone.LEAVING,
         )
     }
 
@@ -289,6 +304,7 @@ class BydControlService : Service() {
         GuardEngine.Decision.NONE, GuardEngine.Decision.PAUSED -> null
         GuardEngine.Decision.UNLOCK -> GuardActionGate.Chain.APPROACH_UNLOCK
         GuardEngine.Decision.LOCK -> GuardActionGate.Chain.LEAVE_LOCK
+        GuardEngine.Decision.CLOUD_LOCK -> GuardActionGate.Chain.CLOUD_FALLBACK_LOCK
         GuardEngine.Decision.LOCK_RECHECK -> GuardActionGate.Chain.LOCK_RECHECK
         GuardEngine.Decision.LOCK_CLOSE_WINDOWS -> GuardActionGate.Chain.LOCK_CLOSE_WINDOWS
         GuardEngine.Decision.LOCK_FLAMEOUT -> GuardActionGate.Chain.LOCK_FLAMEOUT
@@ -307,7 +323,7 @@ class BydControlService : Service() {
     private suspend fun refreshCloudVehicle(now: Long) {
         val v = withContext(Dispatchers.IO) { CloudStatusBridge.fetch(this@BydControlService) }
         if (v != null) {
-            vehicleRepo.apply(CloudStatusBridge.toPatch(v, now))
+            VehicleStateCache.applyPatch(CloudStatusBridge.toPatch(v, now))
         }
     }
 
@@ -323,6 +339,8 @@ class BydControlService : Service() {
             tempPaused = pausedUntil > now,
             connected = ui.isReady,
             seatOccupied = null,
+            // 服务重启静默 10s：重建瞬间传感器/车况可能尚未稳定，自动锁/解锁先不动。
+            quietUntil = if (startedAt > 0L) startedAt + RESTART_QUIET_MS else 0L,
         )
     }
 
@@ -400,6 +418,14 @@ class BydControlService : Service() {
         sb.appendLine("拦截原因: ${d.lastBlockReason.ifEmpty { "（无）" }}")
         sb.appendLine("最近决策: ${d.lastDecision}")
         sb.appendLine("最近 tick: ${d.lastTickAt}")
+        val rearm = guardEngine.lockRecoveryState()
+        sb.appendLine(
+            "补锁布防: " + when {
+                rearm.active -> "${rearm.reason}（剩余 ${rearm.remainingMs}ms）"
+                rearm.expired -> "本轮已超时"
+                else -> "（无）"
+            },
+        )
         sb.appendLine("-- 开关 --")
         sb.appendLine("走近解锁: ${sw.autoUnlock}")
         sb.appendLine("离开锁车: ${sw.autoLock}")
@@ -431,13 +457,7 @@ class BydControlService : Service() {
     }
 
     private fun buildNotification(text: String): Notification {
-        val open = packageManager.getLaunchIntentForPackage(packageName) ?: Intent()
-        open.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        open.putExtra("tab", "BLE")
-        val pending = PendingIntent.getActivity(
-            this, 0, open,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        val pending = openAppPendingIntent()
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
         } else {
@@ -451,6 +471,60 @@ class BydControlService : Service() {
             .setContentIntent(pending)
             .setOngoing(true)
             .build()
+    }
+
+    /** 门态拦截原因 → 用户文案；非门态原因返回 null。 */
+    private fun lockBlockedReasonText(reason: String): String? = when (reason) {
+        SceneGuard.BlockReason.DOOR_OPEN.label -> "车门未关"
+        SceneGuard.BlockReason.TRUNK_OPEN.label -> "后备箱未关"
+        SceneGuard.BlockReason.HOOD_OPEN.label -> "引擎盖未关"
+        else -> null
+    }
+
+    /**
+     * 锁车被门/尾箱/引擎盖拦截时发一条普通通知（独立通知 ID，不覆盖前台常驻通知）。
+     * 同一原因 60s 内只发一次，避免 500ms tick 反复刷屏。
+     */
+    private fun maybeNotifyLockBlocked(tick: GuardEngine.Tick, now: Long) {
+        if (tick.decision != GuardEngine.Decision.NONE) return
+        val reason = lockBlockedReasonText(tick.blockReason) ?: return
+        val last = lockBlockedNoticeAt[reason]
+        if (last != null && now - last < LOCK_BLOCKED_NOTICE_GAP_MS) return
+        lockBlockedNoticeAt[reason] = now
+        try {
+            getSystemService(NotificationManager::class.java)
+                .notify(LOCK_BLOCKED_NOTIF_ID, buildLockBlockedNotification(reason))
+        } catch (t: Throwable) {
+            // 通知权限被收回时不能打断守护循环。
+            Log.w("BydControlService", "自动锁车拦截通知失败: ${t.message}")
+        }
+    }
+
+    private fun buildLockBlockedNotification(reason: String): Notification {
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        return builder
+            .setContentTitle("自动锁车被拦截")
+            .setContentText("$reason，3 分钟内关好后会补锁")
+            .setSmallIcon(android.R.drawable.stat_sys_warning)
+            .setContentIntent(openAppPendingIntent())
+            .setAutoCancel(true)
+            .build()
+    }
+
+    /** 点击通知回到 App 的车控页（与前台通知共用同一个入口）。 */
+    private fun openAppPendingIntent(): PendingIntent {
+        val open = packageManager.getLaunchIntentForPackage(packageName) ?: Intent()
+        open.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        open.putExtra("tab", "BLE")
+        return PendingIntent.getActivity(
+            this, 0, open,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
     }
 
     private fun createChannel() {
@@ -469,6 +543,12 @@ class BydControlService : Service() {
     companion object {
         private const val CHANNEL_ID = "byd_control_bg"
         private const val NOTIF_ID = 4101
+        /** 自动锁车被门态拦截的普通通知（独立 ID，避免覆盖前台常驻通知）。 */
+        private const val LOCK_BLOCKED_NOTIF_ID = 4102
+        /** 同一门态原因的通知最小间隔（防 tick 刷屏）。 */
+        private const val LOCK_BLOCKED_NOTICE_GAP_MS = 60_000L
+        /** 服务重启静默期：启动后 10s 内不执行自动锁/解锁。 */
+        private const val RESTART_QUIET_MS = 10_000L
         private const val ACTION_STOP = "com.dphonor.roadbook.action.STOP_BG"
         private const val ACTION_COMMAND = "com.dphonor.roadbook.action.COMMAND"
         private const val EXTRA_ACTION = "action"

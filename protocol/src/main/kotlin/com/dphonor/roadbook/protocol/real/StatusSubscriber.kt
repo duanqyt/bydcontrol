@@ -17,9 +17,10 @@ import kotlinx.coroutines.flow.update
  *  - 车端回一次拒绝帧 → 自动永久停订该类型并写日志，链路不受影响；
  *  - 推送帧交给 [onPush] 消费（由 BleLiveController 写入 VehicleStateCache）。
  *
- * 字段偏移（CarConditionStatus 各字段在帧内的偏移）待 HCI 抓包确认；
- * 本协调器只负责帧身份识别与状态机，具体字段解析由消费方按确认后的偏移表做，
- * 确认前不得把未标定的偏移当作已确认事实写入状态。
+ * 载荷约定：BleDirectChannel 已把 [BleDirectChannel.StateSubscribeListener.onStatePush] 的 raw
+ * 归一化为 qinl 的 `pl` 布局（[0]=帧类型；明文帧去掉 2 字节 magic，5BB5 帧取解密后的 data12）。
+ * 0x32/0x36 的位域偏移来自 qinl 反编译确认，消费方用 StatusFrameParser 解析；
+ * 0x23/0x28 仍依赖车机 so，原样保留、不做猜测。
  */
 class StatusSubscriber(
     private val coordinator: LegacyBleCoordinator,
@@ -96,6 +97,7 @@ class StatusSubscriber(
     companion object {
         /** 默认订阅帧类型（规格书 §4.4）：0x28 辅助状态A / 0x32 锁状态 / 0x36 车况。 */
         val DEFAULT_TYPES = intArrayOf(0x28, 0x32, 0x36)
+        /** 默认推送间隔（毫秒）；protocol 层按 qinl 的单字节“秒”字段换算后写入订阅帧。 */
         const val DEFAULT_INTERVAL_MS = 5_000
         private const val LOG_LIMIT = 40
     }
