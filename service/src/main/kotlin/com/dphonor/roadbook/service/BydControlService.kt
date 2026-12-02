@@ -13,12 +13,17 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import com.dphonor.roadbook.core.domain.ActionId
 import com.dphonor.roadbook.core.runtime.ActionFeedback
 import com.dphonor.roadbook.core.runtime.GuardActionGate
 import com.dphonor.roadbook.core.runtime.GuardEngine
 import com.dphonor.roadbook.core.runtime.KeyValueStore
+import com.dphonor.roadbook.core.runtime.SamplingDecision
+import com.dphonor.roadbook.core.runtime.SamplingInput
+import com.dphonor.roadbook.core.runtime.SamplingMode
+import com.dphonor.roadbook.core.runtime.SamplingPolicy
 import com.dphonor.roadbook.core.runtime.presence.PresenceState
 import com.dphonor.roadbook.core.runtime.presence.RssiBus
 import com.dphonor.roadbook.core.runtime.presence.SceneGuard
@@ -57,6 +62,8 @@ import kotlin.math.sqrt
  * 生命周期：START_STICKY + [GuardWatchdogJobService.schedule] 15min 看门狗接入。
  * 「服务不死、采集可停」：服务在 App 运行时常驻，仅由 [ACTION_STOP] 手动停止；
  * 采集在 tick 内按 BLE 连接态门控（非 Ready 不推样本，连续 2s 非 Ready 清一次波形）。
+ * Wave 2 采样节奏由 [SamplingPolicy] 每 5s 决策：临时下车/手动停采/充电停采 → 停采，
+ * 息屏且未直连 → 稀疏扫描，其余正常采集；只在模式变化时下发控制器。
  * widget 的 6 个动作分发（UNLOCK/LOCK/FLASH/FIND/TRUNK/AC）原样保留。
  *
  * 已知重复（收敛冲刺处理）：features/ble 的 BleLiveController.presenceLoop 曾是
@@ -84,6 +91,11 @@ class BydControlService : Service() {
     /** 最近一次真实 RSSI（广播/ GATT），用于广播稀疏时的官方 advFallback 保持。 */
     private var lastRssi = Int.MIN_VALUE
     private var lastRssiAt = 0L
+
+    /** 最近一次采样策略决策（每 5s 评估一次，tick 内复用）。 */
+    private var samplingDecision = SamplingDecision(SamplingMode.ACTIVE, "")
+    /** 上次下发的采样模式：只在变化时调用控制器，避免重复触发扫描重启。 */
+    private var lastSamplingMode: SamplingMode? = null
 
     /** 传感器（口袋/光照/运动）：官方 PocketSense + MotionTracker 的输入。 */
     private var sensorManager: SensorManager? = null
@@ -188,6 +200,7 @@ class BydControlService : Service() {
         tickJob?.cancel()
         tickJob = scope.launch {
             var lastCloudRefresh = 0L
+            var lastSamplingEvalAt = 0L
             while (isActive) {
                 delay(TICK_MS)
                 val now = System.currentTimeMillis()
@@ -199,19 +212,29 @@ class BydControlService : Service() {
                 val ui = controller.ui.value
                 val connected = ui.connection
                 val ready = connected is BleState.Ready
+                val snapshot = vehicleState
+                // 采样策略：每 5s 评估一次（避免 500ms tick 反复读 prefs），
+                // 只在模式变化时下发控制器（避免重复触发扫描重启）。
+                if (now - lastSamplingEvalAt >= SAMPLING_EVAL_MS) {
+                    lastSamplingEvalAt = now
+                    updateSampling(now, snapshot, ready)
+                }
+                val paused = samplingDecision.mode == SamplingMode.PAUSED
                 // 采样门控改为“样本新鲜度”：广播扫描在未连接时也会产出 RSSI，
                 // 只有超过 SAMPLE_FRESH_MS 没有新样本才当作断采（不能按连接态门控）。
-                val fresh = ui.rssi != Int.MIN_VALUE &&
+                // 停采期间 ui.rssi 可能仍是停采前的缓存值，必须强制按无样本处理。
+                val fresh = !paused && ui.rssi != Int.MIN_VALUE &&
                     now - controller.rssiAt.value <= SAMPLE_FRESH_MS
                 if (fresh) {
                     lastRssi = ui.rssi
                     lastRssiAt = controller.rssiAt.value
                 }
                 // 官方 advFallback：广播稀疏/口袋遮挡时，45s 内用最后样本保持判定；
-                // 波形只画真实样本（RssiBus 不推保持值）。
-                val holding = !fresh && lastRssiAt > 0 &&
+                // 波形只画真实样本（RssiBus 不推保持值）。停采时禁止保持。
+                val holding = !paused && !fresh && lastRssiAt > 0 &&
                     now - lastRssiAt <= DECISION_HOLD_MS
                 val rssi = when {
+                    paused -> Int.MIN_VALUE
                     fresh -> ui.rssi
                     holding -> lastRssi
                     else -> Int.MIN_VALUE
@@ -228,7 +251,6 @@ class BydControlService : Service() {
                     lastLinkResetAt = now
                     RssiBus.resetLink()
                 }
-                val snapshot = vehicleState
                 val env = readEnv(snapshot, now).copy(rssiStale = holding)
                 val tick = try {
                     guardEngine.tick(now, rssi, snapshot, env)
@@ -250,6 +272,7 @@ class BydControlService : Service() {
                     now = now,
                 )
                 RssiBus.lastConnState = when {
+                    paused -> "停采：${samplingDecision.reason}"
                     noSample -> "采集中断"
                     ready -> "已直连"
                     fresh -> "扫描中"
@@ -261,7 +284,9 @@ class BydControlService : Service() {
                     else -> "未运行"
                 }
                 // 阶段 3：按决策执行对应自动化链（开关关闭时决策恒为 NONE/PAUSED，不会触发）。
-                dispatchDecision(tick, snapshot, now, rssi)
+                // 停采期间不派发任何链：否则 GuardEngine 的“失联 5min 云兜底”会把
+                // 主动停采误当成失联证据而发动作。
+                if (!paused) dispatchDecision(tick, snapshot, now, rssi)
             }
         }
     }
@@ -342,6 +367,48 @@ class BydControlService : Service() {
             // 服务重启静默 10s：重建瞬间传感器/车况可能尚未稳定，自动锁/解锁先不动。
             quietUntil = if (startedAt > 0L) startedAt + RESTART_QUIET_MS else 0L,
         )
+    }
+
+    /**
+     * 采样策略：每 5s 评估一次，只在模式变化时下发控制器。
+     *
+     * 停采时同时清空本地 RSSI 保持缓存，恢复采样后不会把停采前的旧样本
+     * 当作新样本继续参与保持判定。
+     */
+    private fun updateSampling(
+        now: Long,
+        snapshot: com.dphonor.roadbook.core.model.VehicleSnapshot,
+        ready: Boolean,
+    ) {
+        val decision = SamplingPolicy.decide(
+            SamplingInput(
+                tempAway = AutomationSettings.pausedUntil(this) > now,
+                manualPaused = AutomationSettings.samplingManualPaused(this),
+                charging = snapshot.charging.value == true,
+                chargingPause = AutomationSettings.samplingPauseCharging(this),
+                screenOn = getSystemService(PowerManager::class.java)?.isInteractive == true,
+                connected = ready,
+            ),
+        )
+        samplingDecision = decision
+        if (decision.mode == lastSamplingMode) return
+        lastSamplingMode = decision.mode
+        when (decision.mode) {
+            SamplingMode.PAUSED -> {
+                // 停采：本地立即视为无样本，旧 RSSI 不再参与 holding/判定。
+                lastRssi = Int.MIN_VALUE
+                lastRssiAt = 0L
+                controller.setSamplingEnabled(false)
+            }
+            SamplingMode.SPARSE -> {
+                controller.setSamplingEnabled(true)
+                controller.setSparseScan(true)
+            }
+            SamplingMode.ACTIVE -> {
+                controller.setSamplingEnabled(true)
+                controller.setSparseScan(false)
+            }
+        }
     }
 
     /**
@@ -555,6 +622,8 @@ class BydControlService : Service() {
 
         /** 守护 tick 周期。 */
         const val TICK_MS = 500L
+        /** 采样策略评估间隔（避免每 500ms tick 读 prefs）。 */
+        private const val SAMPLING_EVAL_MS = 5_000L
         /** 云端车况拉取节流间隔。 */
         private const val CLOUD_REFRESH_MS = 10_000L
         /** 同一自动化链动作冷却，防每 tick 重复触发。 */

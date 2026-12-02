@@ -436,6 +436,12 @@ class BleLiveController(context: Context) {
         log("重试钥匙认证")
     }
 
+    /** 服务停采/息屏省电：开关常驻扫描与 RSSI 采样（不触碰 GATT 连接）。 */
+    fun setSamplingEnabled(enabled: Boolean) = coordinator.setSamplingEnabled(enabled)
+
+    /** 稀疏扫描：true 切 SCAN_MODE_LOW_POWER，false 回 SCAN_MODE_LOW_LATENCY。 */
+    fun setSparseScan(enabled: Boolean) = coordinator.setSparseScan(enabled)
+
     fun importKey(dk: String, keyNo: String): Boolean {
         val r = coordinator.importKey(dk, keyNo)
         return if (r.isSuccess) {

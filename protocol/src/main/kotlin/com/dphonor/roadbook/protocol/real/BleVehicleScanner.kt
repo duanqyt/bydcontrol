@@ -61,6 +61,8 @@ class BleVehicleScanner(context: Context) {
         private set
 
     private val lock = Any()
+    /** 稀疏扫描（息屏/省电）：true=SCAN_MODE_LOW_POWER，false=SCAN_MODE_LOW_LATENCY。 */
+    private var lowPower: Boolean = false
     @Volatile
     private var scanner: BluetoothLeScanner? = null
     @Volatile
@@ -100,7 +102,7 @@ class BleVehicleScanner(context: Context) {
             }
             val cb = newCallback()
             val settings = ScanSettings.Builder()
-                .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                .setScanMode(scanMode())
                 .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
                 .setReportDelay(0L)
                 .build()
@@ -123,6 +125,20 @@ class BleVehicleScanner(context: Context) {
         }
     }
 
+    /**
+     * 切换扫描功耗模式：true=稀疏（SCAN_MODE_LOW_POWER），false=常驻（SCAN_MODE_LOW_LATENCY）。
+     * 幂等；模式变化且正在扫描时，停扫后按新模式立即重启。
+     */
+    fun setLowPower(enabled: Boolean) {
+        synchronized(lock) {
+            if (lowPower == enabled) return
+            lowPower = enabled
+            if (!isScanning) return
+            stop()
+            start()
+        }
+    }
+
     /** 停止扫描并清空回调/扫描器引用；重复调用安全。 */
     fun stop() {
         synchronized(lock) {
@@ -140,6 +156,12 @@ class BleVehicleScanner(context: Context) {
                 }
             }
         }
+    }
+
+    private fun scanMode(): Int = if (lowPower) {
+        ScanSettings.SCAN_MODE_LOW_POWER
+    } else {
+        ScanSettings.SCAN_MODE_LOW_LATENCY
     }
 
     private fun newCallback(): ScanCallback = object : ScanCallback() {

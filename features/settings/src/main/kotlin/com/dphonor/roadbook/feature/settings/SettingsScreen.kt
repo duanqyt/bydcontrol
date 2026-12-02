@@ -161,6 +161,18 @@ fun SettingsScreen(
     var confirmActions by rememberSaveable {
         mutableStateOf(uiPrefs.getBoolean("confirm_actions", true))
     }
+    var chargingPause by rememberSaveable {
+        mutableStateOf(
+            com.dphonor.roadbook.data.automation.AutomationSettings
+                .samplingPauseCharging(context)
+        )
+    }
+    var manualSamplingPause by rememberSaveable {
+        mutableStateOf(
+            com.dphonor.roadbook.data.automation.AutomationSettings
+                .samplingManualPaused(context)
+        )
+    }
 
     val healthTitles = listOf(
         stringResource(R.string.settings_health_bluetooth),
@@ -188,6 +200,26 @@ fun SettingsScreen(
                 // 官方语义“服务不死、采集可停”：关闭只取消开机自启/后台保活，
                 // 不在当前会话里杀服务，否则蓝牙页波形会立刻断采。
                 if (on) BydControlService.start(context)
+            }
+        ),
+        SettingsEntry.Toggle(
+            title = "充电时停止采样",
+            subtitle = "插上充电器后暂停广播采样；拔枪自动恢复，服务保持常驻",
+            checked = chargingPause,
+            onCheckedChange = { on ->
+                chargingPause = on
+                com.dphonor.roadbook.data.automation.AutomationSettings
+                    .setSamplingPauseCharging(context, on)
+            }
+        ),
+        SettingsEntry.Toggle(
+            title = "暂停采样",
+            subtitle = "手动停采；服务与自动化判定保持运行",
+            checked = manualSamplingPause,
+            onCheckedChange = { on ->
+                manualSamplingPause = on
+                com.dphonor.roadbook.data.automation.AutomationSettings
+                    .setSamplingManualPaused(context, on)
             }
         ),
         SettingsEntry.Toggle(

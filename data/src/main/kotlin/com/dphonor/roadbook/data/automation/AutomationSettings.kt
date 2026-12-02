@@ -197,6 +197,29 @@ object AutomationSettings {
 
     private const val KEY_PAUSED_UNTIL = "automation_paused_until"
 
+    // ---- 采样策略开关（Wave 2，guard prefs，Boolean 存储）----
+    // 服务每 tick 直接读 prefs，不需要 changes 广播；UI 接线时只需调用 setter。
+
+    /** 充电停采：充电时暂停 BLE 采样（默认 false）。 */
+    const val KEY_SAMPLING_PAUSE_CHARGING = "sampling_pause_charging"
+
+    /** 手动停采：用户主动暂停采样（默认 false）。 */
+    const val KEY_SAMPLING_MANUAL_PAUSE = "sampling_manual_paused"
+
+    fun samplingPauseCharging(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SAMPLING_PAUSE_CHARGING, false)
+
+    fun setSamplingPauseCharging(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SAMPLING_PAUSE_CHARGING, enabled).apply()
+    }
+
+    fun samplingManualPaused(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SAMPLING_MANUAL_PAUSE, false)
+
+    fun setSamplingManualPaused(context: Context, paused: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SAMPLING_MANUAL_PAUSE, paused).apply()
+    }
+
     /** bg_service_enabled 键（BootReceiver 同用此键决定开机自启）。 */
     const val BG_SERVICE_KEY = "bg_service_enabled"
 

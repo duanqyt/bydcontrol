@@ -64,6 +64,10 @@ class LegacyBleCoordinator(
     @Volatile
     private var scanWanted = true
 
+    /** 是否允许采样（服务停采/息屏省电时为 false：不常扫、不采 GATT RSSI）。 */
+    @Volatile
+    private var samplingEnabled = true
+
     /** 最近一次扫描样本时刻；单独记录，避免 GATT 兜底刷新 rssiAt 后被误判成「扫描新鲜」。 */
     @Volatile
     private var lastScanAt = 0L
@@ -209,6 +213,8 @@ class LegacyBleCoordinator(
      *   bleMac（车机随机地址轮换时改写）与 bleIdentity。
      */
     private fun onScanSample(sample: BleVehicleScanner.Sample) {
+        // 采样已禁用：丢弃停止扫描前残留的在途样本，避免 RSSI/MAC 继续被刷新。
+        if (!samplingEnabled) return
         val bound = boundMac.trim().uppercase()
         val identity = prefs.getString(K_BLE_IDENTITY, "").orEmpty().trim().uppercase()
         val addressHit = bound.isNotEmpty() && sample.address.equals(bound, ignoreCase = true)
@@ -381,6 +387,29 @@ class LegacyBleCoordinator(
         _state.value = BleState.Idle
     }
 
+    /**
+     * 服务停采/息屏省电开关（不触碰 GATT 连接）：
+     * - false：停止常驻扫描并作废旧 RSSI 样本，观察循环不再用 GATT 兜底；
+     * - true：只恢复扫描意图，由下一轮 800ms 观察循环自动 start；不自动连接 GATT。
+     */
+    fun setSamplingEnabled(enabled: Boolean) {
+        samplingEnabled = enabled
+        if (enabled) {
+            scanWanted = true
+            return
+        }
+        scanWanted = false
+        scanner.stop()
+        lastScanAt = 0L
+        if (_rssi.value != Int.MIN_VALUE) _rssi.value = Int.MIN_VALUE
+        _rssiAt.value = 0L
+    }
+
+    /** 稀疏扫描模式：true=SCAN_MODE_LOW_POWER，false=SCAN_MODE_LOW_LATENCY。 */
+    fun setSparseScan(enabled: Boolean) {
+        scanner.setLowPower(enabled)
+    }
+
     /** 主动触发一次认证重试（认证失败后使用）。 */
     fun retryAuth() {
         channel.retryAuth()
@@ -394,7 +423,7 @@ class LegacyBleCoordinator(
      * 手动扫描（蓝牙页扫车）期间让路，避免 BLE 栈并发扫描失败。
      */
     private fun syncScanner() {
-        val needScan = scanWanted && hasKey && hasBlePermission() &&
+        val needScan = samplingEnabled && scanWanted && hasKey && hasBlePermission() &&
             SystemClock.elapsedRealtime() >= manualScanUntil
         if (!needScan) {
             if (scanner.isScanning) scanner.stop()
@@ -441,7 +470,8 @@ class LegacyBleCoordinator(
                 // 与落盘值不同（首次绑定/地址轮换）就回写 prefs 并通知 UI。
                 // 但扫描刚学到新地址时以扫描为准：GATT 可能还挂在轮换前的旧地址上，
                 // 若这时回写会与扫描学习来回抖动。
-                val scanFreshNow = lastScanAt > 0L && now - lastScanAt <= SCAN_FRESH_MS
+                val scanFreshNow = samplingEnabled && lastScanAt > 0L &&
+                    now - lastScanAt <= SCAN_FRESH_MS
                 val activeMac = channel.getActiveMac().orEmpty().trim().uppercase()
                 val storedMac = prefs.getString(K_BLE_MAC, "").orEmpty().trim().uppercase()
                 val effectiveMac = if (raw == BleDirectChannel.ST_READY &&
@@ -461,7 +491,9 @@ class LegacyBleCoordinator(
                 }
                 // RSSI 优先级：广播扫描样本新鲜（<=2500ms）时以扫描为准（未连车也有波形）；
                 // 否则已就绪链路用 GATT lastRssi 兜底并刷新时间戳；都没有就置空。
+                // 采样被禁用时两条来源都不可用，_rssi 必须保持 MIN。
                 when {
+                    !samplingEnabled -> _rssi.value = Int.MIN_VALUE
                     // 扫描样本已由 onScanSample 写入 _rssi / _rssiAt。
                     scanFreshNow -> Unit
                     linkReady && channel.lastRssi != Int.MIN_VALUE &&
