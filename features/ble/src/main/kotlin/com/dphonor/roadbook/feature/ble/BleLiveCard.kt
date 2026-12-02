@@ -1,23 +1,26 @@
 package com.dphonor.roadbook.feature.ble
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,11 +39,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -48,7 +52,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -94,6 +100,7 @@ fun BleLiveCard(
     val context = LocalContext.current
     var showKeySheet by remember { mutableStateOf(false) }
     var showScanSheet by remember { mutableStateOf(false) }
+    var logExpanded by remember { mutableStateOf(false) }
 
     // 波形数据：RssiBus 快照 + 每 500ms 刷新一次重组。
     var tick by remember { mutableLongStateOf(0L) }
@@ -103,9 +110,9 @@ fun BleLiveCard(
             tick++
         }
     }
-    val points = remember(tick) { RssiBus.snapshotPoints() }
-    val events = remember(tick) { RssiBus.snapshotEvents() }
-    val judgment = remember(tick) { RssiBus.lastJudgment }
+    val bus = remember(tick) { RssiBus.uiSnapshot() }
+    val points = bus.points
+    val events = bus.events
     // 时间轴右端跟随的真实时钟：随同一个 500ms tick 推进，无新采样时刻度也不冻结。
     val now = remember(tick) { System.currentTimeMillis() }
 
@@ -146,26 +153,21 @@ fun BleLiveCard(
     }
 
     val colors = RoadbookTheme.colors
-    val statusText = when (ui.connection) {
-        is BleState.Ready -> stringResource(R.string.ble_state_ready)
-        is BleState.Connecting, is BleState.Authenticating, is BleState.Scanning ->
-            stringResource(R.string.ble_state_connecting)
-        is BleState.Degraded -> stringResource(R.string.ble_state_degraded)
-        else -> stringResource(R.string.ble_state_idle)
+    // 一份快照派生全部展示值：连接/信号/在场/动作同一时刻取，避免三格互相矛盾。
+    val panel = remember(ui, bus, now) {
+        buildPanel(ui, bus, now, context)
     }
-    val statusTone = when (ui.connection) {
-        is BleState.Ready -> StatusTone.Success
-        is BleState.Connecting, is BleState.Authenticating, is BleState.Scanning -> StatusTone.Info
-        is BleState.Degraded -> StatusTone.Danger
-        else -> StatusTone.Neutral
+    val emptyWaveText = stringResource(R.string.ble_wave_no_sample)
+    val windowEmptyText = stringResource(R.string.ble_wave_no_data_window)
+    // 链路已断开且没有新样本时，不把旧曲线留在图上冒充实时。
+    val visiblePoints = if (
+        ui.isReady || ui.isWorking ||
+        (bus.lastSampleAt > 0L && now - bus.lastSampleAt <= FRESH_TICK_MS)
+    ) {
+        points
+    } else {
+        emptyList()
     }
-
-    // 空图提示：链路仍在（直连/连接中）等采样，否则说明采集已停。
-    val collecting = ui.isReady || ui.isWorking ||
-        RssiBus.lastConnState == "已直连" || RssiBus.lastConnState == "扫描中"
-    val emptyWaveText = stringResource(
-        if (collecting) R.string.ble_wave_waiting_sample else R.string.ble_wave_collect_stopped
-    )
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -179,27 +181,46 @@ fun BleLiveCard(
                 .padding(RoadbookTheme.Spacing.lg),
             verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)
         ) {
-            // 标题行：蓝牙信号波形 + BLE · MAC
+            // 标题行：标题 + 连接状态胶囊；MAC 作为副标题，可点更换。
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = stringResource(R.string.ble_wave_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = if (boundMac.isBlank()) {
-                        stringResource(R.string.ble_wave_no_device)
-                    } else {
-                        stringResource(R.string.ble_wave_device, boundMac)
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.link
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.ble_wave_title),
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clickable { showScanSheet = true }
+                    ) {
+                        Text(
+                            text = if (boundMac.isBlank()) {
+                                stringResource(R.string.ble_wave_no_device)
+                            } else {
+                                stringResource(R.string.ble_wave_device, boundMac)
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.link,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (boundMac.isNotBlank()) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.ble_wave_change_mac),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.link
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.md))
+                StatusPill(text = panel.connectionLabel, tone = panel.connectionTone)
             }
 
             // 波形图
             WaveChart(
-                points = points,
+                points = visiblePoints,
                 events = events,
                 enterDb = enterDb,
                 leaveDb = leaveDb,
@@ -207,6 +228,7 @@ fun BleLiveCard(
                 viewEndShiftMs = viewEndShiftMs,
                 now = now,
                 emptyText = emptyWaveText,
+                windowEmptyText = windowEmptyText,
                 onWindowChange = { windowMs = it },
                 onViewShiftChange = { viewEndShiftMs = it },
                 onEnterDrag = {
@@ -236,45 +258,63 @@ fun BleLiveCard(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(210.dp)
+                    .height(220.dp)
             )
 
-            // 图例行
+            // 图例：2×2，360dp 下不再把“离开阈值”挤成竖排。
             LegendRow()
 
-            // 手势提示
+            // 手势提示压成一行，不再和状态区抢注意力。
             Text(
                 text = stringResource(R.string.ble_wave_gesture_hint),
                 style = MaterialTheme.typography.bodySmall,
-                color = colors.textMuted
+                color = colors.textMuted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
 
-            // 三栏状态条
+            // 三格状态：每格都有标题，值只来自同一份快照。
             Surface(
                 shape = MaterialTheme.shapes.small,
                 color = colors.surfaceAlt
             ) {
-                Row(modifier = Modifier.fillMaxWidth().padding(vertical = RoadbookTheme.Spacing.md)) {
-                    StatusCell(
-                        label = statusText,
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = RoadbookTheme.Spacing.md),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    MetricCell(
+                        label = stringResource(R.string.ble_metric_signal),
+                        value = panel.signalText,
+                        highlight = true,
                         modifier = Modifier.weight(1f)
                     )
                     VerticalDivider()
-                    StatusCell(
-                        label = if (ui.rssi == Int.MIN_VALUE) "--" else "${ui.rssi}",
-                        isBlue = true,
+                    MetricCell(
+                        label = stringResource(R.string.ble_metric_presence),
+                        value = panel.presenceText,
                         modifier = Modifier.weight(1f)
                     )
                     VerticalDivider()
-                    StatusCell(
-                        label = judgment,
+                    MetricCell(
+                        label = stringResource(R.string.ble_metric_action),
+                        value = panel.actionText,
                         modifier = Modifier.weight(1f)
                     )
                 }
             }
 
-            // 按钮行：重新连接（主）/ 停止采集（次）
-            Row(horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)) {
+            if (panel.hintText.isNotBlank()) {
+                Text(
+                    text = panel.hintText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (panel.hintWarning) colors.warning else colors.textSecondary
+                )
+            }
+
+            // 第一排：连接主操作 + 扫描；两个按钮同高 56dp。
+            Row(horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)) {
                 PrimaryButton(
                     label = stringResource(
                         if (ui.isReady) R.string.ble_action_disconnect
@@ -286,10 +326,10 @@ fun BleLiveCard(
                     modifier = Modifier.weight(1f)
                 )
                 QuietButton(
-                    label = if (ui.isWorking) stringResource(R.string.ble_action_stop_scan)
-                    else stringResource(R.string.ble_action_scan),
+                    label = stringResource(R.string.ble_action_scan),
                     onClick = { showScanSheet = true },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    height = 56.dp
                 )
             }
 
@@ -298,21 +338,22 @@ fun BleLiveCard(
                     label = stringResource(R.string.ble_action_retry_auth),
                     danger = true,
                     onClick = { controller.retryAuth() },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    height = 56.dp
                 )
             }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
-            ) {
+            // 第二排：钥匙相关的次级操作；不再重复“绑定车机”。
+            Row(horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)) {
                 QuietButton(
                     label = stringResource(R.string.ble_action_import_key),
                     onClick = { showKeySheet = true },
                     modifier = Modifier.weight(1f)
                 )
                 QuietButton(
-                    label = stringResource(R.string.ble_mac_action),
-                    onClick = { showScanSheet = true },
+                    label = stringResource(R.string.ble_action_clear_key),
+                    enabled = ui.hasKey,
+                    onClick = { controller.clearKey() },
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -323,7 +364,7 @@ fun BleLiveCard(
                 } else {
                     stringResource(R.string.ble_key_none)
                 },
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodySmall,
                 color = if (ui.hasKey) colors.textSecondary else colors.warning
             )
 
@@ -344,10 +385,23 @@ fun BleLiveCard(
                 )
             }
 
-            Text(
-                text = stringResource(R.string.ble_log_title),
-                style = MaterialTheme.typography.titleMedium
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = stringResource(R.string.ble_log_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                if (ui.log.size > 3) {
+                    Text(
+                        text = stringResource(
+                            if (logExpanded) R.string.ble_log_collapse else R.string.ble_log_expand
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.link,
+                        modifier = Modifier.clickable { logExpanded = !logExpanded }
+                    )
+                }
+            }
             if (ui.log.isEmpty()) {
                 Text(
                     text = stringResource(R.string.ble_log_empty),
@@ -355,7 +409,7 @@ fun BleLiveCard(
                     color = colors.textMuted
                 )
             } else {
-                ui.log.take(5).forEach { entry ->
+                ui.log.take(if (logExpanded) 20 else 3).forEach { entry ->
                     Row(verticalAlignment = Alignment.Top) {
                         Text(
                             text = entry.at,
@@ -395,12 +449,174 @@ fun BleLiveCard(
     }
 }
 
-/** 图例行：采样点（淡蓝点）/ 判定曲线（蓝线）/ 进入阈值（绿线）/ 离开阈值（橙虚线）。 */
+/** 采样超过 3 秒没有新值，就不再展示旧 RSSI，避免“待连接 + -30”。 */
+private const val FRESH_SAMPLE_MS = 3_000L
+
+/** 守护 tick 超过 5 秒未更新，在场/动作结论视为过期。 */
+private const val FRESH_TICK_MS = 5_000L
+
+/** 波形卡一次派生的全部展示值。 */
+private data class PanelUi(
+    val connectionLabel: String,
+    val connectionTone: StatusTone,
+    val signalText: String,
+    val presenceText: String,
+    val actionText: String,
+    val hintText: String,
+    val hintWarning: Boolean,
+)
+
+/**
+ * 把连接态、RSSI 新鲜度、在场/决策合成一份展示模型。
+ *
+ * 三条硬规则：
+ * 1. 只有链路 Ready 且采样在 [FRESH_SAMPLE_MS] 内，才显示 dBm；
+ * 2. 只有守护 tick 在 [FRESH_TICK_MS] 内，才显示在场/动作；
+ * 3. 内部诊断原因只映射成人话，映射不到就不展示，绝不把 raw/judged 直接塞进 UI。
+ */
+private fun buildPanel(
+    ui: BleLiveUi,
+    bus: RssiBus.UiSnapshot,
+    now: Long,
+    context: Context,
+): PanelUi {
+    val ready = ui.connection is BleState.Ready
+    val connecting = ui.connection is BleState.Connecting ||
+        ui.connection is BleState.Authenticating ||
+        ui.connection is BleState.Scanning
+    val degraded = ui.connection is BleState.Degraded
+    val rssiValue = if (ui.rssi != Int.MIN_VALUE) ui.rssi else bus.lastRawDbm
+    val hasSample = ready && bus.lastSampleAt > 0L
+    val sampleFresh = hasSample &&
+        rssiValue != Int.MIN_VALUE &&
+        now - bus.lastSampleAt <= FRESH_SAMPLE_MS
+    val tickFresh = bus.lastTickAt > 0L && now - bus.lastTickAt <= FRESH_TICK_MS
+    val valuesFresh = sampleFresh && tickFresh
+
+    val connectionLabel: String
+    val connectionTone: StatusTone
+    when {
+        degraded -> {
+            connectionLabel = context.getString(R.string.ble_state_degraded)
+            connectionTone = StatusTone.Danger
+        }
+        ready && hasSample && !sampleFresh -> {
+            connectionLabel = context.getString(R.string.ble_state_stale)
+            connectionTone = StatusTone.Warning
+        }
+        ready -> {
+            connectionLabel = context.getString(R.string.ble_state_ready)
+            connectionTone = StatusTone.Success
+        }
+        connecting -> {
+            connectionLabel = context.getString(R.string.ble_state_connecting)
+            connectionTone = StatusTone.Info
+        }
+        else -> {
+            connectionLabel = context.getString(R.string.ble_state_idle)
+            connectionTone = StatusTone.Neutral
+        }
+    }
+
+    val signalText = if (sampleFresh) {
+        context.getString(R.string.ble_rssi_value, rssiValue)
+    } else {
+        context.getString(R.string.ble_value_none)
+    }
+    val presenceText = if (valuesFresh) {
+        zoneLabel(bus.lastZone, context)
+    } else {
+        context.getString(R.string.ble_value_none)
+    }
+    val blocked = valuesFresh && bus.lastBlockReason.isNotBlank()
+    val actionText = when {
+        !valuesFresh -> context.getString(R.string.ble_value_none)
+        blocked -> context.getString(R.string.ble_action_blocked)
+        else -> actionLabel(bus.lastDecision, context)
+    }
+
+    val hint = when {
+        degraded -> context.getString(R.string.ble_help_degraded)
+        ready && !hasSample -> context.getString(R.string.ble_wave_waiting_sample)
+        ready && hasSample && !sampleFresh -> context.getString(
+            R.string.ble_help_stale,
+            ((now - bus.lastSampleAt).coerceAtLeast(0L) / 1000L).toInt()
+        )
+        connecting -> context.getString(R.string.ble_help_connecting)
+        ready && sampleFresh && !tickFresh -> context.getString(R.string.ble_help_tick_stale)
+        !ready && bus.lastSampleAt > 0L -> context.getString(R.string.ble_help_collect_stopped)
+        !ready -> context.getString(R.string.ble_help_connect)
+        else -> ""
+    }
+    val reason = if (valuesFresh) humanReason(bus.lastJudgment, context) else ""
+    val paused = bus.lastDecision.equals("PAUSED", ignoreCase = true)
+    val hintText = when {
+        paused && reason.isNotBlank() -> reason
+        blocked && reason.isNotBlank() -> reason
+        blocked -> context.getString(R.string.ble_reason_blocked)
+        reason.isNotBlank() && presenceText == context.getString(R.string.ble_zone_unknown) -> reason
+        hint.isNotBlank() -> hint
+        else -> ""
+    }
+
+    return PanelUi(
+        connectionLabel = connectionLabel,
+        connectionTone = connectionTone,
+        signalText = signalText,
+        presenceText = presenceText,
+        actionText = actionText,
+        hintText = hintText,
+        hintWarning = degraded || (ready && hasSample && !sampleFresh) || blocked,
+    )
+}
+
+private fun zoneLabel(zone: String, context: Context): String = when (zone.uppercase(Locale.ROOT)) {
+    "IN_CAR" -> context.getString(R.string.ble_zone_in_car)
+    "LEAVING" -> context.getString(R.string.ble_zone_leaving)
+    "OUTSIDE" -> context.getString(R.string.ble_zone_outside)
+    "UNKNOWN" -> context.getString(R.string.ble_zone_unknown)
+    else -> context.getString(R.string.ble_value_none)
+}
+
+private fun actionLabel(decision: String, context: Context): String = when (decision.uppercase(Locale.ROOT)) {
+    "UNLOCK" -> context.getString(R.string.ble_action_unlocked)
+    "LOCK" -> context.getString(R.string.ble_action_locked)
+    "CLOUD_LOCK" -> context.getString(R.string.ble_action_cloud_lock)
+    "LOCK_RECHECK" -> context.getString(R.string.ble_action_recheck)
+    "LOCK_CLOSE_WINDOWS" -> context.getString(R.string.ble_action_close_windows)
+    "LOCK_FLAMEOUT" -> context.getString(R.string.ble_action_flameout)
+    "PAUSED" -> context.getString(R.string.ble_action_paused)
+    else -> context.getString(R.string.ble_value_none)
+}
+
+/** 只把已知的内部原因翻成人话；未知原因返回空串，交给通用提示。 */
+private fun humanReason(reason: String, context: Context): String {
+    val raw = reason.trim()
+    return when {
+        raw.contains("judged未知") -> context.getString(R.string.ble_reason_unknown)
+        raw.contains("尖峰门") -> context.getString(R.string.ble_reason_spike)
+        raw.contains("运动门拦截") -> context.getString(R.string.ble_reason_motion_block)
+        raw.contains("融合") || raw.contains("证据") -> context.getString(R.string.ble_reason_insufficient)
+        raw.contains("充电") -> context.getString(R.string.ble_reason_charging)
+        raw.contains("洗车") -> context.getString(R.string.ble_reason_wash)
+        raw.contains("临时暂停") -> context.getString(R.string.ble_reason_temp_pause)
+        raw.contains("暂停") -> context.getString(R.string.ble_reason_paused)
+        else -> ""
+    }
+}
+
+/** 图例行：2×2 排布，避免 360dp 下最后一项被挤成竖排。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LegendRow() {
     val colors = RoadbookTheme.colors
-    Row(horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.lg)) {
-        LegendItem(color = colors.chart2.copy(alpha = 0.45f), label = stringResource(R.string.ble_legend_sample), dashed = false, dot = true)
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        maxItemsInEachRow = 2,
+        horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.xl),
+        verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
+    ) {
+        LegendItem(color = colors.chart2.copy(alpha = 0.55f), label = stringResource(R.string.ble_legend_sample), dashed = false, dot = true)
         LegendItem(color = colors.accent, label = stringResource(R.string.ble_legend_judged), dashed = false)
         LegendItem(color = colors.success, label = stringResource(R.string.ble_legend_enter), dashed = false)
         LegendItem(color = colors.funcTrunk, label = stringResource(R.string.ble_legend_leave), dashed = true)
@@ -409,50 +625,75 @@ private fun LegendRow() {
 
 @Composable
 private fun LegendItem(color: Color, label: String, dashed: Boolean, dot: Boolean = false) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Canvas(modifier = Modifier.size(width = 16.dp, height = 4.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Canvas(modifier = Modifier.size(width = 20.dp, height = 8.dp)) {
             if (dot) {
-                drawCircle(color = color, radius = size.minDimension / 2, center = Offset(size.width / 2, size.height / 2))
+                drawCircle(color = color, radius = 3.dp.toPx(), center = Offset(size.width / 2, size.height / 2))
             } else {
                 drawLine(
                     color = color,
                     start = Offset(0f, size.height / 2),
                     end = Offset(size.width, size.height / 2),
-                    strokeWidth = 3f,
-                    pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(6f, 4f)) else null,
+                    strokeWidth = 2.dp.toPx(),
+                    pathEffect = if (dashed) {
+                        PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))
+                    } else {
+                        null
+                    },
                 )
             }
         }
-        Text(text = label, style = MaterialTheme.typography.labelSmall, color = RoadbookTheme.colors.textSecondary)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = RoadbookTheme.colors.textSecondary,
+            maxLines = 1
+        )
     }
 }
 
-/** 三栏状态条的一栏：大字 + 居中。 */
+/** 三格状态条的一格：小标题 + 粗体值。 */
 @Composable
-private fun StatusCell(label: String, modifier: Modifier = Modifier, isBlue: Boolean = false) {
+private fun MetricCell(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    highlight: Boolean = false,
+) {
     val colors = RoadbookTheme.colors
-    Text(
-        text = label,
-        style = MaterialTheme.typography.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
-        color = if (isBlue) colors.link else colors.text,
-        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = modifier
-    )
+    Column(
+        modifier = modifier.padding(horizontal = RoadbookTheme.Spacing.xs),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.textMuted,
+            maxLines = 1
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = if (highlight) colors.link else colors.text,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
 }
 
 @Composable
 private fun VerticalDivider() {
     val colors = RoadbookTheme.colors
-    Box(
-        modifier = Modifier
-            .width(1.dp)
-            .height(28.dp)
-            .padding(vertical = 2.dp)
-    ) {
+    Box(modifier = Modifier.width(1.dp).height(40.dp)) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            drawLine(color = colors.line, start = Offset(0f, 0f), end = Offset(0f, size.height), strokeWidth = 1f)
+            drawLine(
+                color = colors.line,
+                start = Offset(0f, 0f),
+                end = Offset(0f, size.height),
+                strokeWidth = 1.dp.toPx()
+            )
         }
     }
 }
@@ -472,6 +713,7 @@ private fun WaveChart(
     viewEndShiftMs: Long,
     now: Long,
     emptyText: String,
+    windowEmptyText: String,
     onWindowChange: (Long) -> Unit,
     onViewShiftChange: (Long) -> Unit,
     onEnterDrag: (Int) -> Unit,
@@ -482,7 +724,13 @@ private fun WaveChart(
 ) {
     val colors = RoadbookTheme.colors
     val textMeasurer = rememberTextMeasurer()
-    val axisStyle = TextStyle(fontSize = 9.sp, color = colors.textMuted)
+    // 11sp + 70% 正文色：比原 9sp/textMuted 更易读，浅色下对比度也够。
+    val axisStyle = TextStyle(
+        fontSize = 11.sp,
+        color = colors.text.copy(alpha = 0.70f),
+        fontWeight = FontWeight.Medium,
+        fontFeatureSettings = "tnum",
+    )
     val timeFormatter = remember { SimpleDateFormat("HH:mm:ss", Locale.CHINA) }
 
     // 手势状态：长按拖动目标（进入/离开阈值线）。
@@ -502,7 +750,7 @@ private fun WaveChart(
     val viewEnd = if (viewEndShiftMs == 0L) maxOf(anchorTs, now) else anchorTs - viewEndShiftMs
     val viewStart = viewEnd - windowMs
 
-    // 阈值线 y 位置的命中判定需要图表几何；用 Box 包一层记下绘制区域。
+    // 阈值线 y 位置的命中判定需要图表几何；在绘制时写回。
     var chartTopPx by remember { mutableStateOf(0f) }
     var chartBottomPx by remember { mutableStateOf(0f) }
     val minRssi = -100f
@@ -511,11 +759,9 @@ private fun WaveChart(
     Canvas(
         modifier = modifier
             .pointerInput(Unit) {
-                // 双击还原
                 detectTapGestures(onDoubleTap = { onReset() })
             }
             .pointerInput(Unit) {
-                // 双指缩放窗口（15s ~ 10min）
                 detectTransformGestures { _, _, zoom, _ ->
                     if (zoom != 1f) {
                         val newWindow = (windowMsLatest / zoom).toLong()
@@ -525,7 +771,6 @@ private fun WaveChart(
                 }
             }
             .pointerInput(Unit) {
-                // 长按拖动：先判定目标（阈值线 / 平移），再拖
                 detectDragGesturesAfterLongPress(
                     onDragStart = { offset ->
                         val span = (chartBottomPx - chartTopPx).coerceAtLeast(1f)
@@ -559,10 +804,10 @@ private fun WaveChart(
                 )
             }
     ) {
-        val chartTop = 16.dp.toPx()
-        val chartBottom = size.height - 18.dp.toPx()
-        val chartLeft = 30.dp.toPx()
-        val chartRight = size.width
+        val chartTop = 20.dp.toPx()
+        val chartBottom = size.height - 30.dp.toPx()
+        val chartLeft = 42.dp.toPx()
+        val chartRight = size.width - 12.dp.toPx()
         val chartWidth = chartRight - chartLeft
         val chartHeight = chartBottom - chartTop
         chartTopPx = chartTop
@@ -575,40 +820,52 @@ private fun WaveChart(
             chartLeft + ((at - viewStart).toFloat() / windowMs).coerceIn(0f, 1f) * chartWidth
 
         val inView = points.filter { it.ts in viewStart..viewEnd }
+        val gridW = 1.dp.toPx()
 
-        // 网格与纵轴标签：-100/-80/-60/-40
+        // 横向网格 + 纵轴标签：-100/-80/-60/-40
         listOf(-100, -80, -60, -40).forEach { level ->
             val y = rssiToY(level.toFloat())
-            drawLine(color = colors.line, start = Offset(chartLeft, y), end = Offset(chartRight, y), strokeWidth = 1f)
-            drawText(textMeasurer = textMeasurer, text = level.toString(), style = axisStyle, topLeft = Offset(0f, y - 8f))
+            drawLine(
+                color = colors.line,
+                start = Offset(chartLeft, y),
+                end = Offset(chartRight, y),
+                strokeWidth = gridW
+            )
+            val layout = textMeasurer.measure(level.toString(), axisStyle)
+            drawText(
+                layout,
+                topLeft = Offset(
+                    0f,
+                    (y - layout.size.height / 2f).coerceIn(0f, chartBottom - layout.size.height)
+                )
+            )
         }
-        // 横向网格（时间 4 等分）
+        // 纵向网格（时间 4 等分）
         repeat(4) { i ->
             val x = chartLeft + chartWidth * (i + 1) / 5
-            drawLine(color = colors.line.copy(alpha = 0.4f), start = Offset(x, chartTop), end = Offset(x, chartBottom), strokeWidth = 1f)
+            drawLine(
+                color = colors.line.copy(alpha = 0.45f),
+                start = Offset(x, chartTop),
+                end = Offset(x, chartBottom),
+                strokeWidth = gridW
+            )
         }
 
-        // 进入阈值：绿实线
-        drawLine(
-            color = colors.success,
-            start = Offset(chartLeft, rssiToY(enterDb.toFloat())),
-            end = Offset(chartRight, rssiToY(enterDb.toFloat())),
-            strokeWidth = 2f,
-        )
-        // 离开阈值：橙虚线
-        drawLine(
-            color = colors.funcTrunk,
-            start = Offset(chartLeft, rssiToY(leaveDb.toFloat())),
-            end = Offset(chartRight, rssiToY(leaveDb.toFloat())),
-            strokeWidth = 2f,
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 6f)),
-        )
+        // 阈值位置先算好，稍后画在数据线之上，避免被判定曲线盖住。
+        val enterY = rssiToY(enterDb.toFloat())
+        val leaveY = rssiToY(leaveDb.toFloat())
+        val thresholdW = 2.dp.toPx()
 
-        // 空态：窗口内没有采样时在图中央给出提示（等待采样 / 采集已停止）。
-        if (inView.isEmpty()) {
+        // 空态分三种：完全没有采样 / 当前历史窗口没有采样 / 有采样不提示。
+        val placeholder = when {
+            points.isEmpty() -> emptyText
+            inView.isEmpty() -> windowEmptyText
+            else -> null
+        }
+        if (placeholder != null) {
             val layout = textMeasurer.measure(
-                AnnotatedString(emptyText),
-                style = axisStyle.copy(fontSize = 11.sp),
+                AnnotatedString(placeholder),
+                style = axisStyle.copy(fontSize = 12.sp, color = colors.textSecondary),
             )
             drawText(
                 layout,
@@ -619,7 +876,7 @@ private fun WaveChart(
             )
         }
 
-        // 事件竖线
+        // 事件竖线：1dp，低于数据线，不抢主曲线。
         events.filter { it.first in viewStart..viewEnd }.forEach { (ts, type) ->
             val x = timeToX(ts)
             val lineColor = when (type) {
@@ -628,10 +885,15 @@ private fun WaveChart(
                 RssiBus.EVENT_APPROACH -> colors.accent
                 else -> colors.textMuted.copy(alpha = 0.5f)
             }
-            drawLine(color = lineColor, start = Offset(x, chartTop), end = Offset(x, chartBottom), strokeWidth = 1.5f)
+            drawLine(
+                color = lineColor,
+                start = Offset(x, chartTop),
+                end = Offset(x, chartBottom),
+                strokeWidth = 1.dp.toPx()
+            )
         }
 
-        // 双线：原始（淡蓝）+ 判定（蓝）
+        // 双线：原始（灰蓝）+ 判定（品牌色）；先画原始，判定压在上面。
         if (inView.size >= 2) {
             fun drawSeries(selector: (RssiBus.Pt) -> Int, color: Color, width: Float) {
                 val path = Path()
@@ -639,26 +901,80 @@ private fun WaveChart(
                 inView.forEach { pt ->
                     val x = timeToX(pt.ts)
                     val y = rssiToY(selector(pt).toFloat())
-                    if (!started) { path.moveTo(x, y); started = true } else path.lineTo(x, y)
+                    if (!started) {
+                        path.moveTo(x, y)
+                        started = true
+                    } else {
+                        path.lineTo(x, y)
+                    }
                 }
                 drawPath(path, color = color, style = Stroke(width))
             }
-            drawSeries({ it.raw }, colors.chart2.copy(alpha = 0.4f), 2f)
-            drawSeries({ it.judged }, colors.accent, 2.5f)
-        }
-        // 最新采样点（窗口内只有一个点时也能看到）
-        inView.lastOrNull()?.let { last ->
-            drawCircle(color = colors.accent, radius = 3.dp.toPx(), center = Offset(timeToX(last.ts), rssiToY(last.judged.toFloat())))
+            drawSeries({ it.raw }, colors.chart2.copy(alpha = 0.60f), 2.dp.toPx())
+            drawSeries({ it.judged }, colors.accent, 3.dp.toPx())
         }
 
-        // 时间刻度：窗口起点/中点/终点
-        listOf(viewStart, viewStart + windowMs / 2, viewEnd).forEach { ts ->
-            drawText(textMeasurer = textMeasurer, text = timeFormatter.format(Date(ts)), style = axisStyle,
-                topLeft = Offset(
-                    (timeToX(ts) - 24f).coerceIn(chartLeft, chartRight - 48f),
-                    chartBottom + 4f
-                )
+        // 阈值画在数据线之上：进入绿实线 / 离开橙虚线，始终可见。
+        drawLine(
+            color = colors.success,
+            start = Offset(chartLeft, enterY),
+            end = Offset(chartRight, enterY),
+            strokeWidth = thresholdW
+        )
+        drawLine(
+            color = colors.funcTrunk,
+            start = Offset(chartLeft, leaveY),
+            end = Offset(chartRight, leaveY),
+            strokeWidth = thresholdW,
+            pathEffect = PathEffect.dashPathEffect(
+                floatArrayOf(5.dp.toPx(), 4.dp.toPx())
             )
+        )
+
+        // 最新采样点：白底光圈 + 品牌色圆点，单点窗口也能看见。
+        inView.lastOrNull()?.let { last ->
+            val center = Offset(timeToX(last.ts), rssiToY(last.judged.toFloat()))
+            drawCircle(color = colors.surface, radius = 5.dp.toPx(), center = center)
+            drawCircle(color = colors.accent, radius = 3.dp.toPx(), center = center)
+        }
+
+        // 阈值端点标签：进入在上、离开在下，两个阈值接近时也不会叠在一起。
+        fun drawThresholdTag(y: Float, text: String, color: Color, above: Boolean) {
+            val layout = textMeasurer.measure(
+                AnnotatedString(text),
+                style = axisStyle.copy(fontSize = 10.sp, color = color, fontWeight = FontWeight.SemiBold)
+            )
+            val padH = 4.dp.toPx()
+            val padV = 2.dp.toPx()
+            val w = layout.size.width + padH * 2
+            val h = layout.size.height + padV * 2
+            val left = chartRight - w - 2.dp.toPx()
+            val top = if (above) {
+                (y - h - 2.dp.toPx()).coerceIn(chartTop, chartBottom - h)
+            } else {
+                (y + 2.dp.toPx()).coerceIn(chartTop, chartBottom - h)
+            }
+            drawRoundRect(
+                color = colors.surface.copy(alpha = 0.94f),
+                topLeft = Offset(left, top),
+                size = Size(w, h),
+                cornerRadius = CornerRadius(4.dp.toPx())
+            )
+            drawText(layout, topLeft = Offset(left + padH, top + padV))
+        }
+        drawThresholdTag(enterY, enterDb.toString(), colors.success, above = true)
+        drawThresholdTag(leaveY, leaveDb.toString(), colors.funcTrunk, above = false)
+
+        // 时间刻度：起点左对齐、终点右对齐，标签宽度实测后钳制，不再被裁。
+        val times = listOf(viewStart, viewStart + windowMs / 2, viewEnd)
+        times.forEachIndexed { index, ts ->
+            val layout = textMeasurer.measure(timeFormatter.format(Date(ts)), axisStyle)
+            val x = when (index) {
+                0 -> chartLeft
+                2 -> chartRight - layout.size.width
+                else -> timeToX(ts) - layout.size.width / 2f
+            }.coerceIn(chartLeft, chartRight - layout.size.width)
+            drawText(layout, topLeft = Offset(x, chartBottom + 6.dp.toPx()))
         }
     }
 }

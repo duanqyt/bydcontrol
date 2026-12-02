@@ -105,9 +105,10 @@ class LockReviewTest {
             actionAt = now - 1_000,
             now = now,
         )
-        // 车况明确显示未锁车：不宣称成功
+        // 车况明确显示未锁车：不宣称成功，且必须给出明确的失败文案。
         assertFalse(r.confirmed)
-        assertEquals(LockReview.LABEL_LOCK_UNCONFIRMED, r.label)
+        assertTrue(r.contradicted)
+        assertEquals(LockReview.LABEL_LOCK_CONTRADICTED, r.label)
     }
 
     @Test

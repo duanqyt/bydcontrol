@@ -110,7 +110,7 @@
     <string name="home_notice_ac_off">空调已关（仅关空调，非下电）</string>
     <string name="home_notice_start_confirmed">已启动</string>
     <string name="home_notice_stop_dispatched">熄火指令已下发（云端未验证）</string>
-    <string name="home_notice_windows_closed">车窗已关</string>
+    <string name="home_notice_windows_closed">关窗指令已发送</string>
 
     <string name="home_confirm_start_title">启动车辆？</string>
     <string name="home_confirm_start_body">会真实下发启动指令。请确认车辆处于 P 挡、周围安全。</string>
@@ -160,4 +160,43 @@
     <string name="home_total_mileage">总里程</string>
     <string name="home_inside_temperature">车内温度</string>
     <string name="home_outside_temperature">车外温度</string>
+
+    <!-- 首屏信息层级：身份区 / 刷新 / 同步时间 -->
+    <string name="home_refresh">刷新</string>
+    <string name="home_refreshing">刷新中</string>
+    <string name="home_sync_at">同步于 %1$s</string>
+    <string name="home_sync_never">尚未同步</string>
+    <string name="home_refresh_failed">车况刷新失败，显示上次同步</string>
+    <string name="home_channel_idle">未连接</string>
+    <string name="home_source_local">本地</string>
+
+    <!-- 安全卡风险行 -->
+    <string name="home_risk_action_windows">关车窗</string>
+    <string name="home_risk_action_trunk">关尾门</string>
+
+    <!-- 行驶数据 -->
+    <string name="home_drive_parked">驻车</string>
+    <string name="home_drive_driving">行驶</string>
+    <string name="home_drive_cabin">座舱温度</string>
+    <string name="home_drive_outside">车外温度</string>
+    <string name="home_unreported">未上报</string>
+
+    <!-- 主操作下方动作状态 -->
+    <string name="home_action_status_busy">下发中</string>
+    <string name="home_action_status_reviewing">已发送，等待车况确认</string>
+    <string name="home_action_status_synced">已同步</string>
+
+    <!-- 能量条 -->
+    <string name="home_energy_title">能量</string>
+
+    <!-- 自动化只读条 -->
+    <string name="home_automation_title">自动化</string>
+    <string name="home_automation_summary">走近解锁 %1$s · 离开锁车 %2$s</string>
+    <string name="home_automation_on">开</string>
+    <string name="home_automation_off">关</string>
+    <string name="home_automation_paused">已暂停</string>
+    <string name="home_automation_off_all">自动化未开启</string>
+
+    <!-- 启动/熄火合并按钮 -->
+    <string name="home_action_start_stop">启动/熄火</string>
 </resources>

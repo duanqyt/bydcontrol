@@ -9,6 +9,7 @@ import com.dphonor.roadbook.core.model.VehicleSnapshot
 import com.dphonor.roadbook.core.runtime.ActionFeedback
 import com.dphonor.roadbook.core.runtime.ControlVerifier
 import com.dphonor.roadbook.core.runtime.GuardActionGate
+import com.dphonor.roadbook.core.runtime.IgnitionGate
 import com.dphonor.roadbook.core.runtime.presence.SceneGuard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +26,10 @@ import kotlinx.coroutines.launch
  *  2) 放行后经 [Sender] 发帧（BLE 直连或云端兜底）；
  *  3) [ControlVerifier] 按车况复核动作结果；
  *  4) [ActionFeedback] 记录动作与拦截原因，供用户回查/诊断。
+ *
+ * 伴随链（锁车+关窗 / 锁车+熄火）是串行安全链：先发 LOCK 并用动作后的新鲜车况确认
+ * 锁车成功，才继续关窗/熄火；锁车未确认或车况矛盾时立即停止，绝不把伴随动作和
+ * 锁车“互相替换”。每条链只写一条链级 ActionFeedback。
  *
  * 安全铁律 1：所有自动化默认 OFF——执行器只在开关开启、且判定循环输出对应决策时被调用；
  * 开关关闭时 [GuardEngine] 不会产出非 NONE/PAUSED 决策，执行器自然空转。
@@ -56,6 +61,28 @@ class GuardActionExecutor(
         suspend fun sendCloud(action: ActionId): CommandResult
     }
 
+    /** 单步复核结果（链级汇总用）。 */
+    private enum class StepStatus { CONFIRMED, PENDING, FAILED }
+
+    private data class Step(val status: StepStatus, val detail: String) {
+        val confirmed: Boolean get() = status == StepStatus.CONFIRMED
+
+        fun label(): String = when (status) {
+            StepStatus.CONFIRMED -> "已确认：$detail"
+            StepStatus.PENDING -> "待确认：$detail"
+            StepStatus.FAILED -> "失败：$detail"
+        }
+    }
+
+    /** 一次「发送 + 动作后新鲜车况复核」的完整证据。 */
+    private data class VerifiedStep(
+        val result: CommandResult,
+        /** 动作后采到的车况；发送失败或无新鲜车况时为 null。 */
+        val snapshot: VehicleSnapshot?,
+        val verify: ControlVerifier.Result,
+        val step: Step,
+    )
+
     /**
      * 执行一条自动化链。
      *
@@ -67,6 +94,7 @@ class GuardActionExecutor(
      * @param tempPaused 是否临时暂停
      * @param tempPark 是否临时下车
      * @param cloudFallback 是否云端兜底链
+     * @param outsidePresence 是否已确认车外/离开中（熄火等价证明；不得硬编码 true）
      */
     fun execute(
         chain: GuardActionGate.Chain,
@@ -77,6 +105,7 @@ class GuardActionExecutor(
         tempPaused: Boolean,
         tempPark: Boolean,
         cloudFallback: Boolean,
+        outsidePresence: Boolean = false,
     ) {
         // 1) 完整拦截链。
         val verdict = GuardActionGate.check(
@@ -89,6 +118,7 @@ class GuardActionExecutor(
             tempPark = tempPark,
             cloudFallback = cloudFallback,
             lastRssi = lastRssi,
+            outsidePresence = outsidePresence,
         )
         if (!verdict.allow) {
             // 拦截链未放行：记录一条失败动作，拦截原因写入 note/detail。
@@ -104,52 +134,204 @@ class GuardActionExecutor(
             return
         }
 
-        // 2) 发帧（云端兜底走云通道，其余走 BLE 直连）。
+        // 2) 放行后按链执行（每条链只 begin/finish 一次，中间步骤不单独记反馈）。
         scope.launch {
-            val result = if (cloudFallback) {
-                sender.sendCloud(actionOf(chain))
-            } else {
-                sender.sendBle(actionOf(chain))
-            }
-            // 3) ControlVerifier 按「动作后新鲜车况」复核（旧快照不能证明动作结果）。
-            val action = actionOf(chain)
-            val sentAt = System.currentTimeMillis()
-            val verifySnapshot = awaitFreshSnapshot(sentAt)
-            val verify = if (verifySnapshot == null) {
-                ControlVerifier.Result(
-                    ControlVerifier.Verdict.UNCONFIRMED,
-                    "无可用车况，待确认",
-                )
-            } else {
-                ControlVerifier.verify(controlAction(action), verifySnapshot, System.currentTimeMillis())
-            }
-            // 4) ActionFeedback 记录动作、回执与复核结果。
-            val ok = result is CommandResult.Confirmed
-            feedback.begin(
+            val id = feedback.begin(
                 action = actionLabel(chain),
                 trigger = if (cloudFallback) ActionFeedback.TRIGGER_CONN_LOST else triggerOf(chain),
                 note = verdict.message.ifEmpty { "已派发" },
                 rssi = lastRssi,
                 judged = lastRssi,
-            ).also { id ->
-                feedback.finish(
-                    id = id,
-                    ok = ok && verify.confirmed,
-                    detail = resultLabel(result) + " 复核：${verify.detail}",
-                    verifiedLock = action == ActionId.LOCK && verify.confirmed,
-                    verifiedPowerOff = action == ActionId.ENGINE_STOP && verify.confirmed,
-                )
+            )
+            when (chain) {
+                GuardActionGate.Chain.LOCK_CLOSE_WINDOWS -> executeLockThenCloseWindows(id)
+                GuardActionGate.Chain.LOCK_FLAMEOUT -> executeLockThenFlameout(id, outsidePresence)
+                else -> executeSingle(id, chain, cloudFallback)
             }
         }
     }
 
+    /** 其它链：保持单动作（发帧 → 复核 → 记录）。 */
+    private suspend fun executeSingle(
+        id: String,
+        chain: GuardActionGate.Chain,
+        cloudFallback: Boolean,
+    ) {
+        val action = actionOf(chain)
+        val verified = sendAndVerify(action, cloudFallback)
+        feedback.finish(
+            id = id,
+            ok = verified.step.confirmed,
+            detail = verified.step.label(),
+            verifiedLock = action == ActionId.LOCK && verified.step.confirmed,
+            verifiedPowerOff = action == ActionId.ENGINE_STOP && verified.step.confirmed,
+        )
+    }
+
     /**
-     * 等一份「动作之后」的车况：发帧时刻之后采到的快照才算证据。
+     * 锁车 + 关窗串行链：
+     * LOCK → 等动作后新鲜车况复核锁车 → 未确认/矛盾立即停 → WINDOWS_CLOSE → 复核全关。
+     */
+    private suspend fun executeLockThenCloseWindows(id: String) {
+        val lock = sendAndVerify(ActionId.LOCK, cloudFallback = false)
+        if (!lock.step.confirmed) {
+            feedback.finish(
+                id = id,
+                ok = false,
+                detail = Step(
+                    lock.step.status,
+                    "锁车未确认，已停止关窗：${lock.step.detail}",
+                ).label(),
+                verifiedLock = false,
+            )
+            return
+        }
+
+        val windows = sendAndVerify(ActionId.WINDOWS_CLOSE, cloudFallback = false)
+        val ok = windows.step.confirmed
+        feedback.finish(
+            id = id,
+            ok = ok,
+            detail = when (windows.step.status) {
+                StepStatus.CONFIRMED ->
+                    "已确认：锁车已确认，关窗已确认（${windows.step.detail}）"
+                StepStatus.PENDING ->
+                    "待确认：锁车已确认，关窗待确认（${windows.step.detail}）"
+                StepStatus.FAILED ->
+                    "失败：锁车已确认，关窗未成功（${windows.step.detail}）"
+            },
+            verifiedLock = true,
+            verifiedPowerOff = false,
+        )
+    }
+
+    /**
+     * 锁车 + 熄火串行链：
+     * LOCK → 复核锁车 → 未确认立即停 → 动作后新鲜车况 + lockConfirmed=true + outsidePresence
+     * 重新过 IgnitionGate → 不放行停 → ENGINE_STOP → 复核已下电。
+     */
+    private suspend fun executeLockThenFlameout(id: String, outsidePresence: Boolean) {
+        val lock = sendAndVerify(ActionId.LOCK, cloudFallback = false)
+        if (!lock.step.confirmed) {
+            feedback.finish(
+                id = id,
+                ok = false,
+                detail = Step(
+                    lock.step.status,
+                    "锁车未确认，已停止熄火：${lock.step.detail}",
+                ).label(),
+                verifiedLock = false,
+            )
+            return
+        }
+
+        // 熄火前置必须在“锁车后的新鲜车况”上重新判定：锁车成功不等于可以熄火。
+        val lockSnapshot = lock.snapshot
+        if (lockSnapshot == null) {
+            feedback.finish(
+                id = id,
+                ok = false,
+                detail = "失败：锁车已确认，但无动作后车况，已停止熄火",
+                verifiedLock = true,
+            )
+            return
+        }
+        val ignition = IgnitionGate.evaluate(
+            snapshot = lockSnapshot,
+            lockConfirmed = true,
+            now = System.currentTimeMillis(),
+            outsidePresence = outsidePresence,
+        )
+        if (ignition.skip) {
+            // 车况已经证明下电/熄火：不重复发 0x09，但这是已确认的成功结果。
+            feedback.finish(
+                id = id,
+                ok = true,
+                detail = "已确认：锁车已确认；${ignition.reason}",
+                verifiedLock = true,
+                verifiedPowerOff = true,
+            )
+            return
+        }
+        if (!ignition.allowSend) {
+            feedback.finish(
+                id = id,
+                ok = false,
+                detail = "拦截：锁车已确认，熄火前置未通过：${ignition.reason}",
+                verifiedLock = true,
+            )
+            return
+        }
+
+        val powerOff = sendAndVerify(ActionId.ENGINE_STOP, cloudFallback = false)
+        val ok = powerOff.step.confirmed
+        feedback.finish(
+            id = id,
+            ok = ok,
+            detail = when (powerOff.step.status) {
+                StepStatus.CONFIRMED ->
+                    "已确认：锁车已确认，熄火已确认（${powerOff.step.detail}）"
+                StepStatus.PENDING ->
+                    "待确认：锁车已确认，熄火待确认（${powerOff.step.detail}）"
+                StepStatus.FAILED ->
+                    "失败：锁车已确认，熄火未成功（${powerOff.step.detail}）"
+            },
+            verifiedLock = true,
+            verifiedPowerOff = ok,
+        )
+    }
+
+    /** 发送一个动作，并只用车况复核该动作的结果。 */
+    private suspend fun sendAndVerify(action: ActionId, cloudFallback: Boolean): VerifiedStep {
+        val result = if (cloudFallback) sender.sendCloud(action) else sender.sendBle(action)
+        val sentAt = System.currentTimeMillis()
+        if (result is CommandResult.Failed) {
+            return VerifiedStep(
+                result = result,
+                snapshot = null,
+                verify = ControlVerifier.Result(ControlVerifier.Verdict.UNCONFIRMED, "发送失败"),
+                step = Step(StepStatus.FAILED, result.error.userMessage),
+            )
+        }
+        val verifySnapshot = awaitFreshSnapshot(sentAt)
+        val verify = if (verifySnapshot == null) {
+            ControlVerifier.Result(
+                ControlVerifier.Verdict.UNCONFIRMED,
+                "无动作后新鲜车况，待确认",
+            )
+        } else {
+            ControlVerifier.verify(controlAction(action), verifySnapshot, System.currentTimeMillis())
+        }
+        val status = when {
+            verify.confirmed -> StepStatus.CONFIRMED
+            verify.contradicted -> StepStatus.FAILED
+            else -> StepStatus.PENDING
+        }
+        val detail = when (status) {
+            // BLE 只回 Sent 但车况复核通过，同样算成功；回执本身不作为唯一证据。
+            StepStatus.CONFIRMED ->
+                if (result is CommandResult.Sent) {
+                    "${verify.detail}（已发出，复核通过）"
+                } else {
+                    verify.detail
+                }
+            else -> verify.detail
+        }
+        return VerifiedStep(
+            result = result,
+            snapshot = verifySnapshot,
+            verify = verify,
+            step = Step(status, detail),
+        )
+    }
+
+    /**
+     * 等一份「动作之后」的车况：sampleAt/observedAt 晚于发帧时刻才算证据。
      * 期间主动触发车况刷新（默认 3s 一次），超时返回 null，调用方只记待确认。
      */
     private suspend fun awaitFreshSnapshot(sentAt: Long): VehicleSnapshot? {
         val initial = snapshotProvider() ?: return null
-        if (initial.observedAt > sentAt) return initial
+        if (isAfterSend(initial, sentAt)) return initial
         val deadline = sentAt + verifyTimeoutMs
         var lastRefresh = 0L
         while (System.currentTimeMillis() < deadline) {
@@ -160,10 +342,14 @@ class GuardActionExecutor(
             }
             delay(verifyPollMs)
             val snap = snapshotProvider() ?: continue
-            if (snap.observedAt > sentAt) return snap
+            if (isAfterSend(snap, sentAt)) return snap
         }
         return null
     }
+
+    /** 动作后新鲜度：车端样本时间或本机观测时间任一晚于发帧时刻即算新样本。 */
+    private fun isAfterSend(snapshot: VehicleSnapshot, sentAt: Long): Boolean =
+        snapshot.observedAt > sentAt || snapshot.sampleAt > sentAt
 
     /** 把 ActionId 映射到 ControlVerifier 的动作枚举。 */
     private fun controlAction(action: ActionId) = when (action) {
@@ -195,12 +381,6 @@ class GuardActionExecutor(
         GuardActionGate.Chain.LOCK_CLOSE_WINDOWS -> ActionFeedback.TRIGGER_AUTO_LEAVE
         GuardActionGate.Chain.LOCK_FLAMEOUT -> ActionFeedback.TRIGGER_AUTO_LEAVE
         GuardActionGate.Chain.CLOUD_FALLBACK_LOCK -> ActionFeedback.TRIGGER_CONN_LOST
-    }
-
-    private fun resultLabel(result: CommandResult): String = when (result) {
-        is CommandResult.Confirmed -> "已确认（${result.latencyMs}ms）"
-        is CommandResult.Sent -> "已发出，等待回执"
-        is CommandResult.Failed -> "失败：${result.error.userMessage}"
     }
 
     /** 供注入用的 BLE 请求构造（保留与 BleLiveController 一致的口径）。 */

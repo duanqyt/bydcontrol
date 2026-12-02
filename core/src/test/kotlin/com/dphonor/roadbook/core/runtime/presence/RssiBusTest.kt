@@ -99,4 +99,64 @@ class RssiBusTest {
         assertEquals("门边", RssiBus.lastJudgment)
         assertFalse(RssiBus.lastJudgment == "--")
     }
+
+    @Test
+    fun pushTracksLastSampleAt() {
+        RssiBus.push(1_234L, -61, -63)
+        assertEquals(1_234L, RssiBus.lastSampleAt)
+        assertEquals(1_234L, RssiBus.uiSnapshot().lastSampleAt)
+    }
+
+    @Test
+    fun setPresenceTracksZoneDecisionAndTick() {
+        RssiBus.setPresence(zone = "OUTSIDE", decision = "LOCK", blockReason = "", now = 9_000L)
+        val snapshot = RssiBus.uiSnapshot()
+        assertEquals("OUTSIDE", snapshot.lastZone)
+        assertEquals("LOCK", snapshot.lastDecision)
+        assertEquals("", snapshot.lastBlockReason)
+        assertEquals(9_000L, snapshot.lastTickAt)
+    }
+
+    @Test
+    fun setPresenceTracksBlockReason() {
+        RssiBus.setPresence(zone = "IN_CAR", decision = "LOCK", blockReason = "MOTION", now = 9_000L)
+        assertEquals("MOTION", RssiBus.uiSnapshot().lastBlockReason)
+    }
+
+    @Test
+    fun uiSnapshotReturnsPointsAndPresenceTogether() {
+        RssiBus.push(1_000L, -55, -57)
+        RssiBus.setJudgment("judged未知，不能判离车")
+        RssiBus.setPresence(zone = "UNKNOWN", decision = "", blockReason = "", now = 1_100L)
+        val snapshot = RssiBus.uiSnapshot()
+        assertEquals(1, snapshot.points.size)
+        assertEquals("UNKNOWN", snapshot.lastZone)
+        assertEquals("", snapshot.lastDecision)
+        assertEquals("judged未知，不能判离车", snapshot.lastJudgment)
+    }
+
+    @Test
+    fun resetLinkClearsPresenceFields() {
+        RssiBus.setPresence(zone = "LEAVING", decision = "LOCK", blockReason = "", now = 9_000L)
+        RssiBus.push(9_000L, -70, -72)
+        RssiBus.resetLink()
+        val snapshot = RssiBus.uiSnapshot()
+        assertEquals("", snapshot.lastZone)
+        assertEquals("", snapshot.lastDecision)
+        assertEquals(0L, snapshot.lastTickAt)
+        assertEquals(0L, snapshot.lastSampleAt)
+        assertEquals("待命", snapshot.lastConnState)
+    }
+
+    @Test
+    fun resetSignalClearsPresenceButKeepsConnState() {
+        RssiBus.setPresence(zone = "IN_CAR", decision = "UNLOCK", blockReason = "", now = 9_000L)
+        RssiBus.lastConnState = "已直连"
+        RssiBus.resetSignal()
+        val snapshot = RssiBus.uiSnapshot()
+        assertEquals("", snapshot.lastZone)
+        assertEquals("", snapshot.lastDecision)
+        assertEquals(0L, snapshot.lastTickAt)
+        assertEquals("已直连", snapshot.lastConnState)
+    }
 }

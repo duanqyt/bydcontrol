@@ -118,7 +118,18 @@ fun BleScreen(controller: BleLiveController? = null, onLockConfirmed: ((Long) ->
                     BleLiveCard(controller = controller, onLockConfirmed = onLockConfirmed)
                 }
 
-                // 功能页签（对齐官方版六页签）：波形 / 走近 / 离开 / 抑制 / 临停 / 信标
+                // 功能页签（对齐官方版六页签）：阈值 / 走近 / 离开 / 抑制 / 临停 / 信标
+                Column(verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.xs)) {
+                    Text(
+                        text = stringResource(R.string.ble_scene_section_title),
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = stringResource(R.string.ble_scene_section_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textMuted
+                    )
+                }
                 FeatureTabs(
                     selected = selectedScene,
                     onSelect = {
@@ -464,39 +475,62 @@ private enum class BleScene(
 }
 
 /**
- * 功能页签（对齐官方版六页签）：波形 / 走近 / 离开 / 抑制 / 临停 / 信标。
- * 6 个横向胶囊，选中蓝底白字；未选中白底灰字灰边（官方版样式）。
+ * 功能页签（对齐官方版六页签）：阈值 / 走近 / 离开 / 抑制 / 临停 / 信标。
+ * 6 个横向胶囊，选中品牌色；每个至少 48dp 高，保证可点。
  */
 @Composable
 private fun FeatureTabs(
     selected: BleScene,
     onSelect: (BleScene) -> Unit,
 ) {
-    val colors = RoadbookTheme.colors
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
-    ) {
-        BleScene.entries.forEach { scene ->
-            val isSelected = scene == selected
-            Surface(
-                onClick = { onSelect(scene) },
-                shape = RoundedCornerShape(RoadbookTheme.Radius.pill),
-                color = if (isSelected) colors.accent else colors.surface,
-                contentColor = if (isSelected) colors.onAccent else colors.textSecondary,
-                border = if (isSelected) null else androidx.compose.foundation.BorderStroke(1.dp, colors.line),
-                modifier = Modifier.weight(1f)
+    Column(verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)) {
+        BleScene.entries.chunked(3).forEach { rowScenes ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
             ) {
-                Text(
-                    text = stringResource(scene.labelRes),
-                    style = MaterialTheme.typography.labelMedium,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(
-                        horizontal = RoadbookTheme.Spacing.xs,
-                        vertical = RoadbookTheme.Spacing.sm
+                rowScenes.forEach { scene ->
+                    TabPill(
+                        scene = scene,
+                        selected = scene == selected,
+                        onClick = { onSelect(scene) },
+                        modifier = Modifier.weight(1f)
                     )
-                )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun TabPill(
+    scene: BleScene,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = RoadbookTheme.colors
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(RoadbookTheme.Radius.pill),
+        color = if (selected) colors.accent else colors.surface,
+        contentColor = if (selected) colors.onAccent else colors.textSecondary,
+        border = if (selected) null else BorderStroke(1.dp, colors.line),
+        modifier = modifier.heightIn(min = RoadbookTheme.Size.touchMin)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = RoadbookTheme.Size.touchMin)
+                .padding(horizontal = RoadbookTheme.Spacing.xs),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = stringResource(scene.labelRes),
+                style = MaterialTheme.typography.labelMedium,
+                textAlign = TextAlign.Center,
+                maxLines = 1
+            )
         }
     }
 }

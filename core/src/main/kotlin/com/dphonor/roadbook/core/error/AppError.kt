@@ -12,6 +12,7 @@ sealed class AppError(
     data object NoKey : AppError("E_NO_KEY", "还没有可用的车钥匙", Recovery.ProvisionKey)
     data object BleOff : AppError("E_BLE_OFF", "蓝牙未打开", Recovery.OpenBluetooth)
     data object BleConnect : AppError("E_BLE_CONNECT", "连接车辆失败", Recovery.Retry)
+    data object BleBusy : AppError("E_BLE_BUSY", "车辆通道忙，请稍后重试", Recovery.Retry)
     data object AuthFailed : AppError("E_AUTH", "钥匙认证失败", Recovery.ReProvision)
     data object SessionRevoked : AppError("E_REVOKED", "车辆拒绝了本次会话", Recovery.ReProvision)
     data object WriteFailed : AppError("E_WRITE", "指令没有发出去", Recovery.RetryOrCloud)

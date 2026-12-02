@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import com.dphonor.roadbook.designsystem.modifiers.pressable
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 
@@ -33,8 +34,10 @@ fun QuietButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     danger: Boolean = false,
+    height: Dp = RoadbookTheme.Size.buttonHeight,
 ) {
     val colors = RoadbookTheme.colors
+    val resolvedHeight = height.coerceAtLeast(RoadbookTheme.Size.touchMin)
     val container: Color = when {
         !enabled -> colors.surfaceSunken
         else -> colors.surfaceAlt
@@ -52,7 +55,7 @@ fun QuietButton(
         color = container,
         contentColor = content,
         modifier = modifier
-            .heightIn(min = RoadbookTheme.Size.buttonHeight)
+            .heightIn(min = resolvedHeight)
             .pressable(
                 enabled = enabled,
                 pressedScale = 0.97f,
@@ -64,7 +67,7 @@ fun QuietButton(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(RoadbookTheme.Size.buttonHeight)
+                .height(resolvedHeight)
                 .padding(horizontal = RoadbookTheme.Spacing.lg),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically

@@ -1,12 +1,5 @@
 ﻿package com.dphonor.roadbook.feature.home
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -20,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,8 +23,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -44,14 +34,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -59,27 +48,33 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.dphonor.roadbook.core.protocol.BleState
-import com.dphonor.roadbook.core.domain.Channel
-import com.dphonor.roadbook.core.state.VehicleStateCache
+import androidx.lifecycle.repeatOnLifecycle
 import com.dphonor.roadbook.core.domain.ActionId
+import com.dphonor.roadbook.core.domain.Channel
 import com.dphonor.roadbook.core.domain.ChannelPolicy
 import com.dphonor.roadbook.core.domain.CommandRequest
 import com.dphonor.roadbook.core.domain.CommandResult
 import com.dphonor.roadbook.core.domain.TriggerSource
 import com.dphonor.roadbook.core.error.AppError
 import com.dphonor.roadbook.core.model.Door
-import com.dphonor.roadbook.core.model.Gear
+import com.dphonor.roadbook.core.model.Field
 import com.dphonor.roadbook.core.model.PowerState
+import com.dphonor.roadbook.core.model.Source
 import com.dphonor.roadbook.core.model.VehicleSnapshot
 import com.dphonor.roadbook.core.model.Window
+import com.dphonor.roadbook.core.protocol.BleState
 import com.dphonor.roadbook.core.runtime.ActionFeedback
 import com.dphonor.roadbook.core.runtime.LockReview
+import com.dphonor.roadbook.core.state.VehicleStateCache
 import com.dphonor.roadbook.designsystem.components.actions.PrimaryActionCard
 import com.dphonor.roadbook.designsystem.components.actions.RoadbookIcon
 import com.dphonor.roadbook.designsystem.components.actions.SectionHeader
@@ -87,22 +82,23 @@ import com.dphonor.roadbook.designsystem.components.actions.StatusPill
 import com.dphonor.roadbook.designsystem.components.actions.StatusTone
 import com.dphonor.roadbook.designsystem.components.actions.ValueTile
 import com.dphonor.roadbook.designsystem.components.control.RoundControl
+import com.dphonor.roadbook.designsystem.components.feedback.ErrorBanner
 import com.dphonor.roadbook.designsystem.components.feedback.ResultRibbon
 import com.dphonor.roadbook.designsystem.components.feedback.ResultRibbonTone
-import com.dphonor.roadbook.designsystem.components.forms.SwitchRow
 import com.dphonor.roadbook.designsystem.components.forms.SegmentedControl
-import com.dphonor.roadbook.designsystem.components.gauge.RingGauge
+import com.dphonor.roadbook.designsystem.components.forms.SwitchRow
 import com.dphonor.roadbook.designsystem.components.typography.NumberText
-import com.dphonor.roadbook.designsystem.modifiers.pressable
-import com.dphonor.roadbook.designsystem.theme.GlassRadius
-import com.dphonor.roadbook.designsystem.theme.LocalGlassNight
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
+import com.dphonor.roadbook.feature.ble.BleAutomation
 import com.dphonor.roadbook.feature.ble.BleLiveController
 import com.dphonor.roadbook.feature.ble.BleLiveUi
 import com.dphonor.roadbook.feature.home.refresher.CloudLockReviewer
 import com.dphonor.roadbook.feature.home.refresher.VehicleStatusRefresher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.round
 
 private const val ACTION_LOCK = "lock"
@@ -115,6 +111,9 @@ private const val ACTION_START = "start"
 private const val ACTION_FLAMEOUT = "flameout"
 private const val ACTION_VENT = "vent"
 private const val NOTICE_CLEAR_MS = 3_000L
+
+private const val CHANNEL_BLE = "蓝牙"
+private const val CHANNEL_CLOUD = "云端"
 
 /** 滚动边缘渐隐条高度（skill §6、原型 .scroll-edge）：顶栏下缘一条。 */
 private val ScrollEdgeHeight = 32.dp
@@ -187,7 +186,7 @@ fun HomeScreen(
         onGoSettings = onGoSettings,
         fetching = refreshUi.fetching,
         statusError = refreshUi.statusError,
-        connected = refreshUi.lastVehicleRefreshAt > 0L && refreshUi.statusError == null,
+        lastVehicleRefreshAt = refreshUi.lastVehicleRefreshAt,
         onRefresh = {
             scope.launch {
                 VehicleStatusRefresher.refresh(appContext)
@@ -205,10 +204,13 @@ private fun HomeContent(
     onGoSettings: () -> Unit = {},
     fetching: Boolean = false,
     statusError: String? = null,
-    connected: Boolean = false,
+    lastVehicleRefreshAt: Long = 0L,
     onRefresh: () -> Unit = {},
 ) {
     var localNotice by remember { mutableStateOf<String?>(null) }
+    // 锁车/解锁指令已下发、但车况尚未确认：主操作卡下方常驻“等待车况确认”，
+    // 不再用 ACK 直接改写“已锁/未锁”。
+    var lockReviewing by remember { mutableStateOf(false) }
     // 二次确认目标：start=启动、flameout=熄火、windows=关车窗、trunk=开关后备箱、vent=透气
     var confirmAction by remember { mutableStateOf<String?>(null) }
     // 滚动状态：驱动顶栏下缘的滚动边缘渐隐（skill §6、原型 .scroll-edge）
@@ -252,9 +254,13 @@ private fun HomeContent(
             }
             "windows" -> controller.run(ActionId.WINDOWS_CLOSE, "关车窗") { result ->
                 when (result) {
-                    is CommandResult.Confirmed -> {
-                        VehicleStateCache.setWindowsClosed()
+                    is CommandResult.Confirmed, is CommandResult.Sent -> {
+                        // 不乐观改写“车窗已关”；3s 后拉一次车况，让车端样本确认。
                         localNotice = textWindowsClosed
+                        scope.launch {
+                            delay(3_000)
+                            VehicleStatusRefresher.refresh(appContext)
+                        }
                     }
                     is CommandResult.Failed -> localNotice = "失败：${result.error.userMessage}"
                     else -> Unit
@@ -267,9 +273,13 @@ private fun HomeContent(
                     if (open) "关后备箱" else "开后备箱",
                 ) { result ->
                     when (result) {
-                        is CommandResult.Confirmed -> {
-                            VehicleStateCache.setTrunk(!open)
-                            localNotice = if (open) "后备箱已关" else "后备箱已开"
+                        is CommandResult.Confirmed, is CommandResult.Sent -> {
+                            // 尾门状态以车况回读为准，不用回执直接翻转。
+                            localNotice = if (open) "关尾门指令已发送" else "开尾门指令已发送"
+                            scope.launch {
+                                delay(3_000)
+                                VehicleStatusRefresher.refresh(appContext)
+                            }
                         }
                         is CommandResult.Failed -> localNotice = "失败：${result.error.userMessage}"
                         else -> Unit
@@ -290,18 +300,21 @@ private fun HomeContent(
         localNotice = null
     }
 
-    // 进页拉取一次真实车况，此后 30s 轮询自刷新（标题区不再放手动刷新按钮）。
-    // 服务在跑时另有 10s 节流的云端拉取双保险；这里保证无服务时页面数据也新鲜。
-    LaunchedEffect(Unit) {
-        VehicleStatusRefresher.refresh(appContext)
-        while (true) {
-            delay(30_000)
+    // 进页/回前台立即拉一次，前台每 30s 轮询；退后台自动停，避免页面协程裸跑。
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             VehicleStatusRefresher.refresh(appContext)
+            while (true) {
+                delay(30_000)
+                VehicleStatusRefresher.refresh(appContext)
+            }
         }
     }
 
     // 未授权时显示「去授权」引导卡，点击跳账户页扫码
     val showAuthorize = statusError == VehicleStatusRefresher.ERR_NOT_AUTHORIZED
+    val authorized = !showAuthorize
 
     // BLE 实时 UI 态：驱动通道状态行与刷新交互。ble 为 null 时用空态。
     // 用 null 兜底的 StateFlow 订阅（lint ProduceStateDoesNotAssignValue：produceState
@@ -309,8 +322,12 @@ private fun HomeContent(
     val bleUi: BleLiveUi by ble?.ui?.collectAsState()
         ?: remember { mutableStateOf(BleLiveUi()) }
 
+    // 自动化开关快照（只读展示）：唯一事实源在 BleLiveController.automation。
+    val automation: BleAutomation by ble?.automation?.collectAsState()
+        ?: remember { mutableStateOf(BleAutomation()) }
+
     // 通道切换：蓝牙 / 云端 双段。云端模式控制走 CloudControlChannel（T027）。
-    var selectedChannel by remember { mutableStateOf("蓝牙") }
+    var selectedChannel by remember { mutableStateOf(CHANNEL_BLE) }
 
     // 预先在组合期解析文案，避免在非 @Composable 回调里调 stringResource
 
@@ -369,7 +386,7 @@ private fun HomeContent(
 
     val perform: (String) -> Unit = { id ->
         // 云端模式：全部分流到 CloudControlChannel；蓝牙模式维持原 BleLiveController 路径。
-        if (selectedChannel == "云端") {
+        if (selectedChannel == CHANNEL_CLOUD) {
             when (id) {
                 ACTION_LOCK -> {
                     val unlock = snapshot.locked.value == true
@@ -379,16 +396,24 @@ private fun HomeContent(
                         if (unlock) ActionId.UNLOCK else ActionId.LOCK,
                         if (unlock) "解锁" else "锁车",
                     ) { result ->
-                        if (result is CommandResult.Confirmed) {
-                            VehicleStateCache.setLocked(!unlock)
-                            scope.launch {
-                                val reviewResult = CloudLockReviewer.review(
-                                    context = appContext,
-                                    action = lockAction,
-                                    actionAt = actionAt,
-                                    feedback = actionFeedback,
-                                )
-                                localNotice = reviewResult.label
+                        when (result) {
+                            is CommandResult.Confirmed, is CommandResult.Sent -> {
+                                // 回执只代表指令送达，不代表车门已锁；等车况复核再改状态。
+                                lockReviewing = true
+                                scope.launch {
+                                    val reviewResult = CloudLockReviewer.review(
+                                        context = appContext,
+                                        action = lockAction,
+                                        actionAt = actionAt,
+                                        feedback = actionFeedback,
+                                    )
+                                    lockReviewing = false
+                                    localNotice = reviewResult.label
+                                }
+                            }
+                            is CommandResult.Failed -> {
+                                lockReviewing = false
+                                localNotice = "失败：${result.error.userMessage}"
                             }
                         }
                     }
@@ -426,10 +451,9 @@ private fun HomeContent(
                         if (unlock) "解锁" else "锁车",
                     ) { result ->
                         when (result) {
-                            is CommandResult.Confirmed -> {
-                                VehicleStateCache.setLocked(!unlock)
-                                // 锁车/解锁 Confirmed 后触发云端复核（阶段 3）：
-                                // 拉新鲜车况，三态文案，拒绝旧缓存报成功。
+                            is CommandResult.Confirmed, is CommandResult.Sent -> {
+                                // 回执不等于车门已锁：等动作后的新鲜车况复核再改状态。
+                                lockReviewing = true
                                 scope.launch {
                                     val reviewResult = CloudLockReviewer.review(
                                         context = appContext,
@@ -437,12 +461,14 @@ private fun HomeContent(
                                         actionAt = actionAt,
                                         feedback = actionFeedback,
                                     )
+                                    lockReviewing = false
                                     localNotice = reviewResult.label
                                 }
                             }
-                            is CommandResult.Failed ->
+                            is CommandResult.Failed -> {
+                                lockReviewing = false
                                 localNotice = "失败：${result.error.userMessage}"
-                            else -> Unit
+                            }
                         }
                     }
                 }
@@ -501,6 +527,24 @@ private fun HomeContent(
         }
     }
 
+    // 时间只用于安全卡结论与自动化暂停判断；随组合刷新即可。
+    val nowMs = System.currentTimeMillis()
+    val primaryActionStatus = when {
+        bleUi.busyAction != null -> stringResource(R.string.home_action_status_busy)
+        lockReviewing -> stringResource(R.string.home_action_status_reviewing)
+        localNotice != null -> localNotice.orEmpty()
+        else -> stringResource(R.string.home_action_status_synced)
+    }
+    val vehicleName = snapshot.name.value?.takeIf { it.isNotBlank() }
+        ?: if (showAuthorize) {
+            stringResource(R.string.home_unauthorized_title)
+        } else {
+            stringResource(R.string.home_unknown_vehicle)
+        }
+    val syncText = syncTimeText(
+        snapshot.fetchAt.takeIf { it > 0L } ?: lastVehicleRefreshAt
+    )
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -528,35 +572,62 @@ private fun HomeContent(
                     visible = localNotice != null
                 )
             }
-            item(key = "authorize") {
-                // 未授权引导卡（审计 V17）：hero 区显示引导卡
-                if (showAuthorize) {
+            if (showAuthorize) {
+                item(key = "authorize") {
                     AuthorizeCard(onClick = onGoAuthorize)
                 }
             }
-            item(key = "hero") { HeroCard(snapshot = snapshot, connected = connected) }
-            // 锁车状态已知时才展示锁车主卡（审计：锁车状态未知完全不需要展示）。
-            if (snapshot.locked.value != null) {
-                item(key = "primary") {
+            item(key = "header") {
+                VehicleStatusHeader(
+                    name = vehicleName,
+                    selectedChannel = selectedChannel,
+                    authorized = authorized,
+                    bleUi = bleUi,
+                    syncText = syncText,
+                    fetching = fetching,
+                    onSelectChannel = { selectedChannel = it },
+                    onRefresh = onRefresh,
+                )
+            }
+            if (statusError != null) {
+                item(key = "error") {
+                    ErrorBanner(
+                        message = stringResource(R.string.home_refresh_failed),
+                        onRetry = onRefresh,
+                    )
+                }
+            }
+            item(key = "safety") {
+                SafetyHeroCard(
+                    snapshot = snapshot,
+                    nowMs = nowMs,
+                    automation = automation,
+                    onRiskAction = perform,
+                )
+            }
+            item(key = "drive") {
+                DriveCluster(snapshot = snapshot)
+            }
+            item(key = "primary") {
+                Column(verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)) {
                     PrimaryVehicleAction(
                         snapshot = snapshot,
                         onClick = { perform(ACTION_LOCK) }
                     )
+                    Text(
+                        text = primaryActionStatus,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = RoadbookTheme.colors.textMuted,
+                        modifier = Modifier.padding(start = RoadbookTheme.Spacing.sm)
+                    )
                 }
             }
-            item(key = "channel") {
-                // 通道切换 Segmented（审计 V9）：蓝牙 / 云端 双段切换 + 通道状态行
-                ChannelSwitch(
-                    selected = selectedChannel,
-                    onSelect = { selectedChannel = it },
-                    bleUi = bleUi,
-                    authorized = statusError != VehicleStatusRefresher.ERR_NOT_AUTHORIZED,
-                )
+            item(key = "energy") {
+                EnergyStrip(snapshot = snapshot)
             }
             item(key = "quick") {
-                // 车辆控制网格：SectionHeader + RoundControl ×8
                 ControlGrid(
-                    locked = snapshot.locked.value,
+                    power = snapshot.power.value,
                     trunkOpen = snapshot.trunkOpen.value,
                     onAction = perform
                 )
@@ -620,8 +691,6 @@ private fun HomeContent(
     }
 }
 
-
-
 /**
  * 未授权引导卡（审计 V17）：未扫码授权时引导跳账户页。
  */
@@ -633,11 +702,11 @@ private fun AuthorizeCard(onClick: () -> Unit) {
             .fillMaxWidth()
             .shadow(
                 elevation = 8.dp,
-                shape = RoundedCornerShape(GlassRadius.component),
+                shape = RoundedCornerShape(RoadbookTheme.Radius.card),
                 ambientColor = Color(0x0F15181D),
                 spotColor = Color(0x1A15181D)
             ),
-        shape = RoundedCornerShape(GlassRadius.component),
+        shape = RoundedCornerShape(RoadbookTheme.Radius.card),
         color = colors.surface,
         contentColor = colors.text
     ) {
@@ -662,205 +731,492 @@ private fun AuthorizeCard(onClick: () -> Unit) {
 }
 
 /**
- * hero 大卡：RingGauge（SOC）居左 + 右侧四宫格两列 + 底部真实状态 chips 行。
+ * 首屏身份区：车名 + 当前通道/连接状态 + 同步时间 + 刷新按钮，下方是通道切换。
  *
- * 视觉纪律：大圆角 20、极大留白；卡内 RingGauge/控件容器用 concentricInner(20,6)=14。
- * v3：底部状态行改为状态 chips（车窗/后备箱/动力/充电 + 在线），替代旧的
- * 「锁车提示 + 连接胶囊」文案行——车况状态该一眼看到，而不是读一句话。
+ * 连接口径只在这里出现一次：同一行给出「通道 · 连接状态」，右侧给出「同步于 HH:mm」。
+ * 刷新中禁用按钮并显示「刷新中」，避免重复触发。
  */
 @Composable
-private fun HeroCard(
-    snapshot: VehicleSnapshot,
-    connected: Boolean,
+private fun VehicleStatusHeader(
+    name: String,
+    selectedChannel: String,
+    authorized: Boolean,
+    bleUi: BleLiveUi,
+    syncText: String,
+    fetching: Boolean,
+    onSelectChannel: (String) -> Unit,
+    onRefresh: () -> Unit,
 ) {
     val colors = RoadbookTheme.colors
-    val soc = snapshot.batteryPercent.value?.coerceIn(0, 100)
-    val batteryKnown = soc != null
-    val evRange = snapshot.evRangeKm.value?.coerceAtLeast(0)
-    val fuelPercent = snapshot.fuelPercent.value?.coerceIn(0, 100)
-    val fuelRange = snapshot.fuelRangeKm.value?.coerceAtLeast(0)
+    val context = LocalContext.current.applicationContext
+    val cloudReady = selectedChannel == CHANNEL_CLOUD &&
+        VehicleStatusRefresher.cloudChannel(context) != null
+    val bleReady = bleUi.connection is BleState.Ready
+    val connText = when {
+        !authorized -> stringResource(R.string.home_channel_unauthorized)
+        selectedChannel == CHANNEL_CLOUD ->
+            if (cloudReady) stringResource(R.string.home_channel_cloud_ready)
+            else stringResource(R.string.home_channel_cloud_needs_net)
+        bleReady -> stringResource(R.string.home_channel_key_authed)
+        bleUi.isWorking -> stringResource(R.string.home_channel_connecting)
+        else -> stringResource(R.string.home_channel_idle)
+    }
+    val statusColor = when {
+        !authorized -> colors.warning
+        selectedChannel == CHANNEL_CLOUD -> if (cloudReady) colors.success else colors.textMuted
+        bleReady -> colors.success
+        bleUi.isWorking -> colors.info
+        else -> colors.textMuted
+    }
 
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .shadow(
-                elevation = 10.dp,
-                shape = RoundedCornerShape(GlassRadius.component),
-                ambientColor = Color(0x0F15181D),
-                spotColor = Color(0x1A15181D)
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = name,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.xs))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .background(statusColor, CircleShape)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "$selectedChannel · $connText",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.sm))
+                    Text(
+                        text = syncText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textMuted
+                    )
+                }
+            }
+            TextButton(
+                onClick = onRefresh,
+                enabled = !fetching,
+            ) {
+                Icon(
+                    painter = painterResource(RoadbookIcon.Refresh),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.xs))
+                Text(
+                    text = stringResource(
+                        if (fetching) R.string.home_refreshing else R.string.home_refresh
+                    )
+                )
+            }
+        }
+        SegmentedControl(
+            options = listOf(
+                stringResource(R.string.home_channel_ble),
+                stringResource(R.string.home_channel_cloud)
             ),
-        shape = RoundedCornerShape(GlassRadius.component),
-        colors = CardDefaults.cardColors(containerColor = colors.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+            selected = selectedChannel,
+            onSelect = onSelectChannel,
+            enabled = authorized
+        )
+    }
+}
+
+/**
+ * 安全结论卡：总结论 + 2×2 四态（门锁/电源/车窗/尾门）+ 风险行。
+ *
+ * 具体规则在 [safetyOverview]（纯 Kotlin）里推导；这里只负责展示。
+ * 颜色只落在文字/小圆点上，不整卡铺红绿。
+ */
+@Composable
+private fun SafetyHeroCard(
+    snapshot: VehicleSnapshot,
+    nowMs: Long,
+    automation: BleAutomation,
+    onRiskAction: (String) -> Unit,
+) {
+    val colors = RoadbookTheme.colors
+    val overview = safetyOverview(snapshot, nowMs)
+    val titleColor = when (overview.level) {
+        SafetyLevel.UNKNOWN -> colors.textMuted
+        SafetyLevel.ATTENTION -> colors.warning
+        SafetyLevel.SAFE -> colors.text
+    }
+    // 安全卡脚注：最新一项安全读数的时间 + 来源，和头部「同步于」保持同一套口径。
+    val safetyFields: List<Field<*>> = buildList {
+        add(snapshot.locked)
+        add(snapshot.power)
+        Window.entries.filter { it != Window.SUNROOF }.forEach { win ->
+            snapshot.windowsOpen[win]?.let { add(it) }
+        }
+        add(snapshot.trunkOpen)
+    }
+    // 安全卡脚注：四项安全读数里「最旧」的一项，代表整卡可信度的下限。
+    val oldest = safetyFields.filter { it.at > 0L }.minByOrNull { it.at }
+    val sourceLabel = when (oldest?.source) {
+        Source.BLE -> stringResource(R.string.home_channel_ble)
+        Source.CLOUD -> stringResource(R.string.home_channel_cloud)
+        Source.LOCAL -> stringResource(R.string.home_source_local)
+        null -> null
+    }
+    val syncLine = if (oldest != null) {
+        val time = stringResource(R.string.home_sync_at, formatClock(oldest.at))
+        if (sourceLabel != null) "$time · $sourceLabel" else time
+    } else {
+        stringResource(R.string.home_sync_never)
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(RoadbookTheme.Radius.card),
+        color = colors.surface,
+        contentColor = colors.text
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(RoadbookTheme.Spacing.xl)
+                .padding(RoadbookTheme.CardSpacing.padding)
         ) {
-            // 卡顶身份行：车辆名 + 状态圆点副标题（独立标题区已取消，身份信息并入主卡）
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    val authorized = batteryKnown || snapshot.evRangeKm.value != null ||
-                        snapshot.online.value != null || snapshot.locked.value != null
-                    val cardName = if (authorized) {
-                        snapshot.name.value?.takeIf { it.isNotBlank() }
-                            ?: stringResource(R.string.home_unknown_vehicle)
-                    } else {
-                        stringResource(R.string.home_unauthorized_title)
+            Text(
+                text = overview.title,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = titleColor
+            )
+            overview.subtitle?.let { subtitle ->
+                Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.xs))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textMuted
+                )
+            }
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.lg))
+            Column(verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)) {
+                overview.items.chunked(2).forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
+                    ) {
+                        rowItems.forEach { item ->
+                            SafetyCell(item = item, modifier = Modifier.weight(1f))
+                        }
+                        if (rowItems.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
                     }
-                    val cardSub = if (connected) {
-                        stringResource(R.string.home_conn_connected)
-                    } else {
-                        stringResource(R.string.home_conn_disconnected)
-                    }
-                    Text(
-                        text = cardName,
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Black),
-                        color = colors.text,
-                        maxLines = 1
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .background(
-                                    if (connected) colors.success else colors.textMuted,
-                                    CircleShape
-                                )
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
+                }
+            }
+            overview.riskText?.let { riskText ->
+                val riskAction = overview.riskAction
+                val riskLabel = when (riskAction) {
+                    SAFETY_ACTION_WINDOWS -> stringResource(R.string.home_risk_action_windows)
+                    SAFETY_ACTION_TRUNK -> stringResource(R.string.home_risk_action_trunk)
+                    else -> null
+                }
+                Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.md))
+                Surface(
+                    onClick = { riskAction?.let(onRiskAction) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(RoadbookTheme.Radius.control),
+                    color = colors.dangerSoft,
+                    contentColor = colors.danger
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                horizontal = RoadbookTheme.Spacing.md,
+                                vertical = RoadbookTheme.Spacing.md
+                            ),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = cardSub,
-                            style = MaterialTheme.typography.bodySmall,
+                            text = riskText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.danger,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (riskLabel != null) {
+                            Text(
+                                text = riskLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.danger
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.md))
+            Text(
+                text = syncLine,
+                style = TextStyle(fontSize = 11.sp),
+                color = colors.textMuted
+            )
+            val autoOn = stringResource(R.string.home_automation_on)
+            val autoOff = stringResource(R.string.home_automation_off)
+            val autoText = when {
+                automation.pausedUntil > nowMs ->
+                    stringResource(R.string.home_automation_paused)
+                !automation.approachUnlock && !automation.leaveLock ->
+                    stringResource(R.string.home_automation_off_all)
+                else -> stringResource(
+                    R.string.home_automation_summary,
+                    if (automation.approachUnlock) autoOn else autoOff,
+                    if (automation.leaveLock) autoOn else autoOff,
+                )
+            }
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.xs))
+            Text(
+                text = autoText,
+                style = TextStyle(fontSize = 11.sp),
+                color = colors.textSecondary
+            )
+        }
+    }
+}
+
+@Composable
+private fun SafetyCell(item: SafetyItem, modifier: Modifier = Modifier) {
+    val colors = RoadbookTheme.colors
+    val valueColor = when (item.tone) {
+        SafetyTone.OK -> colors.text
+        SafetyTone.ATTENTION -> colors.warning
+        SafetyTone.UNKNOWN -> colors.textMuted
+    }
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(RoadbookTheme.Radius.control),
+        color = colors.surfaceSunken
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    horizontal = RoadbookTheme.Spacing.md,
+                    vertical = RoadbookTheme.Spacing.md
+                )
+        ) {
+            Text(
+                text = item.label,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textMuted
+            )
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.xs))
+            Text(
+                text = item.value,
+                style = MaterialTheme.typography.titleMedium,
+                color = valueColor
+            )
+        }
+    }
+}
+
+/**
+ * 行驶数据卡：左车速（44sp）+ km/h + 驻车/行驶；右挡位（36sp）+ P/R/N/D 轨；
+ * 底部一行三格：座舱温度、车外温度、充电状态。未知统一「--」+「未上报」。
+ */
+@Composable
+private fun DriveCluster(snapshot: VehicleSnapshot) {
+    val colors = RoadbookTheme.colors
+    val unreported = stringResource(R.string.home_unreported)
+    val speed = snapshot.speedKph.value
+    val gear = snapshot.gear.value?.takeIf { it != com.dphonor.roadbook.core.model.Gear.UNKNOWN }
+    val inside = snapshot.insideTempC.value ?: snapshot.ac.value?.insideC
+    val outside = snapshot.outsideTempC.value ?: snapshot.ac.value?.outsideC
+    val charging = snapshot.charging.value
+    val chargePower = snapshot.chargePowerKw.value
+    val chargeRemain = snapshot.chargeRemainMin.value
+
+    val driveState = when {
+        speed == null -> unreported
+        speed > 0 -> stringResource(R.string.home_drive_driving)
+        else -> stringResource(R.string.home_drive_parked)
+    }
+    val chargeText = when (charging) {
+        true -> stringResource(R.string.home_status_charging)
+        false -> stringResource(R.string.home_status_not_charging)
+        null -> null
+    }
+    val chargeHint = when {
+        charging == true -> listOfNotNull(
+            chargePower?.let { "${formatTemperature(it)} kW" },
+            chargeRemain?.let { "$it min" },
+        ).joinToString(" · ").ifBlank { null }
+        charging == null -> unreported
+        else -> null
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(RoadbookTheme.Radius.card),
+        color = colors.surface,
+        contentColor = colors.text
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(RoadbookTheme.CardSpacing.padding)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    NumberText(
+                        value = speed?.toString().orEmpty(),
+                        unit = stringResource(R.string.home_unit_kmh),
+                        known = speed != null,
+                        numberSize = 44.sp,
+                        unitSize = 13.sp
+                    )
+                    Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.xs))
+                    Text(
+                        text = driveState,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textMuted
+                    )
+                }
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
+                ) {
+                    NumberText(
+                        value = gear?.name.orEmpty(),
+                        known = gear != null,
+                        numberSize = 36.sp,
+                        unitSize = 12.sp
+                    )
+                    if (gear == null) {
+                        Text(
+                            text = unreported,
+                            style = TextStyle(fontSize = 10.sp),
                             color = colors.textMuted
                         )
                     }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("P", "R", "N", "D").forEach { letter ->
+                            GearBadge(letter = letter, selected = gear?.name == letter)
+                        }
+                    }
                 }
             }
-            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.lg))
-            // 主体：RingGauge 居左 + 右侧四宫格两列
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.xl),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                RingGauge(
-                    progress = (soc ?: 0).toFloat() / 100f,
-                    known = batteryKnown,
-                    size = 136.dp,
-                    strokeWidth = 11.dp
-                )
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.lg)
-                ) {
-                    HeroQuadRow(
-                        cells = listOf(
-                            HeroQuadCellModel(
-                                label = stringResource(R.string.home_battery),
-                                value = soc?.toString().orEmpty(),
-                                unit = stringResource(R.string.home_unit_percent),
-                                known = batteryKnown
-                            ),
-                            HeroQuadCellModel(
-                                label = stringResource(R.string.home_ev_range),
-                                value = evRange?.toString().orEmpty(),
-                                unit = stringResource(R.string.home_unit_kilometers),
-                                known = evRange != null
-                            ),
-                        )
-                    )
-                    HeroQuadRow(
-                        cells = listOf(
-                            HeroQuadCellModel(
-                                label = stringResource(R.string.home_fuel),
-                                value = fuelPercent?.toString().orEmpty(),
-                                unit = stringResource(R.string.home_unit_percent),
-                                known = fuelPercent != null
-                            ),
-                            HeroQuadCellModel(
-                                label = stringResource(R.string.home_fuel_range),
-                                value = fuelRange?.toString().orEmpty(),
-                                unit = stringResource(R.string.home_unit_kilometers),
-                                known = fuelRange != null
-                            ),
-                        )
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.lg))
-
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.md))
             HorizontalDivider(color = colors.line)
             Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.md))
-
-            // 底部真实状态 chips：车窗 / 后备箱 / 动力 / 充电 / 在线。
-            // 续航与电量已在环形仪表与四宫格中，不再重复成 chip。
-            val missing = stringResource(R.string.home_value_missing)
-            val engineText = when (val p = snapshot.power.value ?: snapshot.engineOn.value?.let {
-                if (it) PowerState.ON else PowerState.OFF
-            }) {
-                PowerState.OFF -> stringResource(R.string.home_power_off)
-                PowerState.ACC -> stringResource(R.string.home_power_acc)
-                PowerState.ON -> stringResource(R.string.home_power_on)
-                PowerState.READY -> stringResource(R.string.home_power_ready)
-                null, PowerState.UNKNOWN -> missing
-            }
-            val windowStates = snapshot.windowsOpen.values.mapNotNull { it.value }
-            // windowsOpen 语义：true=开，false=关。any{it} = 存在开着的窗 → 未关。
-            val windowText = when {
-                windowStates.isEmpty() -> missing
-                windowStates.any { it } -> stringResource(R.string.home_windows_summary_some_open)
-                else -> stringResource(R.string.home_windows_summary_all_closed)
-            }
-            val trunkText = when (snapshot.trunkOpen.value) {
-                true -> stringResource(R.string.home_status_trunk_open)
-                false -> stringResource(R.string.home_status_trunk_closed)
-                null -> missing
-            }
-            val chargeText = when (snapshot.charging.value) {
-                true -> stringResource(R.string.home_status_charging)
-                false -> stringResource(R.string.home_status_not_charging)
-                null -> missing
-            }
-            val onlineText = when (snapshot.online.value) {
-                true -> stringResource(R.string.home_online_online)
-                false -> stringResource(R.string.home_online_offline)
-                null -> missing
-            }
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
             ) {
-                HeroStatusChip(text = engineText, tone = when (snapshot.power.value) {
-                    PowerState.READY, PowerState.ON -> StatusTone.Success
-                    PowerState.OFF -> StatusTone.Neutral
-                    else -> StatusTone.Neutral
-                })
-                HeroStatusChip(
-                    text = windowText,
-                    tone = if (windowStates.any { it }) StatusTone.Warning else StatusTone.Neutral
+                DriveCell(
+                    label = stringResource(R.string.home_drive_cabin),
+                    value = inside?.let { formatTemperature(it) },
+                    unit = stringResource(R.string.home_unit_celsius),
+                    hint = if (inside == null) unreported else null,
+                    modifier = Modifier.weight(1f)
                 )
-                HeroStatusChip(
-                    text = trunkText,
-                    tone = if (snapshot.trunkOpen.value == true) StatusTone.Warning else StatusTone.Neutral
+                DriveCell(
+                    label = stringResource(R.string.home_drive_outside),
+                    value = outside?.let { formatTemperature(it) },
+                    unit = stringResource(R.string.home_unit_celsius),
+                    hint = if (outside == null) unreported else null,
+                    modifier = Modifier.weight(1f)
+                )
+                DriveCell(
+                    label = stringResource(R.string.home_charge_status_label),
+                    value = chargeText,
+                    hint = chargeHint,
+                    modifier = Modifier.weight(1f)
                 )
             }
-            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.sm))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
-            ) {
-                HeroStatusChip(
-                    text = chargeText,
-                    tone = if (snapshot.charging.value == true) StatusTone.Success else StatusTone.Neutral
+        }
+    }
+}
+
+@Composable
+private fun GearBadge(letter: String, selected: Boolean) {
+    val colors = RoadbookTheme.colors
+    Box(
+        modifier = Modifier
+            .size(24.dp)
+            .background(
+                color = if (selected) colors.accent else colors.surfaceSunken,
+                shape = CircleShape
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = letter,
+            style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+            color = if (selected) colors.onAccent else colors.textMuted
+        )
+    }
+}
+
+@Composable
+private fun DriveCell(
+    label: String,
+    value: String?,
+    modifier: Modifier = Modifier,
+    unit: String? = null,
+    hint: String? = null,
+) {
+    val colors = RoadbookTheme.colors
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(RoadbookTheme.Radius.control),
+        color = colors.surfaceSunken
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    horizontal = RoadbookTheme.Spacing.md,
+                    vertical = RoadbookTheme.Spacing.sm
                 )
-                HeroStatusChip(
-                    text = onlineText,
-                    tone = if (snapshot.online.value == true) StatusTone.Success else StatusTone.Neutral
+        ) {
+            Text(
+                text = label,
+                style = TextStyle(fontSize = 11.sp),
+                color = colors.textMuted
+            )
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.xs))
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    text = value ?: "--",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (value != null) colors.text else colors.textMuted,
+                    maxLines = 1
+                )
+                if (value != null && unit != null) {
+                    Text(
+                        text = unit,
+                        style = TextStyle(fontSize = 11.sp),
+                        color = colors.textMuted,
+                        modifier = Modifier.padding(start = 2.dp)
+                    )
+                }
+            }
+            if (hint != null) {
+                Text(
+                    text = hint,
+                    style = TextStyle(fontSize = 10.sp),
+                    color = colors.textMuted,
+                    maxLines = 1
                 )
             }
         }
@@ -868,96 +1224,93 @@ private fun HeroCard(
 }
 
 /**
- * hero 状态小 chip：灰底 + 状态文字，异常态（Warning）文字上色。
- * 与 [StatusPill] 的差别：更紧凑（labelSmall），宽度自适应内容，可横向多枚并排。
+ * 能量条：横向电量条 +「78% · 420 km」；油量/燃油续航仅在油量有上报时出现第二条。
+ * 未知用灰轨 +「--」，不画任何弧线。
  */
 @Composable
-private fun HeroStatusChip(
-    text: String,
-    tone: StatusTone,
-    modifier: Modifier = Modifier,
-) {
+private fun EnergyStrip(snapshot: VehicleSnapshot) {
     val colors = RoadbookTheme.colors
-    val contentColor = when (tone) {
-        StatusTone.Success -> colors.success
-        StatusTone.Warning -> colors.warning
-        StatusTone.Danger -> colors.danger
-        else -> colors.textSecondary
-    }
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(RoadbookTheme.Radius.pill),
-        color = colors.chipSoft,
-        contentColor = contentColor
-    ) {
-        Text(
-            text = text,
-            modifier = Modifier.padding(
-                horizontal = RoadbookTheme.Spacing.md,
-                vertical = RoadbookTheme.Spacing.xs + 2.dp
-            ),
-            style = TextStyle(fontSize = 11.sp),
-            color = contentColor
-        )
-    }
-}
-
-/** 四宫格一行两列。 */
-@Composable
-private fun HeroQuadRow(cells: List<HeroQuadCellModel>) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.lg)
-    ) {
-        cells.forEach { cell ->
-            HeroQuadCell(
-                label = cell.label,
-                value = cell.value,
-                unit = cell.unit,
-                known = cell.known,
-                modifier = Modifier.weight(1f)
-            )
+    Column(verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)) {
+        SectionHeader(title = stringResource(R.string.home_energy_title))
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(RoadbookTheme.Radius.card),
+            color = colors.surface,
+            contentColor = colors.text
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(RoadbookTheme.CardSpacing.padding),
+                verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.lg)
+            ) {
+                EnergyRow(
+                    label = stringResource(R.string.home_battery),
+                    percent = snapshot.batteryPercent.value,
+                    rangeKm = snapshot.evRangeKm.value
+                )
+                if (snapshot.fuelPercent.value != null) {
+                    HorizontalDivider(color = colors.line)
+                    EnergyRow(
+                        label = stringResource(R.string.home_fuel),
+                        percent = snapshot.fuelPercent.value,
+                        rangeKm = snapshot.fuelRangeKm.value
+                    )
+                }
+            }
         }
     }
 }
 
-/** 四宫格单元格：标签 + NumberText 大数字。 */
 @Composable
-private fun HeroQuadCell(
+private fun EnergyRow(
     label: String,
-    value: String,
-    unit: String,
-    known: Boolean,
-    modifier: Modifier = Modifier,
+    percent: Int?,
+    rangeKm: Int?,
 ) {
-    // D3：浅色下大数字 weight 降为 700 减轻墨量过重；深色保持 800 维持对比。
-    val numberWeight = if (LocalGlassNight.current) androidx.compose.ui.text.font.FontWeight.ExtraBold
-    else androidx.compose.ui.text.font.FontWeight.Bold
-    Column(modifier = modifier) {
-        Text(
-            text = label,
-            style = TextStyle(fontSize = 11.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
-            color = RoadbookTheme.colors.textMuted
-        )
-        Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.xs))
-        NumberText(
-            value = value,
-            unit = unit,
-            known = known,
-            numberWeight = numberWeight,
-            numberSize = 22.sp,
-            unitSize = 11.sp,
-            modifier = Modifier.fillMaxWidth()
-        )
+    val colors = RoadbookTheme.colors
+    val clamped = percent?.coerceIn(0, 100)
+    val summary = "${clamped?.let { "$it%" } ?: "--"} · ${rangeKm?.let { "$it km" } ?: "--"}"
+
+    Column(verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textMuted,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = if (clamped != null) colors.text else colors.textMuted
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(RoundedCornerShape(RoadbookTheme.Radius.pill))
+                .background(colors.surfaceSunken)
+        ) {
+            if (clamped != null && clamped > 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(clamped / 100f)
+                        .fillMaxHeight()
+                        .background(
+                            color = colors.accent,
+                            shape = RoundedCornerShape(RoadbookTheme.Radius.pill)
+                        )
+                )
+            }
+        }
     }
 }
-
-private data class HeroQuadCellModel(
-    val label: String,
-    val value: String,
-    val unit: String,
-    val known: Boolean,
-)
 
 @Composable
 private fun PrimaryVehicleAction(snapshot: VehicleSnapshot, onClick: () -> Unit) {
@@ -989,96 +1342,29 @@ private fun PrimaryVehicleAction(snapshot: VehicleSnapshot, onClick: () -> Unit)
 }
 
 /**
- * 通道切换（审计 V9）：蓝牙 / 云端 双段 Segmented + 通道状态行。
+ * 车辆控制网格：SectionHeader「车辆控制」→ RoundControl 网格（3列，6 项）。
  *
- * UI 占位级：分流逻辑在 BleLiveController，此处仅展示与本地切换。
- */
-@Composable
-private fun ChannelSwitch(
-    selected: String,
-    onSelect: (String) -> Unit,
-    bleUi: BleLiveUi,
-    authorized: Boolean,
-) {
-    val colors = RoadbookTheme.colors
-    // 通道状态行随所选通道变化：云端选中时显示云端可用性（会话是否有效），蓝牙选中时看 BLE 状态。
-    val cloudSessionOk = selected == "云端" &&
-        VehicleStatusRefresher.cloudChannel(LocalContext.current.applicationContext) != null
-    val channelStatus = when {
-        !authorized -> stringResource(R.string.home_channel_unauthorized)
-        selected == "云端" ->
-            if (cloudSessionOk) stringResource(R.string.home_channel_cloud_ready)
-            else stringResource(R.string.home_channel_cloud_needs_net)
-        bleUi.connection is BleState.Ready -> stringResource(R.string.home_channel_key_authed)
-        bleUi.connection is BleState.Connecting ||
-        bleUi.connection is BleState.Authenticating ||
-        bleUi.connection is BleState.Scanning -> stringResource(R.string.home_channel_connecting)
-        else -> stringResource(R.string.home_channel_cloud_needs_net)
-    }
-    val statusColor = when {
-        !authorized -> colors.warning
-        selected == "云端" && cloudSessionOk -> colors.success
-        bleUi.connection is BleState.Ready -> colors.success
-        bleUi.connection is BleState.Connecting ||
-        bleUi.connection is BleState.Authenticating ||
-        bleUi.connection is BleState.Scanning -> colors.info
-        else -> colors.textMuted
-    }
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)
-    ) {
-        SegmentedControl(
-            options = listOf(
-                stringResource(R.string.home_channel_ble),
-                stringResource(R.string.home_channel_cloud)
-            ),
-            selected = selected,
-            onSelect = onSelect,
-            enabled = authorized
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = RoadbookTheme.Spacing.sm),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // D3：通道状态行弱化——textMuted + 11sp，贴近 Segmented 下缘 8dp。
-            Text(
-                text = channelStatus,
-                style = TextStyle(fontSize = 11.sp),
-                color = colors.textMuted
-            )
-        }
-    }
-}
-
-/**
- * 车辆控制网格：SectionHeader「车辆控制」→ RoundControl 网格（4列）。
- *
- * v3：去掉 per-control 功能分类色（蓝/青/橙/紫四色点缀导致每个圆钮颜色不同，
- * 看起来像四套组件拼起来的，审计反馈「丑爆」）。统一：白底圆 + 灰细线图标 + 灰标签，
- * 危险操作（熄火）保留 warning 描边语义。
+ * 去掉了锁车项（锁车主卡已承担）；启动/熄火按电源态合并成一个按钮。
  */
 @Composable
 private fun ControlGrid(
-    locked: Boolean?,
+    power: PowerState?,
     trunkOpen: Boolean?,
     onAction: (String) -> Unit
 ) {
+    val engineOn = power == PowerState.ACC || power == PowerState.ON || power == PowerState.READY
+    val engineKnown = power != null && power != PowerState.UNKNOWN
+    val engineLabel = when {
+        !engineKnown -> stringResource(R.string.home_action_start_stop)
+        engineOn -> stringResource(R.string.home_action_flameout)
+        else -> stringResource(R.string.home_action_start)
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.lg)) {
         SectionHeader(
             title = stringResource(R.string.home_control_section)
         )
-        // 4 列 2 行：解锁/锁车（互斥）/关车窗/车窗透气/后备箱/闪灯/寻车/启动熄火
         val controls = listOf(
-            ControlItem(
-                id = ACTION_LOCK,
-                label = if (locked == true) stringResource(R.string.home_action_unlock) else stringResource(R.string.home_action_lock),
-                iconRes = if (locked == true) RoadbookIcon.Unlock else RoadbookIcon.Lock,
-                enabled = locked != null,
-            ),
             ControlItem(
                 id = ACTION_WINDOWS,
                 label = stringResource(R.string.home_action_windows),
@@ -1091,7 +1377,11 @@ private fun ControlGrid(
             ),
             ControlItem(
                 id = ACTION_TRUNK,
-                label = if (trunkOpen == true) stringResource(R.string.home_action_trunk_close) else stringResource(R.string.home_action_trunk),
+                label = if (trunkOpen == true) {
+                    stringResource(R.string.home_action_trunk_close)
+                } else {
+                    stringResource(R.string.home_action_trunk)
+                },
                 iconRes = RoadbookIcon.Trunk,
             ),
             ControlItem(
@@ -1105,20 +1395,15 @@ private fun ControlGrid(
                 iconRes = RoadbookIcon.Pin,
             ),
             ControlItem(
-                id = ACTION_START,
-                label = stringResource(R.string.home_action_start),
+                id = if (engineOn) ACTION_FLAMEOUT else ACTION_START,
+                label = engineLabel,
                 iconRes = RoadbookIcon.Power,
-                danger = true,
-            ),
-            ControlItem(
-                id = ACTION_FLAMEOUT,
-                label = stringResource(R.string.home_action_flameout),
-                iconRes = RoadbookIcon.Power,
-                danger = true,
+                enabled = engineKnown,
+                danger = engineOn,
             ),
         )
-        // 4 列布局：第一行 4 个，第二行 4 个，网格对齐不留空位
-        controls.chunked(4).forEach { rowItems ->
+        // 3 列布局：两行各 3 个，网格对齐不留空位
+        controls.chunked(3).forEach { rowItems ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.lg)
@@ -1133,7 +1418,7 @@ private fun ControlGrid(
                         modifier = Modifier.weight(1f)
                     )
                 }
-                repeat(4 - rowItems.size) {
+                repeat(3 - rowItems.size) {
                     Spacer(modifier = Modifier.weight(1f))
                 }
             }
@@ -1154,8 +1439,6 @@ private fun ClimateCard(snapshot: VehicleSnapshot, onToggleAc: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val acState = snapshot.ac.value
     val target = acState?.targetC
-    val inside = acState?.insideC ?: snapshot.insideTempC.value
-    val outside = acState?.outsideC ?: snapshot.outsideTempC.value
     val isOn = acState?.on == true
     val missing = stringResource(R.string.home_value_missing)
     val targetText = formatTemperature(target).ifBlank { missing }
@@ -1169,11 +1452,11 @@ private fun ClimateCard(snapshot: VehicleSnapshot, onToggleAc: () -> Unit) {
             .fillMaxWidth()
             .shadow(
                 elevation = 8.dp,
-                shape = RoundedCornerShape(GlassRadius.component),
+                shape = RoundedCornerShape(RoadbookTheme.Radius.card),
                 ambientColor = Color(0x0F15181D),
                 spotColor = Color(0x1A15181D)
             ),
-        shape = RoundedCornerShape(GlassRadius.component),
+        shape = RoundedCornerShape(RoadbookTheme.Radius.card),
         color = colors.surface,
         contentColor = colors.onSurface
     ) {
@@ -1192,24 +1475,11 @@ private fun ClimateCard(snapshot: VehicleSnapshot, onToggleAc: () -> Unit) {
                     .padding(
                         horizontal = RoadbookTheme.Spacing.lg,
                         vertical = RoadbookTheme.Spacing.md
-                    ),
-                horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)
+                    )
             ) {
                 ClimateMetric(
                     label = stringResource(R.string.home_climate_target),
                     value = target,
-                    missing = missing,
-                    modifier = Modifier.weight(1f)
-                )
-                ClimateMetric(
-                    label = stringResource(R.string.home_climate_inside),
-                    value = inside,
-                    missing = missing,
-                    modifier = Modifier.weight(1f)
-                )
-                ClimateMetric(
-                    label = stringResource(R.string.home_climate_outside),
-                    value = outside,
                     missing = missing,
                     modifier = Modifier.weight(1f)
                 )
@@ -1255,7 +1525,6 @@ private fun ClimateMetric(
 private fun VehicleCondition(snapshot: VehicleSnapshot) {
     val missing = stringResource(R.string.home_value_missing)
     val tireUnit = stringResource(R.string.home_unit_kilopascals)
-    val temperatureUnit = stringResource(R.string.home_unit_celsius)
 
     // 逐项车门/车窗状态
     val doorLabels = mapOf(
@@ -1270,58 +1539,34 @@ private fun VehicleCondition(snapshot: VehicleSnapshot) {
         Window.FR to stringResource(R.string.home_window_fr),
         Window.RL to stringResource(R.string.home_window_rl),
         Window.RR to stringResource(R.string.home_window_rr),
-        Window.SUNROOF to stringResource(R.string.home_window_sunroof),
     )
     val doorMetrics = Door.entries.mapNotNull { door ->
         val field = snapshot.doorsOpen[door] ?: return@mapNotNull null
         ConditionMetric(
             label = doorLabels[door] ?: door.name,
-            value = if (field.value == true) {
-                stringResource(R.string.home_state_open)
-            } else {
-                stringResource(R.string.home_state_closed)
+            value = when (field.value) {
+                true -> stringResource(R.string.home_state_open)
+                false -> stringResource(R.string.home_state_closed)
+                null -> missing
             },
             unit = "",
             warn = field.value == true,
         )
     }
-    val windowMetrics = Window.entries.mapNotNull { win ->
+    val windowMetrics = listOf(Window.FL, Window.FR, Window.RL, Window.RR).mapNotNull { win ->
         val field = snapshot.windowsOpen[win] ?: return@mapNotNull null
         ConditionMetric(
             label = windowLabels[win] ?: win.name,
-            value = if (field.value == true) {
-                stringResource(R.string.home_state_open)
-            } else {
-                stringResource(R.string.home_state_closed)
+            value = when (field.value) {
+                true -> stringResource(R.string.home_state_open)
+                false -> stringResource(R.string.home_state_closed)
+                null -> missing
             },
             unit = "",
             warn = field.value == true,
         )
     }
 
-    val gearText = when (snapshot.gear.value) {
-        Gear.P -> stringResource(R.string.home_gear_p)
-        Gear.R -> stringResource(R.string.home_gear_r)
-        Gear.N -> stringResource(R.string.home_gear_n)
-        Gear.D -> stringResource(R.string.home_gear_d)
-        null, Gear.UNKNOWN -> missing
-    }
-    val speedText = snapshot.speedKph.value?.toString() ?: missing
-    val chargingInfo = when {
-        snapshot.charging.value == true -> {
-            val power = snapshot.chargePowerKw.value
-            val remain = snapshot.chargeRemainMin.value
-            buildString {
-                append(stringResource(R.string.home_status_charging))
-                power?.let { append(" · ").append(formatTemperature(it)).append(" kW") }
-                remain?.let { append(" · ").append(it).append(" min") }
-            }
-        }
-        else -> when (snapshot.charging.value) {
-            false -> stringResource(R.string.home_status_not_charging)
-            else -> missing
-        }
-    }
     val skylightText = when (snapshot.skylightOpen.value) {
         true -> stringResource(R.string.home_state_open)
         false -> stringResource(R.string.home_state_closed)
@@ -1346,24 +1591,10 @@ private fun VehicleCondition(snapshot: VehicleSnapshot) {
         )
         add(
             ConditionMetric(
-                label = stringResource(R.string.home_gear_label),
-                value = gearText,
-                unit = ""
-            )
-        )
-        add(
-            ConditionMetric(
-                label = stringResource(R.string.home_speed_label),
-                value = speedText,
-                unit = stringResource(R.string.home_unit_kmh)
-            )
-        )
-        add(
-            ConditionMetric(
-                label = stringResource(R.string.home_charge_status_label),
-                value = chargingInfo,
+                label = stringResource(R.string.home_window_sunroof),
+                value = skylightText,
                 unit = "",
-                warn = snapshot.charging.value == true,
+                warn = snapshot.skylightOpen.value == true,
             )
         )
         add(
@@ -1389,20 +1620,6 @@ private fun VehicleCondition(snapshot: VehicleSnapshot) {
                 )
             )
         }
-        add(
-            ConditionMetric(
-                label = stringResource(R.string.home_inside_temperature),
-                value = temperatureText(snapshot.insideTempC.value, missing),
-                unit = temperatureUnit
-            )
-        )
-        add(
-            ConditionMetric(
-                label = stringResource(R.string.home_outside_temperature),
-                value = temperatureText(snapshot.outsideTempC.value, missing),
-                unit = temperatureUnit
-            )
-        )
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)) {
@@ -1443,10 +1660,18 @@ private data class ConditionMetric(
     val warn: Boolean = false,
 )
 
-private fun temperatureText(value: Double?, missing: String): String {
-    val formatted = formatTemperature(value)
-    return formatted.ifBlank { missing }
+@Composable
+private fun syncTimeText(lastVehicleRefreshAt: Long): String {
+    if (lastVehicleRefreshAt <= 0L) {
+        return stringResource(R.string.home_sync_never)
+    }
+    val clock = remember(lastVehicleRefreshAt) { formatClock(lastVehicleRefreshAt) }
+    return stringResource(R.string.home_sync_at, clock)
 }
+
+/** 时间戳 → HH:mm（本地时区）。 */
+private fun formatClock(at: Long): String =
+    SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(at))
 
 private fun formatTemperature(value: Double?): String {
     if (value == null || !value.isFinite()) return ""

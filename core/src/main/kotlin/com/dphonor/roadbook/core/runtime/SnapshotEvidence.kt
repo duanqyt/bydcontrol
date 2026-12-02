@@ -45,7 +45,8 @@ internal data class SnapshotEvidence(
 
     companion object {
         fun of(snapshot: VehicleSnapshot): SnapshotEvidence {
-            val serverSampleAt = snapshot.observedAt
+            // 优先用车端/服务端样本时间；旧数据/旧测试没有 sampleAt 时回退 observedAt。
+            val serverSampleAt = snapshot.sampleAt.takeIf { it > 0L } ?: snapshot.observedAt
             val hasSample = serverSampleAt > 0L
 
             // 车门：四门（FL/FR/RL/RR）全已知才算 doorKnown；任一为真即开门。

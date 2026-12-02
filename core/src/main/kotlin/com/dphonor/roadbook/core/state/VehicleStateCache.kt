@@ -84,17 +84,25 @@ object VehicleStateCache {
         val powerStateName: String? get() = null
         val speedKph: Int? get() = null
         val gearName: String? get() = null
+
+        /** 车端/服务端样本时间（ms）；null/<=0 表示未知，落盘时回退为本机时间。 */
+        val sampleAt: Long? get() = null
+
+        /** 本帧来源：BLE 车况帧默认 BLE，云端补丁适配器覆盖为 CLOUD。 */
+        val source: Source get() = Source.BLE
     }
 
     fun applyVehicleStatus(status: VehicleStatusFields) {
         val at = now()
+        val src = status.source
         _state.update { cur ->
             var s = cur
-            fun <T> set(field: Field<T>?, value: T?): Field<T>? =
-                if (value != null && field != null) Field(value, Source.BLE, at) else field
+            // 空帧保护：只有真正写入了至少一个非 null 字段，才刷新时间/新鲜度。
+            var wrote = false
 
             if (status.locked != null) {
-                s = s.copy(locked = Field(status.locked, Source.BLE, at))
+                s = s.copy(locked = Field(status.locked, src, at))
+                wrote = true
             }
             status.doorOpenMap.forEach { (slot, open) ->
                 if (open != null) {
@@ -107,9 +115,10 @@ object VehicleStateCache {
                         VehicleStatusFields.DoorSlot.TRUNK -> Door.TRUNK
                     }
                     val doors = s.doorsOpen.toMutableMap()
-                    doors[door] = Field(open, Source.BLE, at)
+                    doors[door] = Field(open, src, at)
                     s = s.copy(doorsOpen = doors)
-                    if (door == Door.TRUNK) s = s.copy(trunkOpen = Field(open, Source.BLE, at))
+                    if (door == Door.TRUNK) s = s.copy(trunkOpen = Field(open, src, at))
+                    wrote = true
                 }
             }
             status.windowOpenMap.forEach { (slot, open) ->
@@ -122,34 +131,37 @@ object VehicleStateCache {
                         VehicleStatusFields.WindowSlot.SUNROOF -> Window.SUNROOF
                     }
                     val windows = s.windowsOpen.toMutableMap()
-                    windows[win] = Field(open, Source.BLE, at)
+                    windows[win] = Field(open, src, at)
                     s = s.copy(windowsOpen = windows)
-                    if (win == Window.SUNROOF) s = s.copy(skylightOpen = Field(open, Source.BLE, at))
+                    if (win == Window.SUNROOF) s = s.copy(skylightOpen = Field(open, src, at))
+                    wrote = true
                 }
             }
             status.tireKpaList.forEachIndexed { idx, kpa ->
                 if (kpa != null && idx < 4) {
                     val tires = s.tireKpa.toMutableList()
-                    tires[idx] = Field(kpa, Source.BLE, at)
+                    tires[idx] = Field(kpa, src, at)
                     s = s.copy(tireKpa = tires)
+                    wrote = true
                 }
             }
-            status.batteryPercent?.let { s = s.copy(batteryPercent = Field(it, Source.BLE, at)) }
-            status.evRangeKm?.let { s = s.copy(evRangeKm = Field(it, Source.BLE, at)) }
-            status.fuelPercent?.let { s = s.copy(fuelPercent = Field(it, Source.BLE, at)) }
-            status.fuelRangeKm?.let { s = s.copy(fuelRangeKm = Field(it, Source.BLE, at)) }
-            status.totalMileageKm?.let { s = s.copy(totalMileageKm = Field(it, Source.BLE, at)) }
-            status.charging?.let { s = s.copy(charging = Field(it, Source.BLE, at)) }
-            status.chargePowerKw?.let { s = s.copy(chargePowerKw = Field(it, Source.BLE, at)) }
-            status.chargeRemainMin?.let { s = s.copy(chargeRemainMin = Field(it, Source.BLE, at)) }
-            status.insideTempC?.let { s = s.copy(insideTempC = Field(it, Source.BLE, at)) }
-            status.outsideTempC?.let { s = s.copy(outsideTempC = Field(it, Source.BLE, at)) }
+            status.batteryPercent?.let { s = s.copy(batteryPercent = Field(it, src, at)); wrote = true }
+            status.evRangeKm?.let { s = s.copy(evRangeKm = Field(it, src, at)); wrote = true }
+            status.fuelPercent?.let { s = s.copy(fuelPercent = Field(it, src, at)); wrote = true }
+            status.fuelRangeKm?.let { s = s.copy(fuelRangeKm = Field(it, src, at)); wrote = true }
+            status.totalMileageKm?.let { s = s.copy(totalMileageKm = Field(it, src, at)); wrote = true }
+            status.charging?.let { s = s.copy(charging = Field(it, src, at)); wrote = true }
+            status.chargePowerKw?.let { s = s.copy(chargePowerKw = Field(it, src, at)); wrote = true }
+            status.chargeRemainMin?.let { s = s.copy(chargeRemainMin = Field(it, src, at)); wrote = true }
+            status.insideTempC?.let { s = s.copy(insideTempC = Field(it, src, at)); wrote = true }
+            status.outsideTempC?.let { s = s.copy(outsideTempC = Field(it, src, at)); wrote = true }
             if (status.acOn != null || status.acTargetTempC != null) {
                 val ac = (s.ac.value ?: AcState()).copy(
                     on = status.acOn ?: s.ac.value?.on,
                     targetC = status.acTargetTempC ?: s.ac.value?.targetC,
                 )
-                s = s.copy(ac = Field(ac, Source.BLE, at))
+                s = s.copy(ac = Field(ac, src, at))
+                wrote = true
             }
             status.powerStateName?.let { ps ->
                 val mapped = when (ps) {
@@ -159,7 +171,10 @@ object VehicleStateCache {
                     "READY" -> PowerState.READY
                     else -> null
                 }
-                if (mapped != null) s = s.copy(power = Field(mapped, Source.BLE, at))
+                if (mapped != null) {
+                    s = s.copy(power = Field(mapped, src, at))
+                    wrote = true
+                }
             }
             status.gearName?.let { g ->
                 val mapped = when (g) {
@@ -169,17 +184,31 @@ object VehicleStateCache {
                     "D" -> Gear.D
                     else -> null
                 }
-                if (mapped != null) s = s.copy(gear = Field(mapped, Source.BLE, at))
+                if (mapped != null) {
+                    s = s.copy(gear = Field(mapped, src, at))
+                    wrote = true
+                }
             }
-            status.speedKph?.let { s = s.copy(speedKph = Field(it, Source.BLE, at)) }
-            s.copy(observedAt = at, stale = false)
+            status.speedKph?.let { s = s.copy(speedKph = Field(it, src, at)); wrote = true }
+
+            if (!wrote) return@update cur
+            // BLE 帧到达即样本时间；云端若无服务端样本时间则保持 0（未知），
+            // 绝不能用本机时间冒充车端样本时间，否则安全门会把旧数据当新鲜。
+            val sample = status.sampleAt?.takeIf { it > 0 }
+                ?: if (src == Source.BLE) at else 0L
+            s.copy(
+                observedAt = at,
+                fetchAt = at,
+                sampleAt = sample,
+                stale = false,
+            )
         }
     }
 
     /**
      * 云端车况补丁写入：把 [VehiclePatch]（由 CloudStatusBridge.toPatch 产出）
      * 一一映射为 [VehicleStatusFields]，再复用 [applyVehicleStatus] 落盘。
-     * 来源在补丁内已是 Source.CLOUD，落盘后按帧来源保持一致（不改动字段内来源）。
+     * 适配器固定 source=CLOUD、sampleAt=patch.sampleAt；空补丁不会刷新时间/新鲜度。
      */
     fun applyPatch(patch: VehiclePatch) {
         applyVehicleStatus(PatchStatusFields(patch))
@@ -194,6 +223,12 @@ object VehicleStateCache {
     ) : VehicleStatusFields {
 
         private val f = patch.fields
+
+        override val source: Source
+            get() = Source.CLOUD
+
+        override val sampleAt: Long?
+            get() = patch.sampleAt
 
         override val doorOpenMap: Map<VehicleStatusFields.DoorSlot, Boolean?>
             get() = buildMap {
@@ -309,6 +344,8 @@ object VehicleStateCache {
             ac = Field(AcState()),
             alarms = Field(emptyList()),
             observedAt = 0L,
+            sampleAt = 0L,
+            fetchAt = 0L,
             stale = true,
         )
     }

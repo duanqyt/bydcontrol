@@ -4,7 +4,6 @@ import com.dphonor.roadbook.core.domain.Confirmation
 import com.dphonor.roadbook.core.domain.ActionId
 import com.dphonor.roadbook.core.domain.CommandResult
 import com.dphonor.roadbook.core.domain.Channel
-import com.dphonor.roadbook.core.error.AppError
 import com.dphonor.roadbook.core.model.Door
 import com.dphonor.roadbook.core.model.Field
 import com.dphonor.roadbook.core.model.Gear
@@ -19,87 +18,240 @@ import com.dphonor.roadbook.core.runtime.presence.SceneGuard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * [GuardActionExecutor] 拦截链 + 复核记录单测（阶段 3）。
- * 验证：拦截链未放行时不发帧并记录；放行时发帧并按车况复核记录。
+ * [GuardActionExecutor] 拦截链 + 串行安全链 + 复核记录单测（阶段 3）。
+ *
+ * 重点覆盖：
+ *  - 锁车+关窗必须先锁车、锁车复核通过后才关窗；
+ *  - 锁车未确认时立即断路，绝不继续熄火；
+ *  - BLE 只回 Sent 但车况复核通过，同样算成功。
  */
 class GuardActionExecutorTest {
 
-    private val now = 1_764_000_000_000L
     private val guard = SceneGuard()
 
-    private fun vehicle(
-        locked: Boolean = true,
-        poweredOn: Boolean = false,
-        speed: Int? = 0,
-        gear: Gear? = Gear.P,
-        doorOpen: Boolean = false,
-    ): VehicleSnapshot {
-        val doors = Door.entries.associateWith { Field(doorOpen, Source.CLOUD, now) }
-        val windows = Window.entries.associateWith { Field(false, Source.CLOUD, now) }
-        return VehicleSnapshot(
-            power = Field(
-                if (poweredOn) PowerState.ON else PowerState.OFF,
-                Source.CLOUD, now,
-            ),
-            speedKph = Field(speed, Source.CLOUD, now),
-            gear = Field(gear, Source.CLOUD, now),
-            locked = Field(locked, Source.CLOUD, now),
-            doorsOpen = doors,
-            windowsOpen = windows,
-            trunkOpen = Field(false, Source.CLOUD, now),
-            observedAt = now,
-        )
+    /** 测试用可变化的车辆状态：发帧后由假 Sender 改写，快照每次按时钟重新生成。 */
+    private class VehicleState(
+        var locked: Boolean = false,
+        var windowsOpen: Boolean = false,
+        var poweredOn: Boolean = false,
+    ) {
+        fun snapshot(): VehicleSnapshot {
+            val at = System.currentTimeMillis()
+            val doors = Door.entries.associateWith { Field(false, Source.CLOUD, at) }
+            val windows = Window.entries.associateWith { Field(windowsOpen, Source.CLOUD, at) }
+            return VehicleSnapshot(
+                power = Field(
+                    if (poweredOn) PowerState.ON else PowerState.OFF,
+                    Source.CLOUD, at,
+                ),
+                speedKph = Field(0, Source.CLOUD, at),
+                gear = Field(Gear.P, Source.CLOUD, at),
+                locked = Field(locked, Source.CLOUD, at),
+                doorsOpen = doors,
+                windowsOpen = windows,
+                trunkOpen = Field(false, Source.CLOUD, at),
+                observedAt = at,
+                sampleAt = at,
+            )
+        }
     }
 
-    private class RecordingSender : GuardActionExecutor.Sender {
-        var bleSent = 0
-        var cloudSent = 0
+    /** 假 Sender：记录动作顺序，并把动作效果写回 [VehicleState]。 */
+    private class EffectSender(
+        private val state: VehicleState,
+        /** false 时模拟“发了锁车但车没锁上”，用于验证断路。 */
+        var lockHasEffect: Boolean = true,
+        /** 返回类型可替换（Confirmed / Sent / Failed）。 */
+        var reply: (ActionId) -> CommandResult = {
+            CommandResult.Confirmed("r", Channel.BLE, Confirmation.STATE_0X3D, 50)
+        },
+    ) : GuardActionExecutor.Sender {
+        val bleActions = ArrayList<ActionId>()
+        val cloudActions = ArrayList<ActionId>()
+
         override suspend fun sendBle(action: ActionId): CommandResult {
-            bleSent++
-            return CommandResult.Confirmed("r", Channel.BLE, Confirmation.STATE_0X3D, 50)
+            bleActions += action
+            apply(action)
+            return reply(action)
         }
 
         override suspend fun sendCloud(action: ActionId): CommandResult {
-            cloudSent++
-            return CommandResult.Confirmed("r", Channel.CLOUD, Confirmation.CLOUD_RESULT, 80)
+            cloudActions += action
+            apply(action)
+            return reply(action)
+        }
+
+        private fun apply(action: ActionId) {
+            when (action) {
+                ActionId.LOCK -> if (lockHasEffect) state.locked = true
+                ActionId.UNLOCK -> state.locked = false
+                ActionId.WINDOWS_CLOSE -> state.windowsOpen = false
+                ActionId.ENGINE_STOP -> state.poweredOn = false
+                else -> Unit
+            }
         }
     }
 
-    private fun executor(sender: GuardActionExecutor.Sender): Pair<GuardActionExecutor, ActionFeedback> {
+    private fun executor(
+        sender: GuardActionExecutor.Sender,
+        state: VehicleState,
+        verifyTimeoutMs: Long = 1_500L,
+    ): Pair<GuardActionExecutor, ActionFeedback> {
         val feedback = ActionFeedback(InMemoryKeyValueStore())
         val ex = GuardActionExecutor(
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
             sceneGuard = guard,
             feedback = feedback,
             sender = sender,
+            snapshotProvider = { state.snapshot() },
+            verifyTimeoutMs = verifyTimeoutMs,
+            verifyPollMs = 20L,
         )
         return ex to feedback
     }
 
     @Test
-    fun blockedChain_doesNotSend_recordsBlock() = runTest {
-        val sender = RecordingSender()
-        val (ex, feedback) = executor(sender)
-        // 门开着：离开锁车链被 SceneGuard 拦截。
+    fun lockCloseWindows_locksFirst_thenClosesWindowsAfterVerification() = runBlocking {
+        val state = VehicleState(locked = false, windowsOpen = true)
+        val sender = EffectSender(state)
+        val (ex, feedback) = executor(sender, state)
+
         ex.execute(
-            chain = GuardActionGate.Chain.LEAVE_LOCK,
-            snapshot = vehicle(doorOpen = true),
-            now = now,
+            chain = GuardActionGate.Chain.LOCK_CLOSE_WINDOWS,
+            snapshot = state.snapshot(),
+            now = System.currentTimeMillis(),
             lastRssi = -80,
             charging = false,
             tempPaused = false,
             tempPark = false,
             cloudFallback = false,
         )
-        assertEquals("拦截时不应发帧", 0, sender.bleSent)
+        waitFor(feedback)
+
+        assertEquals(
+            "必须先 LOCK 再 WINDOWS_CLOSE，不能互相替换",
+            listOf(ActionId.LOCK, ActionId.WINDOWS_CLOSE),
+            sender.bleActions,
+        )
+        val entry = feedback.entries.first()
+        assertTrue("锁车+关窗复核通过应算成功", entry.ok)
+        assertTrue("成功详情应写明已确认", entry.detail.startsWith("已确认"))
+        assertTrue(entry.verifiedLock)
+        assertFalse(entry.pending)
+    }
+
+    @Test
+    fun lockFailure_stopsBeforeFlameout() = runBlocking {
+        val state = VehicleState(locked = false, poweredOn = true)
+        // 发了 LOCK 但车没锁上：复核矛盾 → 必须停止，不能继续发 0x09。
+        val sender = EffectSender(state, lockHasEffect = false)
+        val (ex, feedback) = executor(sender, state)
+
+        ex.execute(
+            chain = GuardActionGate.Chain.LOCK_FLAMEOUT,
+            snapshot = state.snapshot(),
+            now = System.currentTimeMillis(),
+            lastRssi = -88,
+            charging = false,
+            tempPaused = false,
+            tempPark = false,
+            cloudFallback = false,
+            outsidePresence = true,
+        )
+        waitFor(feedback)
+
+        assertEquals("只应发出锁车帧", listOf(ActionId.LOCK), sender.bleActions)
+        assertFalse("锁车未确认时不应发熄火帧", sender.bleActions.contains(ActionId.ENGINE_STOP))
+        val entry = feedback.entries.first()
+        assertFalse(entry.ok)
+        assertTrue("应明确记录已停止熄火：${entry.detail}",
+            entry.detail.contains("锁车未确认，已停止熄火"))
+        assertFalse(entry.verifiedPowerOff)
+    }
+
+    @Test
+    fun sentButVerified_countsAsSuccess() = runBlocking {
+        val state = VehicleState(locked = false)
+        val sender = EffectSender(state) { action ->
+            CommandResult.Sent("r", Channel.BLE, 30)
+        }
+        val (ex, feedback) = executor(sender, state)
+
+        ex.execute(
+            chain = GuardActionGate.Chain.LEAVE_LOCK,
+            snapshot = state.snapshot(),
+            now = System.currentTimeMillis(),
+            lastRssi = -88,
+            charging = false,
+            tempPaused = false,
+            tempPark = false,
+            cloudFallback = false,
+        )
+        waitFor(feedback)
+
+        val entry = feedback.entries.first()
+        assertTrue("BLE 返回 Sent 但车况复核通过也算成功", entry.ok)
+        assertTrue("详情应说明复核通过：${entry.detail}", entry.detail.contains("复核通过"))
+        assertTrue(entry.verifiedLock)
+    }
+
+    @Test
+    fun lockFlameout_verifiesLock_rerunsIgnitionGate_thenStopsEngine() = runBlocking {
+        val state = VehicleState(locked = false, poweredOn = true)
+        val sender = EffectSender(state)
+        val (ex, feedback) = executor(sender, state)
+
+        ex.execute(
+            chain = GuardActionGate.Chain.LOCK_FLAMEOUT,
+            snapshot = state.snapshot(),
+            now = System.currentTimeMillis(),
+            lastRssi = -88,
+            charging = false,
+            tempPaused = false,
+            tempPark = false,
+            cloudFallback = false,
+            outsidePresence = true,
+        )
+        waitFor(feedback)
+
+        assertEquals(
+            listOf(ActionId.LOCK, ActionId.ENGINE_STOP),
+            sender.bleActions,
+        )
+        val entry = feedback.entries.first()
+        assertTrue(entry.ok)
+        assertTrue(entry.detail.contains("熄火已确认"))
+        assertTrue(entry.verifiedLock)
+        assertTrue(entry.verifiedPowerOff)
+    }
+
+    @Test
+    fun blockedChain_doesNotSend_recordsBlock() = runBlocking {
+        val state = VehicleState(locked = false)
+        val doors = Door.entries.associateWith { Field(true, Source.CLOUD, System.currentTimeMillis()) }
+        val openDoor = state.snapshot().copy(doorsOpen = doors)
+        val sender = EffectSender(state)
+        val (ex, feedback) = executor(sender, state)
+
+        ex.execute(
+            chain = GuardActionGate.Chain.LEAVE_LOCK,
+            snapshot = openDoor,
+            now = System.currentTimeMillis(),
+            lastRssi = -80,
+            charging = false,
+            tempPaused = false,
+            tempPark = false,
+            cloudFallback = false,
+        )
+        assertEquals("拦截时不应发帧", 0, sender.bleActions.size)
         val last = feedback.entries.firstOrNull()
         assertTrue("拦截应记录一条失败动作", last != null)
         assertFalse(last!!.ok)
@@ -107,52 +259,32 @@ class GuardActionExecutorTest {
     }
 
     @Test
-    fun allowedChain_sendsAndRecords() = runBlocking {
-        val sender = RecordingSender()
-        val (ex, feedback) = executor(sender)
-        // 干净车况 + 强信号：解锁链放行并发帧。
-        ex.execute(
-            chain = GuardActionGate.Chain.APPROACH_UNLOCK,
-            snapshot = vehicle(),
-            now = now,
-            lastRssi = -50,
-            charging = false,
-            tempPaused = false,
-            tempPark = false,
-            cloudFallback = false,
-        )
-        // 等待异步发帧协程完成。
-        waitFor(feedback)
-        assertEquals(1, sender.bleSent)
-        val last = feedback.entries.first()
-        assertFalse("未确认前默认非完成态", last.pending)
-    }
-
-    @Test
     fun tempPaused_blocksBeforeSend() = runBlocking {
-        val sender = RecordingSender()
-        val (ex, _) = executor(sender)
+        val state = VehicleState(locked = false)
+        val sender = EffectSender(state)
+        val (ex, _) = executor(sender, state)
         ex.execute(
             chain = GuardActionGate.Chain.APPROACH_UNLOCK,
-            snapshot = vehicle(),
-            now = now,
+            snapshot = state.snapshot(),
+            now = System.currentTimeMillis(),
             lastRssi = -50,
             charging = false,
             tempPaused = true,
             tempPark = false,
             cloudFallback = false,
         )
-        assertEquals("临时暂停不应发帧", 0, sender.bleSent)
+        assertEquals("临时暂停不应发帧", 0, sender.bleActions.size)
     }
 
     @Test
     fun cloudFallback_usesCloudChannel() = runBlocking {
-        val sender = RecordingSender()
-        val (ex, feedback) = executor(sender)
+        val state = VehicleState(locked = false)
+        val sender = EffectSender(state)
+        val (ex, feedback) = executor(sender, state)
         ex.execute(
             chain = GuardActionGate.Chain.CLOUD_FALLBACK_LOCK,
-            snapshot = vehicle(),
-            now = now,
+            snapshot = state.snapshot(),
+            now = System.currentTimeMillis(),
             lastRssi = -90,
             charging = false,
             tempPaused = false,
@@ -160,15 +292,16 @@ class GuardActionExecutorTest {
             cloudFallback = true,
         )
         waitFor(feedback)
-        assertEquals("云端兜底应走云通道", 1, sender.cloudSent)
+        assertEquals("云端兜底应走云通道", 1, sender.cloudActions.size)
+        assertEquals(0, sender.bleActions.size)
     }
 
     /** 轮询等待反馈记录完成（发帧协程异步完成，条目非 pending）。 */
     private suspend fun waitFor(feedback: ActionFeedback) {
-        for (i in 0 until 200) {
+        for (i in 0 until 400) {
             val e = feedback.entries.firstOrNull()
             if (e != null && !e.pending) return
-            kotlinx.coroutines.delay(10)
+            delay(10)
         }
     }
 }

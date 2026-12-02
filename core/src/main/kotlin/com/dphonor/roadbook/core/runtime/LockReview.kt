@@ -52,6 +52,10 @@ object LockReview {
     const val LABEL_UNLOCKED_POWERED = "已解锁 · 车辆仍上电"
     const val LABEL_UNLOCK_UNCONFIRMED = "指令已发送，但车况未确认，请手动检查"
 
+    /** 车况明确与目标相反（不是“未确认”，是失败）。 */
+    const val LABEL_LOCK_CONTRADICTED = "锁车未成功，请手动检查"
+    const val LABEL_UNLOCK_CONTRADICTED = "解锁未成功，请手动检查"
+
     /**
      * @param actionAt 动作下发时刻（毫秒）。车况服务端样本时间必须 ≥ 该时刻才算新鲜。
      * @param maxAgeMs 车况样本允许的最大年龄（毫秒）。锁/门/窗默认 30s，与 [ControlVerifier] 一致。
@@ -114,7 +118,7 @@ object LockReview {
         if (action == Action.LOCK) LABEL_LOCK_UNCONFIRMED else LABEL_UNLOCK_UNCONFIRMED
 
     private fun contradictedLabel(action: Action): String =
-        if (action == Action.LOCK) LABEL_LOCK_UNCONFIRMED else LABEL_UNLOCK_UNCONFIRMED
+        if (action == Action.LOCK) LABEL_LOCK_CONTRADICTED else LABEL_UNLOCK_CONTRADICTED
 
     private fun poweredLabel(action: Action, powered: Boolean): String =
         if (action == Action.LOCK) {

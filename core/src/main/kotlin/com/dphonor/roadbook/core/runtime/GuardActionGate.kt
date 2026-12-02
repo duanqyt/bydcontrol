@@ -61,6 +61,7 @@ object GuardActionGate {
      * @param tempPark 是否临时下车模式
      * @param cloudFallback 是否云端兜底链（决定是否追加 [CloudControlSafety]）
      * @param lastRssi 最近实测 RSSI（dBm），用于钥匙在车内等判据；无样本传 -999
+     * @param outsidePresence 是否已确认车外/离开中（熄火链的等价证明；不能硬编码 true）
      */
     fun check(
         chain: Chain,
@@ -72,6 +73,7 @@ object GuardActionGate {
         tempPark: Boolean = false,
         cloudFallback: Boolean = false,
         lastRssi: Int = -999,
+        outsidePresence: Boolean = false,
     ): Verdict {
         // 1) 场景守卫：锁车族（false）与解锁族（true）走不同语义拦截。
         val isLockFamily = chain != Chain.APPROACH_UNLOCK
@@ -87,7 +89,8 @@ object GuardActionGate {
             vehicleFresh = snapshot?.observedAt != null &&
                 now - snapshot.observedAt <= VEHICLE_FRESH_MS,
             relaxed = true,
-            windowBlockEnabled = chain == Chain.LOCK_CLOSE_WINDOWS,
+            // 车窗未关不能拦锁车/关窗链：否则“窗开→锁车+关窗”的自愈链永远走不到执行器。
+            windowBlockEnabled = false,
             blockLockWhenPowered = false,
             pauseWhenCharging = false,
             tempPark = tempPark,
@@ -121,13 +124,14 @@ object GuardActionGate {
         }
 
         // 4) 熄火链：追加 IgnitionGate（锁车已确认 + 0x09 独立门）。
+        // 预检按执行器的串行链语义：执行器会先锁车并复核，再发 0x09，
+        // 因此这里用 lockConfirmed=true 做前置，不能因为“当前还未锁”把整条链拦掉。
         if (chain == Chain.LOCK_FLAMEOUT) {
-            val locked = snapshot?.locked?.value == true
             val ig = IgnitionGate.evaluate(
                 snapshot = snapshot,
-                lockConfirmed = locked,
+                lockConfirmed = true,
                 now = now,
-                outsidePresence = true,
+                outsidePresence = outsidePresence,
             )
             if (ig.skip || !ig.allowSend) {
                 return Verdict(chain, false, "IGNITION_GATE", ig.reason)

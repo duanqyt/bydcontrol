@@ -63,7 +63,12 @@ data class VehicleSnapshot(
     val outsideTempC: Field<Double> = Field(),
     val ac: Field<AcState> = Field(),
     val alarms: Field<List<Alarm>> = Field(),
+    /** 兼容旧口径的“最近一次有效写入”时间（本机时钟），保留给现有新鲜度判定。 */
     val observedAt: Long = 0L,
+    /** 车端/服务端样本时间（ms，0=未知）；与 [observedAt] 分离，云端优先用服务端时间。 */
+    val sampleAt: Long = 0L,
+    /** 本机拉取/写入时间（ms，0=未知）。 */
+    val fetchAt: Long = 0L,
     val stale: Boolean = true,
 )
 
@@ -78,4 +83,6 @@ enum class VehicleField {
 /** 稀疏补丁：只携带本次更新的字段。 */
 data class VehiclePatch(
     val fields: Map<VehicleField, Field<*>>,
+    /** 车端/服务端样本时间（ms，0=未知）；由云端 toPatch 填入，不能用本机时间冒充。 */
+    val sampleAt: Long = 0L,
 )

@@ -34,7 +34,7 @@
 
     <string name="ble_real_title">真实 BLE 直连</string>
     <string name="ble_key_none">未导入车钥匙，导入后才能连接</string>
-    <string name="ble_key_ready">钥匙 %1$s · keyNo %2$s</string>
+    <string name="ble_key_ready">车钥匙 · %1$s · keyNo %2$s</string>
     <string name="ble_action_connect">连接车辆</string>
     <string name="ble_action_disconnect">断开</string>
     <string name="ble_action_import_key">导入车钥匙</string>
@@ -55,18 +55,24 @@
     <string name="ble_common_cancel">取消</string>
     <string name="ble_log_title">操作日志</string>
     <string name="ble_log_empty">还没有操作</string>
+    <string name="ble_log_expand">展开</string>
+    <string name="ble_log_collapse">收起</string>
     <string name="ble_state_idle">待连接</string>
-    <string name="ble_state_connecting">连接中</string>
-    <string name="ble_state_ready">已直连</string>
+    <string name="ble_state_connecting">连接中…</string>
+    <string name="ble_state_ready">已连接</string>
     <string name="ble_state_degraded">连接异常</string>
+    <string name="ble_state_stale">采集中断</string>
 
     <!-- 波形面板（对齐官方版 BLE3） -->
     <string name="ble_wave_title">蓝牙信号波形</string>
     <string name="ble_wave_no_device">BLE · --</string>
     <string name="ble_wave_device">BLE · %1$s</string>
+    <string name="ble_wave_change_mac">更换</string>
     <string name="ble_wave_waiting_sample">等待蓝牙采样…</string>
+    <string name="ble_wave_no_sample">暂无采样</string>
+    <string name="ble_wave_no_data_window">该时间段没有采样</string>
     <string name="ble_wave_collect_stopped">采集已停止</string>
-    <string name="ble_wave_gesture_hint">双指缩放 15 秒 ~ 10 分钟 · 单指左右拖动看历史 · 双击还原 · 长按绿/橙阈值线上下拖动设定</string>
+    <string name="ble_wave_gesture_hint">双指缩放 · 左右拖动看历史 · 双击还原 · 长按阈值线调整</string>
     <string name="ble_legend_sample">采样点</string>
     <string name="ble_legend_judged">判定曲线</string>
     <string name="ble_legend_enter">进入阈值</string>
@@ -74,18 +80,54 @@
     <string name="ble_action_reconnect">重新连接</string>
     <string name="ble_action_stop_scan">停止采集</string>
     <string name="ble_mac_action">绑定车机</string>
-    <string name="ble_judgment_none">--</string>
+    <string name="ble_judgment_none">—</string>
+
+    <!-- 三格状态条 -->
+    <string name="ble_metric_signal">信号</string>
+    <string name="ble_metric_presence">在场</string>
+    <string name="ble_metric_action">本轮决策</string>
+    <string name="ble_value_none">—</string>
+    <string name="ble_zone_in_car">车内</string>
+    <string name="ble_zone_near">车边</string>
+    <string name="ble_zone_leaving">正在离开</string>
+    <string name="ble_zone_outside">已离车</string>
+    <string name="ble_zone_unknown">未判定</string>
+    <string name="ble_action_unlocked">解锁</string>
+    <string name="ble_action_locked">锁车</string>
+    <string name="ble_action_cloud_lock">云端补锁</string>
+    <string name="ble_action_recheck">锁车复核</string>
+    <string name="ble_action_close_windows">关窗锁车</string>
+    <string name="ble_action_flameout">熄火锁车</string>
+    <string name="ble_action_paused">已暂停</string>
+    <string name="ble_action_blocked">已拦截</string>
+    <string name="ble_help_connect">连接车辆后开始采样</string>
+    <string name="ble_help_collect_stopped">采集已停止，连接车辆后继续</string>
+    <string name="ble_help_connecting">正在建立蓝牙链路</string>
+    <string name="ble_help_stale">已 %1$d 秒没有新采样，请检查车机唤醒或距离</string>
+    <string name="ble_help_tick_stale">守护判定暂未更新</string>
+    <string name="ble_help_degraded">重试认证或重新绑定车机</string>
+    <string name="ble_reason_unknown">还没收到有效信号</string>
+    <string name="ble_reason_spike">信号波动过大，暂不判定</string>
+    <string name="ble_reason_motion_block">车辆可能正在行驶，已拦截</string>
+    <string name="ble_reason_insufficient">车辆状态证据不足</string>
+    <string name="ble_reason_blocked">本轮动作被安全条件拦截</string>
+    <string name="ble_reason_paused">自动动作已暂停</string>
+    <string name="ble_reason_charging">充电中，自动控制已暂停</string>
+    <string name="ble_reason_wash">洗车模式暂停中</string>
+    <string name="ble_reason_temp_pause">守护已临时暂停</string>
 
     <!-- 六页签 -->
-    <string name="ble_tab_wave">波形</string>
+    <string name="ble_tab_wave">阈值</string>
     <string name="ble_tab_suppress">抑制</string>
     <string name="ble_tab_beacon">信标</string>
-    <string name="ble_scene_wave_description">查看信号强度随时间变化，调整进入/离开阈值。</string>
+    <string name="ble_scene_section_title">自动化场景</string>
+    <string name="ble_scene_section_hint">按场景配置走近、离开与暂停行为。</string>
+    <string name="ble_scene_wave_description">调整进入/离开阈值与信号平滑度。</string>
     <string name="ble_scene_suppress_description">口袋静默与场景抑制参数（未接入）。</string>
     <string name="ble_scene_beacon_description">信标扫描与配置（未接入）。</string>
 
     <!-- 波形调整 -->
-    <string name="ble_wave_tune_title">波形调整</string>
+    <string name="ble_wave_tune_title">阈值与信号</string>
     <string name="ble_wave_tune_threshold">阈值</string>
     <string name="ble_wave_tune_signal">信号</string>
     <string name="ble_tune_enter">进入阈值</string>

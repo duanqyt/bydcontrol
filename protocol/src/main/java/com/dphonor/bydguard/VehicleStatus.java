@@ -16,9 +16,12 @@ public class VehicleStatus {
     private boolean skylightOpen;  // 天窗是否开启
     private boolean acOn;          // 空调是否开启
     private int inCarTemp;         // 座舱温度（°C）
+    private boolean inCarTempKnown;  // 座舱温度字段是否存在（0℃ 也是合法值）
     private int outCarTemp;        // 车外温度（°C）
+    private boolean outCarTempKnown; // 车外温度字段是否存在（0℃ 也是合法值）
     private int acSetTemp;         // 空调设定温度（°C）
     private boolean charging;      // 是否充电中
+    private boolean chargeKnown;   // 充电状态是否已知（chargeState=15 等未文档化值不能猜）
     private boolean chargeGun;     // 充电枪是否连接
     private float chargeRate;      // 充电功率（kW）
     private int chargeLeftMin;     // 剩余充电分钟
@@ -443,12 +446,30 @@ public class VehicleStatus {
         this.inCarTemp = inCarTemp;
     }
 
+    /** 座舱温度字段是否真实存在（缺失时不能用 0 冒充“0℃”）。 */
+    public boolean isInCarTempKnown() {
+        return inCarTempKnown;
+    }
+
+    public void setInCarTempKnown(boolean inCarTempKnown) {
+        this.inCarTempKnown = inCarTempKnown;
+    }
+
     public int getOutCarTemp() {
         return outCarTemp;
     }
 
     public void setOutCarTemp(int outCarTemp) {
         this.outCarTemp = outCarTemp;
+    }
+
+    /** 车外温度字段是否真实存在（缺失时不能用 0 冒充“0℃”）。 */
+    public boolean isOutCarTempKnown() {
+        return outCarTempKnown;
+    }
+
+    public void setOutCarTempKnown(boolean outCarTempKnown) {
+        this.outCarTempKnown = outCarTempKnown;
     }
 
     public int getAcSetTemp() {
@@ -465,6 +486,15 @@ public class VehicleStatus {
 
     public void setCharging(boolean charging) {
         this.charging = charging;
+    }
+
+    /** 充电状态是否已知；未知时 UI 显示 --，不能按“未充电”处理。 */
+    public boolean isChargeKnown() {
+        return chargeKnown;
+    }
+
+    public void setChargeKnown(boolean chargeKnown) {
+        this.chargeKnown = chargeKnown;
     }
 
     public boolean isChargeGun() {
@@ -536,10 +566,10 @@ public class VehicleStatus {
                 ", windowClosed=" + windowClosed + (windowKnown ? "" : "(unknown)") +
                 ", skylightOpen=" + skylightOpen + (skylightKnown ? "" : "(unknown)") +
                 ", acOn=" + acOn +
-                ", inCarTemp=" + inCarTemp +
-                ", outCarTemp=" + outCarTemp +
+                ", inCarTemp=" + inCarTemp + (inCarTempKnown ? "" : "(unknown)") +
+                ", outCarTemp=" + outCarTemp + (outCarTempKnown ? "" : "(unknown)") +
                 ", acSetTemp=" + acSetTemp +
-                ", charging=" + charging +
+                ", charging=" + charging + (chargeKnown ? "" : "(unknown)") +
                 ", chargeGun=" + chargeGun +
                 ", chargeRate=" + chargeRate +
                 ", chargeLeftMin=" + chargeLeftMin +

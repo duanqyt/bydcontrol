@@ -38,6 +38,8 @@ class VehicleStateCacheVehicleStatusTest {
         override val powerStateName: String? = null,
         override val speedKph: Int? = null,
         override val gearName: String? = null,
+        override val sampleAt: Long? = null,
+        override val source: Source = Source.BLE,
     ) : VehicleStateCache.VehicleStatusFields
 
     @Test
@@ -53,6 +55,50 @@ class VehicleStateCacheVehicleStatusTest {
         assertNull(s.ac.value?.on)
         assertNull(s.power.value)
         assertNull(s.gear.value)
+        // 空帧保护：不刷新任何时间，也不把初始态标成新鲜
+        assertEquals(0L, s.observedAt)
+        assertEquals(0L, s.sampleAt)
+        assertEquals(0L, s.fetchAt)
+        assertTrue(s.stale)
+    }
+
+    @Test
+    fun emptyStatus_afterValidWrite_keepsTimestamps() {
+        VehicleStateCache.applyVehicleStatus(StubStatus(speedKph = 30))
+        val before = VehicleStateCache.state.value
+        assertTrue(before.observedAt > 0)
+        assertFalse(before.stale)
+
+        // 全 null 的空帧：不得推进 observedAt/sampleAt/fetchAt，也不清空旧值
+        VehicleStateCache.applyVehicleStatus(StubStatus())
+        val after = VehicleStateCache.state.value
+        assertEquals(before.observedAt, after.observedAt)
+        assertEquals(before.sampleAt, after.sampleAt)
+        assertEquals(before.fetchAt, after.fetchAt)
+        assertEquals(30, after.speedKph.value)
+        assertFalse(after.stale)
+    }
+
+    @Test
+    fun nonNullStatus_usesServerSampleAt_andNowForFetch() {
+        val wall = System.currentTimeMillis()
+        VehicleStateCache.applyVehicleStatus(
+            StubStatus(locked = true, sampleAt = 1_700_000_000_000L),
+        )
+        val s = VehicleStateCache.state.value
+        assertEquals(1_700_000_000_000L, s.sampleAt)
+        assertTrue("fetchAt 应为本机当前时间", s.fetchAt >= wall)
+        assertEquals(s.fetchAt, s.observedAt)
+        assertFalse(s.stale)
+    }
+
+    @Test
+    fun nonNullStatus_unknownSampleAt_fallsBackToNow() {
+        VehicleStateCache.applyVehicleStatus(StubStatus(locked = true, sampleAt = 0L))
+        val s = VehicleStateCache.state.value
+        assertTrue(s.sampleAt > 0)
+        assertEquals(s.observedAt, s.sampleAt)
+        assertEquals(s.fetchAt, s.observedAt)
     }
 
     @Test
@@ -108,6 +154,11 @@ class VehicleStateCacheVehicleStatusTest {
         assertEquals(0, s.speedKph.value)
         assertFalse(s.stale)
         assertTrue(s.observedAt > 0)
+        // 默认来源是 BLE（真实车况帧），字段与快照时间一致
+        assertEquals(Source.BLE, s.locked.source)
+        assertEquals(Source.BLE, s.batteryPercent.source)
+        assertEquals(s.observedAt, s.fetchAt)
+        assertEquals(s.observedAt, s.sampleAt)
 
         // 门/盖
         assertEquals(false, s.doorsOpen[Door.FL]?.value)
@@ -141,6 +192,87 @@ class VehicleStateCacheVehicleStatusTest {
         val s = VehicleStateCache.state.value
         assertNull(s.power.value)
         assertNull(s.gear.value)
+        // 无法映射的枚举值不算“写入了字段”，不得刷新新鲜度
+        assertEquals(0L, s.observedAt)
+        assertTrue(s.stale)
+    }
+
+    @Test
+    fun zeroTemperature_isWrittenAsKnown() {
+        VehicleStateCache.applyVehicleStatus(
+            StubStatus(insideTempC = 0.0, outsideTempC = 0.0),
+        )
+        val s = VehicleStateCache.state.value
+        // 0℃ 是合法温度，不能被当成“未知”
+        assertEquals(0.0, s.insideTempC.value!!, 1e-9)
+        assertEquals(0.0, s.outsideTempC.value!!, 1e-9)
+        assertFalse(s.stale)
+        assertEquals(Source.BLE, s.insideTempC.source)
+    }
+
+    @Test
+    fun cloudPatch_writesCloudSource_andSampleAt() {
+        VehicleStateCache.applyPatch(
+            VehiclePatch(
+                fields = mapOf<VehicleField, Field<*>>(
+                    VehicleField.LOCKED to Field(true, Source.CLOUD, 1L),
+                    VehicleField.BATTERY to Field(26, Source.CLOUD, 1L),
+                    VehicleField.INSIDE_TEMP to Field(0.0, Source.CLOUD, 1L),
+                ),
+                sampleAt = 1_700_000_000_000L,
+            ),
+        )
+        val s = VehicleStateCache.state.value
+        assertEquals(true, s.locked.value)
+        assertEquals(26, s.batteryPercent.value)
+        assertEquals(0.0, s.insideTempC.value!!, 1e-9)
+        // 云端补丁适配器固定 source=CLOUD
+        assertEquals(Source.CLOUD, s.locked.source)
+        assertEquals(Source.CLOUD, s.batteryPercent.source)
+        assertEquals(Source.CLOUD, s.insideTempC.source)
+        // sampleAt 用补丁携带的服务端样本时间，fetchAt/observedAt 用本机时间
+        assertEquals(1_700_000_000_000L, s.sampleAt)
+        assertEquals(s.fetchAt, s.observedAt)
+        assertTrue(s.fetchAt > 0)
+        assertFalse(s.stale)
+    }
+
+    @Test
+    fun cloudPatch_chargingUnknown_notWritten_butKnownFalseWritten() {
+        // 未知：补丁完全不携带 CHARGING，缓存保持 null（首页显示 --）
+        VehicleStateCache.applyPatch(
+            VehiclePatch(
+                fields = mapOf<VehicleField, Field<*>>(
+                    VehicleField.LOCKED to Field(true, Source.CLOUD, 1L),
+                ),
+                sampleAt = 123L,
+            ),
+        )
+        assertNull(VehicleStateCache.state.value.charging.value)
+
+        // 已知未充电：补丁显式携带 false，应写入
+        VehicleStateCache.applyPatch(
+            VehiclePatch(
+                fields = mapOf<VehicleField, Field<*>>(
+                    VehicleField.CHARGING to Field(false, Source.CLOUD, 1L),
+                ),
+                sampleAt = 124L,
+            ),
+        )
+        val s = VehicleStateCache.state.value
+        assertEquals(false, s.charging.value)
+        assertEquals(Source.CLOUD, s.charging.source)
+        assertEquals(124L, s.sampleAt)
+    }
+
+    @Test
+    fun emptyPatch_doesNotRefreshFreshness() {
+        VehicleStateCache.applyPatch(VehiclePatch(emptyMap(), sampleAt = 999L))
+        val s = VehicleStateCache.state.value
+        assertEquals(0L, s.observedAt)
+        assertEquals(0L, s.sampleAt)
+        assertEquals(0L, s.fetchAt)
+        assertTrue(s.stale)
     }
 
     @Test

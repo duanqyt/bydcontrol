@@ -377,22 +377,57 @@ public final class WatchVehicleFetcher {
         }
         if (gear.length() > 0) {
             v.setGear(gear);
+            // 只把 P/R/N/D 视为已知；其他文本不得当成有效档位。
+            String g = v.getGear();
+            v.setGearKnown("P".equals(g) || "R".equals(g) || "N".equals(g) || "D".equals(g));
         } else {
             v.setGearKnown(false);
         }
 
-        int chargeState = intOf(num(o, "chargeState"));
-        int gunState = intOf(num(o, "chargeGunConnectStatus"));
-        v.setCharging(chargeState == 1);
-        v.setChargeGun(gunState == 1);
-        v.setChargeRate(floatOf(num(o, "rate")));
+        // 充电三态：枪=0 → 明确未充电；chargeState==1 → 明确充电中；
+        // chargeState=15 等未文档化值保持未知（chargeKnown=false），不猜成“未充电”。
+        Integer chargeState = intOrNull(o, "chargeState");
+        Integer gunState = firstInt(o, "chargeGunConnectStatus", "chargeGunConnectStatusRaw");
+        boolean chargeKnown = false;
+        boolean charging = false;
+        if (gunState != null && gunState == 0) {
+            charging = false;
+            chargeKnown = true;
+        } else if (chargeState != null && chargeState == 1) {
+            charging = true;
+            chargeKnown = true;
+        }
+        v.setCharging(charging);
+        v.setChargeKnown(chargeKnown);
+        v.setChargeGun(gunState != null && gunState == 1);
+
+        // 充电功率：优先 chargingPower，回退 rate；<=0 / -999 哨兵 → 0（未知）。
+        Double power = numOrNull(o, "chargingPower");
+        if (power == null) {
+            power = numOrNull(o, "rate");
+        }
+        v.setChargeRate(power != null && power > 0.0d ? power.floatValue() : 0f);
+
         int leftH = intOf(num(o, "remainingHours"));
         int leftM = intOf(num(o, "remainingMinutes"));
         v.setChargeLeftMin(leftH >= 0 && leftM >= 0 ? leftH * 60 + leftM : (leftM > 0 ? leftM : 0));
 
         v.setAcOn(acOnOf(o));
-        v.setInCarTemp(intOf(num(o, "tempInCar")));
-        v.setOutCarTemp(intOf(num(o, "tempOutCar")));
+        // 温度 known 只看字段是否存在：0℃ 是合法值，缺失时值 0 且 known=false。
+        if (o.has("tempInCar") && !o.isNull("tempInCar")) {
+            v.setInCarTemp(intOf(num(o, "tempInCar")));
+            v.setInCarTempKnown(true);
+        } else {
+            v.setInCarTemp(0);
+            v.setInCarTempKnown(false);
+        }
+        if (o.has("tempOutCar") && !o.isNull("tempOutCar")) {
+            v.setOutCarTemp(intOf(num(o, "tempOutCar")));
+            v.setOutCarTempKnown(true);
+        } else {
+            v.setOutCarTemp(0);
+            v.setOutCarTempKnown(false);
+        }
         v.setAcSetTemp(intOf(num(o, "mainSettingTemp")));
 
         v.setWarnings(warningsOf(o));

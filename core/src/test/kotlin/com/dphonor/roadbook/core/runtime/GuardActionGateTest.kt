@@ -132,14 +132,15 @@ class GuardActionGateTest {
     }
 
     @Test
-    fun lockCloseWindows_windowBlockEnabled_windowOpen_blocked() {
+    fun lockCloseWindows_windowOpen_allowedForLockThenClose() {
+        // 关窗链必须先锁车再关窗；窗开着恰恰是它要处理的场景，不能在这里拦截。
         val v = vehicle().copy(
             windowsOpen = Window.entries.associateWith { Field(true, Source.CLOUD, now) },
         )
         val r = GuardActionGate.check(
             GuardActionGate.Chain.LOCK_CLOSE_WINDOWS, v, now, guard,
         )
-        assertFalse("关窗链且窗开时应拦截", r.allow)
+        assertTrue("关窗链且窗开时应放行（执行器先锁车再关窗）", r.allow)
     }
 
     @Test
