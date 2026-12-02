@@ -7,11 +7,24 @@ import com.dphonor.bydguard.watch.WatchApiClient
 import com.dphonor.bydguard.watch.WatchApiError
 import com.dphonor.roadbook.core.domain.ActionId
 import com.dphonor.roadbook.core.domain.Channel
+import com.dphonor.roadbook.core.domain.ChannelPolicy
 import com.dphonor.roadbook.core.domain.CommandArgs
 import com.dphonor.roadbook.core.domain.CommandRequest
 import com.dphonor.roadbook.core.domain.CommandResult
 import com.dphonor.roadbook.core.domain.Confirmation
 import com.dphonor.roadbook.core.error.AppError
+import com.dphonor.roadbook.core.log.CommandLogProvider
+import com.dphonor.roadbook.core.log.CommandLogStore
+import com.dphonor.roadbook.core.log.LogActor
+import com.dphonor.roadbook.core.log.LogChannel
+import com.dphonor.roadbook.core.log.logEvidence
+import com.dphonor.roadbook.core.log.logLatencyMs
+import com.dphonor.roadbook.core.log.logOutcome
+import com.dphonor.roadbook.core.log.logPhase
+import com.dphonor.roadbook.core.log.logReasonCode
+import com.dphonor.roadbook.core.log.logRequestId
+import com.dphonor.roadbook.core.log.logTitle
+import com.dphonor.roadbook.core.log.toLogActor
 import com.dphonor.roadbook.core.model.AcState
 import com.dphonor.roadbook.core.model.Field
 import com.dphonor.roadbook.core.model.Source
@@ -59,6 +72,7 @@ class CloudControlChannel(
     private val client: WatchApiClient = WatchApiClient(),
     /** 仅测试注入用；生产路径传 null，init 用 null 时跳过（WatchChan 由调用方负责）。 */
     private val appContext: Context? = null,
+    private val commandLog: CommandLogStore = CommandLogProvider.store,
 ) : CloudChannel {
 
     init {
@@ -124,6 +138,12 @@ class CloudControlChannel(
     // ---- 云控指令 ----
 
     override suspend fun execute(request: CommandRequest): CommandResult {
+        val result = executeInternal(request)
+        record(request, result)
+        return result
+    }
+
+    private suspend fun executeInternal(request: CommandRequest): CommandResult {
         val commandType = commandTypeOf(request.action)
             ?: return CommandResult.Failed(request.id, Channel.CLOUD, AppError.Unsupported, retryable = false)
         val params = controlParamsFor(request)
@@ -243,6 +263,29 @@ class CloudControlChannel(
             // 指令已受理但未等到终态：保持「已发送/未确认」语义，绝不把受理当成功。
             CommandResult.Failed(request.id, Channel.CLOUD, AppError.NoAck, retryable = true)
         }
+    }
+
+    /** Every cloud attempt lands in the shared audit stream exactly once. */
+    private fun record(request: CommandRequest, result: CommandResult) {
+        commandLog.record(
+            channel = LogChannel.CLOUD,
+            outcome = result.logOutcome(),
+            title = request.action.logTitle(),
+            action = request.action,
+            actor = if (
+                request.policy == ChannelPolicy.BLE_FIRST ||
+                request.policy == ChannelPolicy.AUTO
+            ) {
+                LogActor.FALLBACK
+            } else {
+                request.trigger.toLogActor()
+            },
+            requestId = result.logRequestId(),
+            phase = result.logPhase(),
+            reasonCode = result.logReasonCode(),
+            evidence = result.logEvidence(),
+            latencyMs = result.logLatencyMs(),
+        )
     }
 
     /**

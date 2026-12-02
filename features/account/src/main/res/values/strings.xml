@@ -29,6 +29,26 @@
     <string name="account_close">关闭</string>
 
     <string name="account_log_section">操作日志</string>
-    <string name="account_log_note">本机操作记录</string>
-    <string name="account_log_pill">最近 200 条</string>
+    <string name="account_log_note">按通道查看，时间线不重排</string>
+    <string name="account_log_pill">本次运行</string>
+    <string name="account_log_filter_all">全部</string>
+    <string name="account_log_filter_ble">蓝牙</string>
+    <string name="account_log_filter_cloud">云控</string>
+    <string name="account_log_empty_all">暂无真实操作记录</string>
+    <string name="account_log_empty_ble">暂无蓝牙记录</string>
+    <string name="account_log_empty_cloud">暂无云控记录</string>
+    <string name="account_log_channel_ble">BLE</string>
+    <string name="account_log_channel_cloud">云控</string>
+    <string name="account_log_status_confirmed">已确认</string>
+    <string name="account_log_status_sent">已发出</string>
+    <string name="account_log_status_failed">失败</string>
+    <string name="account_log_status_blocked">未执行</string>
+    <string name="account_log_status_event">事件</string>
+    <string name="account_log_actor_automation">自动</string>
+    <string name="account_log_actor_fallback">兜底</string>
+    <string name="account_log_recent">显示最近 %1$d 条 · 共 %2$d 条</string>
+    <string name="account_log_view_chain">查看链路详情</string>
+    <string name="account_log_chain_title">链路详情</string>
+    <string name="account_log_chain_sub">%1$d 条记录 · %2$d 个通道</string>
+    <string name="account_log_chain_note">筛选不影响链路。这里始终展示同一 requestId 的全部记录，跨通道也不例外。</string>
 </resources>

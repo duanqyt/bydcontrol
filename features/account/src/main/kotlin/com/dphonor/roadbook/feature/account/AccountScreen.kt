@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -50,6 +52,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -63,9 +66,17 @@ import com.dphonor.roadbook.designsystem.components.actions.StatusTone
 import com.dphonor.roadbook.designsystem.components.feedback.BottomSheet
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import com.dphonor.roadbook.designsystem.theme.RoadbookTypeScale
-import com.dphonor.roadbook.feature.ble.BleLiveController
-import com.dphonor.roadbook.feature.ble.BleLogEntry
+import com.dphonor.roadbook.core.log.CommandLogEntry
+import com.dphonor.roadbook.core.log.CommandLogProvider
+import com.dphonor.roadbook.core.log.CommandLogStore
+import com.dphonor.roadbook.core.log.LogActor
+import com.dphonor.roadbook.core.log.LogChannel
+import com.dphonor.roadbook.core.log.LogOutcome
+import com.dphonor.roadbook.core.log.LogPhase
 import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private const val QrModuleCount = 25
 private const val QrQuietModules = 2
@@ -80,14 +91,14 @@ private const val QrExpireMillis = 110_000L
 @Composable
 fun AccountScreen(
     keyProvisioner: KeyProvisioningController? = null,
-    ble: BleLiveController? = null,
+    commandLog: CommandLogStore = CommandLogProvider.store,
 ) {
     var keyAuthorized by rememberSaveable { mutableStateOf(false) }
     var showScanSheet by rememberSaveable { mutableStateOf(false) }
     var showRemoveDialog by rememberSaveable { mutableStateOf(false) }
 
     val keyUi = keyProvisioner?.ui?.collectAsStateWithLifecycle()?.value
-    val bleUi = ble?.ui?.collectAsStateWithLifecycle()?.value
+    val logUi by commandLog.entries.collectAsStateWithLifecycle()
 
     LaunchedEffect(keyProvisioner) {
         keyProvisioner?.refresh()
@@ -102,7 +113,7 @@ fun AccountScreen(
             keyAuthorized = keyAuthorized,
             keyMasked = keyUi?.keyMasked.orEmpty(),
             boundMac = keyUi?.boundMac.orEmpty(),
-            logs = bleUi?.log.orEmpty(),
+            logs = logUi,
             onScanKey = { showScanSheet = true },
             onRemoveKey = { showRemoveDialog = true }
         )
@@ -139,7 +150,7 @@ private fun AccountContent(
     keyAuthorized: Boolean,
     keyMasked: String,
     boundMac: String,
-    logs: List<BleLogEntry>,
+    logs: List<CommandLogEntry>,
     onScanKey: () -> Unit,
     onRemoveKey: () -> Unit
 ) {
@@ -341,23 +352,42 @@ private fun KeyValueRow(label: String, value: String) {
     }
 }
 
-@Composable
-private fun OperationLogCard(logs: List<BleLogEntry> = emptyList()) {
-    val roadbookColors = RoadbookTheme.colors
-    // 日志过滤状态：全部 / 蓝牙 / 云端 / 未执行
-    var selectedFilter by rememberSaveable { mutableStateOf("全部") }
+private enum class LogFilter(val label: String, val channel: LogChannel?) {
+    ALL("全部", null),
+    BLE("蓝牙", LogChannel.BLE),
+    CLOUD("云控", LogChannel.CLOUD)
+}
 
-    val filteredLogs = remember(logs, selectedFilter) {
-        when (selectedFilter) {
-            "未执行" -> logs.filter { it.error }
-            "蓝牙" -> logs.filter { it.text.contains("蓝牙") }
-            "云端" -> logs.filter { it.text.contains("云端") }
-            else -> logs
+@Composable
+private fun OperationLogCard(logs: List<CommandLogEntry> = emptyList()) {
+    val roadbookColors = RoadbookTheme.colors
+    // 只按通道筛选：全部 / 蓝牙 / 云控；未执行是行内状态，不是分类。
+    var selectedFilter by remember { mutableStateOf(LogFilter.ALL.label) }
+    var openRequestId by remember { mutableStateOf("") }
+    val filter = LogFilter.entries.firstOrNull { it.label == selectedFilter } ?: LogFilter.ALL
+    val orderedLogs = remember(logs) { logs.sortedByDescending { it.seq } }
+    val counts = remember(orderedLogs) {
+        LogFilter.entries.associate { option ->
+            option.label to if (option.channel == null) {
+                orderedLogs.size
+            } else {
+                orderedLogs.count { it.channel == option.channel }
+            }
         }
+    }
+    val filteredLogs = remember(orderedLogs, filter) {
+        orderedLogs.filter { filter.channel == null || it.channel == filter.channel }
+    }
+    val visibleLogs = filteredLogs.take(8)
+    val timeFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.CHINA) }
+    val emptyTextRes = when (filter) {
+        LogFilter.ALL -> R.string.account_log_empty_all
+        LogFilter.BLE -> R.string.account_log_empty_ble
+        LogFilter.CLOUD -> R.string.account_log_empty_cloud
     }
 
     AccountCard {
-        // 标题行：淡橙黄圆底日志图标 + 标题，右侧灰胶囊「最近 200 条」
+        // 标题行：淡橙黄圆底日志图标 + 标题，右侧灰胶囊「本次运行」（日志是进程内内存流）
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -381,50 +411,354 @@ private fun OperationLogCard(logs: List<BleLogEntry> = emptyList()) {
             color = roadbookColors.textMuted
         )
         FilterChipRow(
-            options = listOf("全部", "蓝牙", "云端", "未执行"),
-            selected = selectedFilter,
-            onSelect = { selectedFilter = it }
+            options = LogFilter.entries.map { it.label },
+            selected = filter.label,
+            onSelect = { selectedFilter = it },
+            counts = counts
         )
         Column(modifier = Modifier.fillMaxWidth()) {
-            if (filteredLogs.isNotEmpty()) {
-                filteredLogs.take(8).forEachIndexed { index, entry ->
-                    if (index > 0) HorizontalDivider(color = roadbookColors.line)
-                    RealLogRow(entry = entry)
-                }
-            } else {
+            if (visibleLogs.isEmpty()) {
                 Text(
-                    text = "暂无真实操作记录",
+                    text = stringResource(emptyTextRes),
                     style = MaterialTheme.typography.bodySmall,
-                    color = roadbookColors.textMuted,
+                    color = roadbookColors.text.copy(alpha = 0.7f),
                     modifier = Modifier.padding(vertical = RoadbookTheme.Spacing.md)
                 )
+            } else {
+                visibleLogs.forEachIndexed { index, entry ->
+                    if (index > 0) HorizontalDivider(color = roadbookColors.line)
+                    LogRow(
+                        entry = entry,
+                        time = timeFormat.format(Date(entry.at)),
+                        onClick = { openRequestId = entry.requestId }
+                    )
+                }
+                if (filteredLogs.size > visibleLogs.size) {
+                    HorizontalDivider(color = roadbookColors.line)
+                    Text(
+                        text = stringResource(
+                            R.string.account_log_recent,
+                            visibleLogs.size,
+                            filteredLogs.size
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = roadbookColors.text.copy(alpha = 0.62f),
+                        modifier = Modifier.padding(top = RoadbookTheme.Spacing.sm)
+                    )
+                }
             }
+        }
+    }
+
+    if (openRequestId.isNotBlank()) {
+        LogChainSheet(
+            requestId = openRequestId,
+            logs = orderedLogs,
+            onClose = { openRequestId = "" }
+        )
+    }
+}
+
+@Composable
+private fun LogRow(
+    entry: CommandLogEntry,
+    time: String,
+    onClick: () -> Unit
+) {
+    val colors = RoadbookTheme.colors
+    val viewChain = stringResource(R.string.account_log_view_chain)
+    val meta = logMetaText(entry)
+    val metaColor = when (entry.outcome) {
+        LogOutcome.BLOCKED -> colors.warning
+        LogOutcome.FAILED -> colors.danger
+        else -> colors.textMuted
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(
+                onClickLabel = viewChain,
+                role = Role.Button,
+                onClick = onClick
+            )
+            .padding(vertical = RoadbookTheme.Spacing.sm, horizontal = 2.dp)
+            .semantics(mergeDescendants = true) {}
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = String.format(Locale.CHINA, "#%04d", entry.seq),
+                style = RoadbookTypeScale.mono,
+                color = colors.text.copy(alpha = 0.7f)
+            )
+            Spacer(modifier = Modifier.size(7.dp))
+            Text(
+                text = time,
+                style = RoadbookTypeScale.mono,
+                color = colors.text.copy(alpha = 0.82f)
+            )
+            Spacer(modifier = Modifier.size(7.dp))
+            LogChannelTag(entry.channel)
+            Spacer(modifier = Modifier.weight(1f))
+            LogOutcomeTag(entry.outcome)
+        }
+        Spacer(modifier = Modifier.size(3.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = entry.title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.text
+            )
+            if (entry.actor == LogActor.AUTOMATION || entry.actor == LogActor.FALLBACK) {
+                Spacer(modifier = Modifier.size(6.dp))
+                LogActorTag(entry.actor)
+            }
+        }
+        if (meta.isNotBlank()) {
+            Spacer(modifier = Modifier.size(1.dp))
+            Text(
+                text = meta,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (entry.outcome == LogOutcome.BLOCKED || entry.outcome == LogOutcome.FAILED) {
+                    metaColor
+                } else {
+                    colors.text.copy(alpha = 0.7f)
+                }
+            )
         }
     }
 }
 
 @Composable
-private fun RealLogRow(entry: BleLogEntry) {
-    val roadbookColors = RoadbookTheme.colors
-    Row(
+private fun LogChainRow(entry: CommandLogEntry, time: String) {
+    val colors = RoadbookTheme.colors
+    val meta = logMetaText(entry)
+    val metaColor = when (entry.outcome) {
+        LogOutcome.BLOCKED -> colors.warning
+        LogOutcome.FAILED -> colors.danger
+        else -> colors.textMuted
+    }
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = RoadbookTheme.Spacing.sm)
-            .semantics(mergeDescendants = true) {},
-        verticalAlignment = Alignment.CenterVertically
+            .semantics(mergeDescendants = true) {}
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = String.format(Locale.CHINA, "#%04d", entry.seq),
+                style = RoadbookTypeScale.mono,
+                color = colors.text.copy(alpha = 0.7f)
+            )
+            Spacer(modifier = Modifier.size(7.dp))
+            Text(
+                text = time,
+                style = RoadbookTypeScale.mono,
+                color = colors.text.copy(alpha = 0.82f)
+            )
+            Spacer(modifier = Modifier.size(7.dp))
+            LogChannelTag(entry.channel)
+            Spacer(modifier = Modifier.weight(1f))
+            LogOutcomeTag(entry.outcome)
+        }
+        Spacer(modifier = Modifier.size(3.dp))
+        Text(
+            text = entry.title,
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.text
+        )
+        if (meta.isNotBlank()) {
+            Text(
+                text = meta,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (entry.outcome == LogOutcome.BLOCKED || entry.outcome == LogOutcome.FAILED) {
+                    metaColor
+                } else {
+                    colors.text.copy(alpha = 0.7f)
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun LogChannelTag(channel: LogChannel) {
+    val colors = RoadbookTheme.colors
+    Surface(
+        shape = RoundedCornerShape(4.dp),
+        color = colors.chipSoft,
+        contentColor = colors.text
     ) {
         Text(
-            text = entry.at,
+            text = stringResource(
+                if (channel == LogChannel.CLOUD) {
+                    R.string.account_log_channel_cloud
+                } else {
+                    R.string.account_log_channel_ble
+                }
+            ),
             style = RoadbookTypeScale.mono,
-            color = roadbookColors.textMuted
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+        )
+    }
+}
+
+@Composable
+private fun LogOutcomeTag(outcome: LogOutcome) {
+    val colors = RoadbookTheme.colors
+    val labelRes: Int
+    val foreground: Color
+    val background: Color
+    val dotColor: Color
+    when (outcome) {
+        LogOutcome.CONFIRMED -> {
+            labelRes = R.string.account_log_status_confirmed
+            foreground = colors.text
+            background = colors.successSoft
+            dotColor = colors.success
+        }
+        LogOutcome.SENT -> {
+            labelRes = R.string.account_log_status_sent
+            foreground = colors.text
+            background = colors.chipSoft
+            dotColor = colors.text
+        }
+        LogOutcome.FAILED -> {
+            labelRes = R.string.account_log_status_failed
+            foreground = colors.danger
+            background = colors.dangerSoft
+            dotColor = colors.danger
+        }
+        LogOutcome.BLOCKED -> {
+            labelRes = R.string.account_log_status_blocked
+            foreground = colors.warning
+            background = colors.warningSoft
+            dotColor = colors.warning
+        }
+        LogOutcome.EVENT -> {
+            labelRes = R.string.account_log_status_event
+            foreground = colors.text.copy(alpha = 0.75f)
+            background = colors.surfaceSunken
+            dotColor = colors.text
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(RoadbookTheme.Radius.pill),
+        color = background,
+        contentColor = foreground
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(4.dp)
+                    .background(dotColor, RoundedCornerShape(RoadbookTheme.Radius.pill))
+            )
+            Spacer(modifier = Modifier.size(4.dp))
+            Text(
+                text = stringResource(labelRes),
+                style = MaterialTheme.typography.labelSmall
+            )
+        }
+    }
+}
+
+@Composable
+private fun LogActorTag(actor: LogActor) {
+    val colors = RoadbookTheme.colors
+    Surface(
+        shape = RoundedCornerShape(3.dp),
+        color = colors.chipSoft,
+        contentColor = colors.text.copy(alpha = 0.75f)
+    ) {
+        Text(
+            text = stringResource(
+                if (actor == LogActor.FALLBACK) {
+                    R.string.account_log_actor_fallback
+                } else {
+                    R.string.account_log_actor_automation
+                }
+            ),
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = 3.dp)
+        )
+    }
+}
+
+private fun logMetaText(entry: CommandLogEntry): String {
+    val parts = buildList {
+        entry.reasonCode?.let(::add)
+        entry.evidence?.let(::add)
+        if (entry.outcome == LogOutcome.BLOCKED) {
+            add(if (entry.phase == LogPhase.REQUEST) "未发出" else "已发出")
+        }
+    }
+    return parts.distinct().joinToString(" · ")
+}
+
+@Composable
+private fun LogChainSheet(
+    requestId: String,
+    logs: List<CommandLogEntry>,
+    onClose: () -> Unit
+) {
+    val colors = RoadbookTheme.colors
+    val chain = remember(logs, requestId) {
+        logs.filter { it.requestId == requestId }.sortedBy { it.seq }
+    }
+    val channelCount = remember(chain) { chain.map { it.channel }.distinct().size }
+    val timeFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.CHINA) }
+
+    BottomSheet(
+        title = stringResource(R.string.account_log_chain_title),
+        onClose = onClose,
+        closeLabel = stringResource(R.string.account_close)
+    ) {
+        Text(
+            text = requestId,
+            style = RoadbookTypeScale.mono,
+            color = colors.text.copy(alpha = 0.75f)
+        )
+        Text(
+            text = stringResource(R.string.account_log_chain_sub, chain.size, channelCount),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.text.copy(alpha = 0.7f)
         )
         Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.md))
-        Text(
-            text = entry.text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (entry.error) roadbookColors.danger else roadbookColors.textSecondary,
-            modifier = Modifier.weight(1f)
-        )
+
+        if (chain.isEmpty()) {
+            Text(
+                text = stringResource(R.string.account_log_empty_all),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.text.copy(alpha = 0.7f)
+            )
+        } else {
+            chain.forEachIndexed { index, entry ->
+                if (index > 0) HorizontalDivider(color = colors.line)
+                LogChainRow(
+                    entry = entry,
+                    time = timeFormat.format(Date(entry.at))
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.lg))
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.medium,
+            color = colors.surfaceAlt
+        ) {
+            Text(
+                text = stringResource(R.string.account_log_chain_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.text.copy(alpha = 0.78f),
+                modifier = Modifier.padding(RoadbookTheme.Spacing.md)
+            )
+        }
     }
 }
 

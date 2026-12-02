@@ -9,6 +9,16 @@ import com.dphonor.roadbook.core.domain.CommandRequest
 import com.dphonor.roadbook.core.domain.CommandResult
 import com.dphonor.roadbook.core.domain.TriggerSource
 import com.dphonor.roadbook.core.error.AppError
+import com.dphonor.roadbook.core.log.CommandLogProvider
+import com.dphonor.roadbook.core.log.CommandLogStore
+import com.dphonor.roadbook.core.log.LogActor
+import com.dphonor.roadbook.core.log.LogChannel
+import com.dphonor.roadbook.core.log.logEvidence
+import com.dphonor.roadbook.core.log.logLatencyMs
+import com.dphonor.roadbook.core.log.logOutcome
+import com.dphonor.roadbook.core.log.logPhase
+import com.dphonor.roadbook.core.log.logReasonCode
+import com.dphonor.roadbook.core.log.logRequestId
 import com.dphonor.roadbook.core.protocol.BleState
 import com.dphonor.roadbook.core.protocol.ConnectReason
 import com.dphonor.roadbook.core.runtime.GuardEngine
@@ -37,6 +47,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 enum class BleMode { DEMO, REAL }
 
@@ -93,7 +104,10 @@ data class BleLiveUi(
  * BLE 页的运行时状态容器。持有唯一一个 GATT 所有者的 [LegacyBleCoordinator]，
  * 把底层连接状态机、RSSI 和操作日志聚合为一份 UI 模型。
  */
-class BleLiveController(context: Context) {
+class BleLiveController(
+    context: Context,
+    private val commandLog: CommandLogStore = CommandLogProvider.store,
+) {
 
     private val appContext: Context = context.applicationContext
     private val coordinator = LegacyBleCoordinator(context)
@@ -494,19 +508,20 @@ class BleLiveController(context: Context) {
     fun run(
         action: ActionId,
         label: String,
+        actor: LogActor = LogActor.MANUAL,
         onResult: ((CommandResult) -> Unit)? = null,
     ) {
         if (_busyAction.value != null) {
             // 忙时不静默丢弃：落日志并把明确的失败回执交给调用方（可重试）。
             log("$label 未发送：车辆通道忙（${_busyAction.value}）", error = true)
-            onResult?.invoke(
-                CommandResult.Failed(
-                    requestId = "",
-                    channel = Channel.BLE,
-                    error = AppError.BleBusy,
-                    retryable = true,
-                )
+            val busy = CommandResult.Failed(
+                requestId = "",
+                channel = Channel.BLE,
+                error = AppError.BleBusy,
+                retryable = true,
             )
+            recordResult(action, label, busy, actor)
+            onResult?.invoke(busy)
             return
         }
         scope.launch {
@@ -517,10 +532,15 @@ class BleLiveController(context: Context) {
                 CommandRequest(
                     action = action,
                     policy = ChannelPolicy.BLE_ONLY,
-                    trigger = TriggerSource.UI,
+                    trigger = if (actor == LogActor.AUTOMATION) {
+                        TriggerSource.AUTOMATION
+                    } else {
+                        TriggerSource.UI
+                    },
                     createdAt = startedAt,
                 )
             )
+            recordResult(action, label, result, actor)
             when (result) {
                 is CommandResult.Confirmed -> log(
                     "$label 已确认（${result.latencyMs}ms）"
@@ -586,9 +606,13 @@ class BleLiveController(context: Context) {
         scope.launch {
             _busyAction.value = "锁车链"
             val actionAt = System.currentTimeMillis()
+            val chainId = UUID.randomUUID().toString()
             try {
                 log("锁车链：锁车")
-                val lock = coordinator.execute(request(ActionId.LOCK))
+                val lock = coordinator.execute(
+                    request(ActionId.LOCK).copy(id = chainId, idempotencyKey = chainId)
+                )
+                recordResult(ActionId.LOCK, "锁车", lock, LogActor.MANUAL)
                 if (lock !is CommandResult.Confirmed) {
                     log(
                         "锁车链中止：${(lock as? CommandResult.Failed)?.error?.userMessage ?: "未确认"}",
@@ -602,7 +626,10 @@ class BleLiveController(context: Context) {
                 // 锁车已确认：触发复核（不阻塞关窗，复核在调用方协程里跑）。
                 onLockConfirmed?.invoke(actionAt)
                 delay(800)
-                val windows = coordinator.execute(request(ActionId.WINDOWS_CLOSE))
+                val windows = coordinator.execute(
+                    request(ActionId.WINDOWS_CLOSE).copy(id = chainId, idempotencyKey = chainId)
+                )
+                recordResult(ActionId.WINDOWS_CLOSE, "关窗", windows, LogActor.MANUAL)
                 if (windows is CommandResult.Confirmed) {
                     VehicleStateCache.setWindowsClosed()
                     log("锁车链：车窗已关")
@@ -622,7 +649,27 @@ class BleLiveController(context: Context) {
         createdAt = System.currentTimeMillis(),
     )
 
-    /** 写一条操作日志（账户页操作日志卡直接消费 _log 流）。云端控车路径也经此落日志。 */
+    private fun recordResult(
+        action: ActionId,
+        label: String,
+        result: CommandResult,
+        actor: LogActor,
+    ) {
+        commandLog.record(
+            channel = LogChannel.BLE,
+            outcome = result.logOutcome(),
+            title = label,
+            action = action,
+            actor = actor,
+            requestId = result.logRequestId(),
+            phase = result.logPhase(),
+            reasonCode = result.logReasonCode(),
+            evidence = result.logEvidence(),
+            latencyMs = result.logLatencyMs(),
+        )
+    }
+
+    /** 写一条蓝牙页诊断日志；账户页的操作审计走 [commandLog]。 */
     fun log(text: String, error: Boolean = false) {
         val at = TIME.format(Date())
         _log.value = (listOf(BleLogEntry(at, text, error)) + _log.value).take(LOG_LIMIT)

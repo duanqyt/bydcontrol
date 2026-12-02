@@ -29,6 +29,9 @@ object RoadbookIcon {
     val Vent = R.drawable.ic_vent
     val Power = R.drawable.ic_power
     val Bluetooth = R.drawable.ic_bluetooth
+    val Cloud = R.drawable.ic_cloud
+    val Thermo = R.drawable.ic_thermo
+    val Engine = R.drawable.ic_engine
     val Trips = R.drawable.ic_trips
     val Person = R.drawable.ic_person
 }

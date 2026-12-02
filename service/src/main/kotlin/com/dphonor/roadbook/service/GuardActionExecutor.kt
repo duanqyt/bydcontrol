@@ -331,7 +331,12 @@ class GuardActionExecutor(
 
     /**
      * 等一份「动作之后」的车况：sampleAt/observedAt 晚于发帧时刻才算证据。
-     * 期间主动触发车况刷新（默认 3s 一次），超时返回 null，调用方只记待确认。
+     *
+     * 刷新节奏（用户口径：任务执行后立即刷新车况）：
+     *  - 先立刻拉一次（lastRefresh 初始 0 保证首圈必拉）；
+     *  - 之后每 1s 再拉，直到拿到动作后新鲜样本或超时。
+     * 首页 2s 静默轮询与此并行，这里保证自动化链（走近解锁/离开锁车等）
+     * 的确认证据不依赖轮询时机。
      */
     private suspend fun awaitFreshSnapshot(sentAt: Long): VehicleSnapshot? {
         val initial = snapshotProvider() ?: return null
@@ -340,7 +345,7 @@ class GuardActionExecutor(
         var lastRefresh = 0L
         while (System.currentTimeMillis() < deadline) {
             val nowMs = System.currentTimeMillis()
-            if (nowMs - lastRefresh >= 3_000L) {
+            if (nowMs - lastRefresh >= 1_000L) {
                 lastRefresh = nowMs
                 runCatching { refreshSnapshot() }
             }

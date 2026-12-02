@@ -10,7 +10,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * 首页车况刷新器（阶段 2，照 qinl AppRuntime.refreshVehicle 语义）。
@@ -33,8 +34,13 @@ object VehicleStatusRefresher {
     /** 刷新器 UI 态（首页订阅驱动旋转动画 / 错误条 / 授权引导）。 */
     val ui: StateFlow<Ui> = _ui.asStateFlow()
 
-    /** fetching 防并发原子锁：同一时刻只允许一次拉取。 */
-    private val fetching = AtomicBoolean(false)
+    /**
+     * 刷新串行锁：同一时刻只执行一次拉取。
+     *
+     * 用 Mutex 而不是「忙则丢弃」：动作后的立即刷新、5s 前台轮询、下拉刷新
+     * 可能同时到达；后到的请求排队执行，保证「操作后必有一次新车况」。
+     */
+    private val refreshMutex = Mutex()
 
     /** 刷新器 UI 模型。 */
     data class Ui(
@@ -77,23 +83,29 @@ object VehicleStatusRefresher {
     private var cloudChannelSingleton: CloudControlChannel? = null
 
     /**
-     * 拉取一次真实车况。防并发：正在拉取时直接返回 false，不重复发起。
+     * 拉取一次真实车况。
      *
-     * @return true=本轮成功落盘；false=失败或并发被拒或未授权。
+     * 并发策略：Mutex 串行，动作后的立即刷新、5s 前台轮询、下拉刷新
+     * 同时到达时排队执行，保证「操作后必有一次新车况」。
+     *
+     * 静默口径（首页前台除下拉刷新外全部走静默）：
+     *  - silent=true：不写 statusError，不驱动 fetching 动画，失败只在日志层可见；
+     *    授权缺失也只静默返回（首页用下拉刷新/操作后的显式刷新兜底）。
+     *  - silent=false（下拉刷新）：维持旧的显式反馈，包括错误横幅与刷新动画。
+     *
+     * @return true=本轮成功落盘；false=失败或未授权。
      */
-    suspend fun refresh(context: Context): Boolean {
-        // fetching 防并发：同一时刻只允许一次拉取
-        if (!fetching.compareAndSet(false, true)) return false
-        _ui.update { it.copy(fetching = true) }
+    suspend fun refresh(context: Context, silent: Boolean = false): Boolean = refreshMutex.withLock {
+        if (!silent) _ui.update { it.copy(fetching = true) }
         try {
             val appCtx = context.applicationContext
             val prefs: SharedPreferences = appCtx.getSharedPreferences(GUARD_PREFS, Context.MODE_PRIVATE)
             val vin = prefs.getString(VIN_KEY, "").orEmpty()
             val session = prefs.getString(SESSION_KEY, "").orEmpty()
 
-            // 未授权：不构造云通道，直接给「去授权」引导（审计 V17 空态卡）。
+            // 未授权：显式刷新走「去授权」引导；静默刷新不打扰前台。
             if (session.isBlank() || vin.isBlank()) {
-                _ui.update { it.copy(statusError = ERR_NOT_AUTHORIZED) }
+                if (!silent) _ui.update { it.copy(statusError = ERR_NOT_AUTHORIZED) }
                 return false
             }
 
@@ -101,7 +113,9 @@ object VehicleStatusRefresher {
             val result = channel.fetchSnapshot()
             if (result.isFailure) {
                 // 失败只记 statusError，不清缓存；code=9001 会话被顶单独映射文案。
-                _ui.update { it.copy(statusError = statusErrorText(result.exceptionOrNull())) }
+                if (!silent) {
+                    _ui.update { it.copy(statusError = statusErrorText(result.exceptionOrNull())) }
+                }
                 return false
             }
             val patch: VehiclePatch = result.getOrThrow()
@@ -114,15 +128,15 @@ object VehicleStatusRefresher {
             }
             val now = System.currentTimeMillis()
             _ui.update {
-                it.copy(statusError = null, lastVehicleRefreshAt = now)
+                if (silent) it.copy(lastVehicleRefreshAt = now)
+                else it.copy(statusError = null, lastVehicleRefreshAt = now)
             }
             return true
         } catch (e: Exception) {
-            _ui.update { it.copy(statusError = statusErrorText(e)) }
+            if (!silent) _ui.update { it.copy(statusError = statusErrorText(e)) }
             return false
         } finally {
-            fetching.set(false)
-            _ui.update { it.copy(fetching = false) }
+            if (!silent) _ui.update { it.copy(fetching = false) }
         }
     }
 

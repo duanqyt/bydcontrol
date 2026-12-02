@@ -68,6 +68,17 @@ data class RoadbookColors(
     val funcTrunkSoft: Color,
     val funcFind: Color,
     val funcFindSoft: Color,
+    /**
+     * 首页「控制塔」深色面板（cockpit）：
+     * 黑/白/红/灰体系里的唯一整块深色焦点，承载锁车与高频控制。
+     * 不是 Material 的 inverseSurface——暗色模式下也保持近黑，避免整页反白。
+     */
+    val cockpit: Color,
+    val cockpitRaised: Color,
+    val onCockpit: Color,
+    val onCockpitMuted: Color,
+    val cockpitLine: Color,
+    val cockpitTile: Color,
     val overlay: Color
 )
 
@@ -114,6 +125,12 @@ val LightRoadbookColors = RoadbookColors(
     funcTrunkSoft = Color(0xFFFEF3C7),
     funcFind = Color(0xFFC22A26),      // 寻车/闪灯：BYD 红（警示灯语义）
     funcFindSoft = Color(0xFFFDECEA),
+    cockpit = Color(0xFF101113),
+    cockpitRaised = Color(0xFF1B1C1F),
+    onCockpit = Color(0xFFF7F7F5),
+    onCockpitMuted = Color(0xFF9A9DA5),
+    cockpitLine = Color(0x1FFFFFFF),
+    cockpitTile = Color(0x10FFFFFF),
     overlay = Color(0x800E1116)
 )
 
@@ -160,6 +177,12 @@ val DarkRoadbookColors = RoadbookColors(
     funcTrunkSoft = Color(0xFF2E2408),
     funcFind = Color(0xFFF2635C),
     funcFindSoft = Color(0xFF351416),
+    cockpit = Color(0xFF17181B),
+    cockpitRaised = Color(0xFF232429),
+    onCockpit = Color(0xFFF5F5F2),
+    onCockpitMuted = Color(0xFFA2A5AC),
+    cockpitLine = Color(0x26FFFFFF),
+    cockpitTile = Color(0x14FFFFFF),
     overlay = Color(0xA8000000)
 )
 

@@ -264,7 +264,6 @@ fun AppShell(
                             AppTab.TRIPS -> TripsScreen()
                             AppTab.ACCOUNT -> AccountScreen(
                                 keyProvisioner = keyProvisioner,
-                                ble = bleController,
                             )
                         }
                     }

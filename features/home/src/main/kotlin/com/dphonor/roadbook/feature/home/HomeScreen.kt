@@ -1,6 +1,12 @@
-﻿package com.dphonor.roadbook.feature.home
+﻿@file:OptIn(
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
+    androidx.compose.material3.ExperimentalMaterial3Api::class,
+)
+
+package com.dphonor.roadbook.feature.home
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,7 +35,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -102,19 +110,19 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.round
 
-private const val ACTION_LOCK = "lock"
-private const val ACTION_TRUNK = "trunk"
-private const val ACTION_FLASH = "flash"
-private const val ACTION_WINDOWS = "windows"
-private const val ACTION_AC = "ac"
-private const val ACTION_FIND = "find"
-private const val ACTION_START = "start"
-private const val ACTION_FLAMEOUT = "flameout"
-private const val ACTION_VENT = "vent"
+internal const val ACTION_LOCK = "lock"
+internal const val ACTION_TRUNK = "trunk"
+internal const val ACTION_FLASH = "flash"
+internal const val ACTION_WINDOWS = "windows"
+internal const val ACTION_AC = "ac"
+internal const val ACTION_FIND = "find"
+internal const val ACTION_START = "start"
+internal const val ACTION_FLAMEOUT = "flameout"
+internal const val ACTION_VENT = "vent"
 private const val NOTICE_CLEAR_MS = 3_000L
 
-private const val CHANNEL_BLE = "蓝牙"
-private const val CHANNEL_CLOUD = "云端"
+internal const val CHANNEL_BLE = "蓝牙"
+internal const val CHANNEL_CLOUD = "云端"
 
 /** 滚动边缘渐隐条高度（skill §6、原型 .scroll-edge）：顶栏下缘一条。 */
 private val ScrollEdgeHeight = 32.dp
@@ -190,6 +198,7 @@ fun HomeScreen(
         lastVehicleRefreshAt = refreshUi.lastVehicleRefreshAt,
         onRefresh = {
             scope.launch {
+                // 下拉刷新是唯一显式反馈入口；5s 轮询与动作后的即时刷新全部静默。
                 VehicleStatusRefresher.refresh(appContext)
             }
         },
@@ -222,6 +231,19 @@ private fun HomeContent(
     val confirmRequired = remember {
         appContext.getSharedPreferences("ui", android.content.Context.MODE_PRIVATE)
             .getBoolean("confirm_actions", true)
+    }
+
+    /**
+     * 控制动作后的即时车况刷新（静默）：
+     * 先立刻拉一次，再在 2s 后补一次，覆盖「指令刚下发、车端样本稍后到」的窗口。
+     * 静默口径：不弹错误横幅、不驱动下拉动画，车况有新值就原地更新。
+     */
+    fun refreshNow() {
+        scope.launch {
+            VehicleStatusRefresher.refresh(appContext, silent = true)
+            delay(2_000)
+            VehicleStatusRefresher.refresh(appContext, silent = true)
+        }
     }
 
     val textAcOff = stringResource(R.string.home_notice_ac_off)
@@ -260,7 +282,7 @@ private fun HomeContent(
                         localNotice = textWindowsClosed
                         scope.launch {
                             delay(3_000)
-                            VehicleStatusRefresher.refresh(appContext)
+                            VehicleStatusRefresher.refresh(appContext, silent = true)
                         }
                     }
                     is CommandResult.Failed -> localNotice = "失败：${result.error.userMessage}"
@@ -279,7 +301,7 @@ private fun HomeContent(
                             localNotice = if (open) "关尾门指令已发送" else "开尾门指令已发送"
                             scope.launch {
                                 delay(3_000)
-                                VehicleStatusRefresher.refresh(appContext)
+                                VehicleStatusRefresher.refresh(appContext, silent = true)
                             }
                         }
                         is CommandResult.Failed -> localNotice = "失败：${result.error.userMessage}"
@@ -288,6 +310,7 @@ private fun HomeContent(
                 }
             }
         }
+        refreshNow()
     }
 
 
@@ -301,14 +324,16 @@ private fun HomeContent(
         localNotice = null
     }
 
-    // 进页/回前台立即拉一次，前台每 30s 轮询；退后台自动停，避免页面协程裸跑。
+    // 进页/回前台立即拉一次，前台每 2s 轮询；退后台自动停，避免页面协程裸跑。
+    // 轮询全部静默：失败不弹横幅、不转圈，车况有新值就原地更新；显式反馈只留给下拉刷新。
+    // 后台兜底由 BydControlService 负责（5 分钟一次），动作后 refreshNow() 会立即补拉。
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            VehicleStatusRefresher.refresh(appContext)
+            VehicleStatusRefresher.refresh(appContext, silent = true)
             while (true) {
-                delay(30_000)
-                VehicleStatusRefresher.refresh(appContext)
+                delay(2_000)
+                VehicleStatusRefresher.refresh(appContext, silent = true)
             }
         }
     }
@@ -387,6 +412,7 @@ private fun HomeContent(
                     }
                 }
                 onDone?.invoke(result)
+                refreshNow()
             }
         }
     }
@@ -532,6 +558,7 @@ private fun HomeContent(
             }
         }
         }
+        refreshNow()
     }
 
     // 时间只用于安全卡结论与自动化暂停判断；随组合刷新即可。
@@ -551,13 +578,48 @@ private fun HomeContent(
     val syncText = syncTimeText(
         snapshot.fetchAt.takeIf { it > 0L } ?: lastVehicleRefreshAt
     )
+    val showUnbound = snapshot.name.value.isNullOrBlank()
+    val headerSubtitle = if (showAuthorize) {
+        stringResource(R.string.home_header_unauthorized)
+    } else {
+        syncText
+    }
+    val headerSubtitleColor = if (showAuthorize) {
+        RoadbookTheme.colors.warning
+    } else {
+        RoadbookTheme.colors.textMuted
+    }
+
+    // 下拉刷新：手动触发一次车况拉取（与 5s 轮询、动作后即时刷新共用同一把锁）。
+    var pullRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(fetching) {
+        pullRefreshing = fetching
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        RoadbookTheme.colors.surfaceAlt.copy(alpha = 0.55f),
+                        RoadbookTheme.colors.bg,
+                    )
+                )
+            ),
         contentAlignment = Alignment.TopCenter
     ) {
+        PullToRefreshBox(
+            isRefreshing = pullRefreshing,
+            onRefresh = {
+                scope.launch { onRefresh() }
+            },
+            modifier = Modifier
+                .fillMaxHeight()
+                .widthIn(max = RoadbookTheme.Size.contentMaxWidth)
+                .fillMaxWidth(),
+        ) {
+        CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxHeight()
@@ -570,7 +632,7 @@ private fun HomeContent(
                 end = RoadbookTheme.Spacing.lg,
                 bottom = RoadbookTheme.Spacing.xxxl
             ),
-            verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.xl)
+            verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)
         ) {
             item(key = "notice") {
                 ResultRibbon(
@@ -579,22 +641,14 @@ private fun HomeContent(
                     visible = localNotice != null
                 )
             }
-            if (showAuthorize) {
-                item(key = "authorize") {
-                    AuthorizeCard(onClick = onGoAuthorize)
+            if (!showUnbound) {
+                item(key = "header") {
+                    CockpitIdentityHeader(
+                        name = vehicleName,
+                        subtitle = headerSubtitle,
+                        subtitleColor = headerSubtitleColor,
+                    )
                 }
-            }
-            item(key = "header") {
-                VehicleStatusHeader(
-                    name = vehicleName,
-                    selectedChannel = selectedChannel,
-                    authorized = authorized,
-                    bleUi = bleUi,
-                    syncText = syncText,
-                    fetching = fetching,
-                    onSelectChannel = { selectedChannel = it },
-                    onRefresh = onRefresh,
-                )
             }
             if (statusError != null) {
                 item(key = "error") {
@@ -604,8 +658,20 @@ private fun HomeContent(
                     )
                 }
             }
-            item(key = "safety") {
-                SafetyHeroCard(
+            item(key = "controls") {
+                CockpitControlDeck(
+                    snapshot = snapshot,
+                    selectedChannel = selectedChannel,
+                    onSelectChannel = { selectedChannel = it },
+                    bleUi = bleUi,
+                    authorized = authorized,
+                    actionStatus = primaryActionStatus,
+                    onLock = { perform(ACTION_LOCK) },
+                    onAction = perform,
+                )
+            }
+            item(key = "status") {
+                CockpitStatusCard(
                     snapshot = snapshot,
                     nowMs = nowMs,
                     automation = automation,
@@ -613,36 +679,19 @@ private fun HomeContent(
                 )
             }
             item(key = "drive") {
-                DriveCluster(snapshot = snapshot)
-            }
-            item(key = "primary") {
-                Column(verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.sm)) {
-                    PrimaryVehicleAction(
-                        snapshot = snapshot,
-                        onClick = { perform(ACTION_LOCK) }
-                    )
-                    Text(
-                        text = primaryActionStatus,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = RoadbookTheme.colors.textMuted,
-                        modifier = Modifier.padding(start = RoadbookTheme.Spacing.sm)
-                    )
-                }
-            }
-            item(key = "energy") {
-                EnergyStrip(snapshot = snapshot)
-            }
-            item(key = "quick") {
-                ControlGrid(
-                    power = snapshot.power.value,
-                    trunkOpen = snapshot.trunkOpen.value,
-                    onAction = perform
-                )
+                CockpitDriveEnergyCard(snapshot = snapshot)
             }
             item(key = "climate") {
-                ClimateCard(snapshot = snapshot, onToggleAc = { perform(ACTION_AC) })
+                CockpitClimateStrip(
+                    snapshot = snapshot,
+                    onToggleAc = { perform(ACTION_AC) },
+                )
             }
-            item(key = "condition") { VehicleCondition(snapshot = snapshot) }
+            item(key = "details") {
+                CockpitDetailsCard(snapshot = snapshot)
+            }
+        }
+        }
         }
 
         // 滚动边缘渐隐（skill §6、原型 .scroll-edge）：顶栏下缘一条，

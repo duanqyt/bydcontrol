@@ -5,6 +5,8 @@
 
     <string name="home_unknown_vehicle">未绑定车辆</string>
     <string name="home_unknown_plate">暂无车牌</string>
+    <string name="home_header_unauthorized">未授权 · 去账户页扫码</string>
+    <string name="home_header_unbound">尚未绑定车辆 · 等待同步</string>
     <string name="home_battery">电量</string>
     <string name="home_range">续航</string>
     <string name="home_ev_range">纯电续航</string>
@@ -184,7 +186,7 @@
     <!-- 主操作下方动作状态 -->
     <string name="home_action_status_busy">下发中</string>
     <string name="home_action_status_reviewing">已发送，等待车况确认</string>
-    <string name="home_action_status_synced">已同步</string>
+    <string name="home_action_status_synced">自动同步 · 2 秒</string>
 
     <!-- 能量条 -->
     <string name="home_energy_title">能量</string>
@@ -199,4 +201,31 @@
 
     <!-- 启动/熄火合并按钮 -->
     <string name="home_action_start_stop">启动/熄火</string>
+
+    <!-- 首页控制塔重设计（2026-12） -->
+    <string name="home_badge_unbound">未绑定</string>
+    <string name="home_unbound_title">未绑定车辆</string>
+    <string name="home_unbound_hint">扫码授权后，手机钥匙写入本机</string>
+    <string name="home_lock_subtitle_locked">车门状态已确认</string>
+    <string name="home_lock_subtitle_unlocked">轻触锁车，保护车辆安全</string>
+    <string name="home_lock_subtitle_unknown">连接车辆后显示门锁状态</string>
+    <string name="home_status_card_title">车况状态</string>
+    <string name="home_drive_energy_title">行驶与能量</string>
+    <string name="home_drive_speed_label">车速</string>
+    <string name="home_drive_gear_label">挡位</string>
+    <string name="home_climate_unknown">空调状态未上报</string>
+    <string name="home_details_title">车辆详情</string>
+    <string name="home_details_waiting">等待车况上报</string>
+    <string name="home_details_summary">%1$s %2$s · %3$s %4$s</string>
+    <string name="home_details_doors">车门</string>
+    <string name="home_details_windows">车窗</string>
+    <string name="home_details_glass_title">门窗</string>
+    <string name="home_details_tire_title">胎压</string>
+    <string name="home_details_open_count">%1$d 扇未关</string>
+    <string name="home_details_known_count">%1$d/%2$d 已关</string>
+    <string name="home_details_expand">展开车辆详情</string>
+    <string name="home_details_collapse">收起车辆详情</string>
+    <string name="home_details_closed_all">全部已关</string>
+    <string name="home_state_closed_full">已关</string>
+    <string name="home_state_open_full">未关</string>
 </resources>

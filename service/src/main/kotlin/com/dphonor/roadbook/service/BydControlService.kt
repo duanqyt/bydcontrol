@@ -636,8 +636,14 @@ class BydControlService : Service() {
         const val TICK_MS = 500L
         /** 采样策略评估间隔（避免每 500ms tick 读 prefs）。 */
         private const val SAMPLING_EVAL_MS = 5_000L
-        /** 云端车况拉取节流间隔。 */
-        private const val CLOUD_REFRESH_MS = 10_000L
+        /**
+         * 云端车况拉取节流间隔。
+         *
+         * 首页在前台时由 HomeScreen 每 30s 拉一次；服务常驻后台只需低频兜底，
+         * 5 分钟既能让自动化判定拿到可用车况，也避免后台频繁打云端。
+         * 动作后的复核由 GuardActionExecutor 主动刷新，不受此节流影响。
+         */
+        private const val CLOUD_REFRESH_MS = 300_000L
         /** 同一自动化链动作冷却，防每 tick 重复触发。 */
         private const val ACTION_COOLDOWN_MS = 20_000L
         /** 采样新鲜度：超过该时长没有新 RSSI 视为断采（扫描广播稀疏时留足窗口）。 */
