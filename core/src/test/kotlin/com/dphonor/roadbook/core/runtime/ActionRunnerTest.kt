@@ -14,9 +14,12 @@ import com.dphonor.roadbook.core.protocol.BleCoordinator
 import com.dphonor.roadbook.core.protocol.BleState
 import com.dphonor.roadbook.core.protocol.ConnectReason
 import com.dphonor.roadbook.core.protocol.VehicleRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -192,5 +195,104 @@ class ActionRunnerTest {
         assertEquals(AppError.WriteFailed, (result as CommandResult.Failed).error)
         assertEquals(1, ble.sent.size)
         assertTrue(cloud.sent.isEmpty())
+    }
+
+    /**
+     * 并发发帧慢通道：记录进入/退出时刻，验证「同一时刻仅一个动作在途」。
+     * 计数与顺序列表用并发安全容器，避免测试线程与 worker 线程可见性竞态。
+     */
+    private open class SlowFakeChannel : CloudRoute {
+        val sent = java.util.Collections.synchronizedList(mutableListOf<CommandRequest>())
+        /** 当前在途数量（进入 +1 / 退出 -1；串行时任何时刻应 ≤1）。 */
+        private val inFlight = java.util.concurrent.atomic.AtomicInteger()
+        /** 出现过的最大并发在途数（串行语义下必须恒为 1）。 */
+        val maxInFlight = java.util.concurrent.atomic.AtomicInteger()
+        /** 实际执行顺序（第几个进入执行，从 1 起）。 */
+        val order = java.util.Collections.synchronizedList(mutableListOf<Int>())
+        /** 每次执行的挂起时长（默认 1ms，模拟慢通道）。 */
+        open suspend fun work(i: Int) = kotlinx.coroutines.delay(1)
+
+        override suspend fun login(): Result<Unit> = Result.success(Unit)
+
+        override suspend fun execute(request: CommandRequest): CommandResult {
+            val now = inFlight.incrementAndGet()
+            maxInFlight.updateAndGet { prev -> if (now > prev) now else prev }
+            order.add(order.size + 1)
+            work(order.size)
+            sent.add(request)
+            inFlight.decrementAndGet()
+            return CommandResult.Confirmed(
+                request.id, Channel.CLOUD, Confirmation.CLOUD_RESULT, latencyMs = 0L,
+            )
+        }
+
+        override suspend fun fetchSnapshot(): Result<VehiclePatch> = Result.success(VehiclePatch(emptyMap()))
+    }
+
+    /**
+     * ROADMAP A6（审计 #16）：3 个动作并发提交时必须串行——
+     * 同一时刻仅一个在途，且按提交顺序依次执行，不交错。
+     * 用 runBlocking（真实时间 + Dispatchers.Default）：并发语义在虚拟时间调度器下
+     * 可能被顺序化，用真实线程池才能验证互斥。
+     */
+    @Test
+    fun `concurrent actions execute serially in submission order`() = kotlinx.coroutines.runBlocking {
+        val ble = FakeBle(BleState.Idle, confirmed("ble", Channel.BLE))
+        val cloud = SlowFakeChannel()
+        val runner = runner(ble, cloud)
+
+        val jobs = (1..3).map {
+            launch(Dispatchers.Default) {
+                runner.execute(Unit, ActionId.LOCK, TriggerSource.UI, true, false, false)
+            }
+        }
+        jobs.joinAll()
+
+        assertEquals("3 个动作都应下发", 3, cloud.sent.size)
+        assertEquals("同一时刻不得有两个动作在途（串行）", 1, cloud.maxInFlight.get())
+        assertEquals("按提交顺序执行，不交错（第 1/2/3 个进入）", listOf(1, 2, 3), cloud.order)
+    }
+
+    /**
+     * 20s 超时重发场景：第一个动作挂起很久时，后续动作必须排队等待而不是并行发帧。
+     * 同样用 runBlocking（真实时间）验证互斥与放行时序。
+     */
+    @Test
+    fun `late submission waits while first action still in flight`() = kotlinx.coroutines.runBlocking {
+        val ble = FakeBle(BleState.Idle, confirmed("ble", Channel.BLE))
+        val releaseFirst = java.util.concurrent.atomic.AtomicBoolean(false)
+        val cloud = object : SlowFakeChannel() {
+            override suspend fun work(i: Int) {
+                // 第一个动作模拟 20s 超时慢通道：直到测试主流程放行才返回。
+                if (i == 1) {
+                    while (!releaseFirst.get()) kotlinx.coroutines.delay(1)
+                } else {
+                    kotlinx.coroutines.delay(1)
+                }
+            }
+        }
+        val runner = runner(ble, cloud)
+
+        val first = launch(Dispatchers.Default) {
+            runner.execute(Unit, ActionId.LOCK, TriggerSource.UI, true, false, false)
+        }
+        // 等第一个动作真正进入在途。
+        while (cloud.order.isEmpty()) kotlinx.coroutines.delay(1)
+
+        val second = launch(Dispatchers.Default) {
+            runner.execute(Unit, ActionId.UNLOCK, TriggerSource.UI, true, false, false)
+        }
+        // 第一个动作在途期间（未放行）：只有第 1 个动作进入执行，第二个必须排队等待，
+        // 不得并发在途（sent 在动作完成后才追加，此时应为 0）。
+        kotlinx.coroutines.delay(20)
+        assertEquals("第一个动作在途时只有 1 个动作进入执行", 1, cloud.order.size)
+        assertEquals("第二个动作不得提前执行", 1, cloud.maxInFlight.get())
+
+        releaseFirst.set(true)
+        first.join()
+        second.join()
+        assertEquals("放行后两个动作都应完成", 2, cloud.sent.size)
+        assertEquals("执行顺序为提交顺序，不交错", listOf(1, 2), cloud.order)
+        assertEquals("全程同一时刻仅一个动作在途", 1, cloud.maxInFlight.get())
     }
 }

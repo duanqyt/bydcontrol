@@ -236,4 +236,17 @@
 
     <!-- 充电剩余时长单位（P1-1 同批补齐） -->
     <string name="home_unit_minutes_suffix">分钟</string>
+
+    <!-- localNotice 文案资源化（P1-1/U1）：首页动作提示统一走资源，带参数的用 %1$s 模板 -->
+    <string name="home_notice_not_connected">未连接车辆</string>
+    <string name="home_notice_failed">失败：%1$s</string>
+    <string name="home_notice_trunk_close_sent">关尾门指令已发送</string>
+    <string name="home_notice_trunk_open_sent">开尾门指令已发送</string>
+    <string name="home_notice_not_authorized">未授权，去账户页扫码</string>
+    <string name="home_notice_cloud_login_failed">云端登录失败：%1$s</string>
+    <string name="home_notice_action_confirmed">%1$s 已确认</string>
+    <string name="home_notice_action_sent">%1$s 已发出</string>
+    <string name="home_notice_ac_on">空调已开</string>
+    <string name="home_notice_flash_sent">闪灯已下发</string>
+    <string name="home_notice_find_sent">寻车已下发</string>
 </resources>

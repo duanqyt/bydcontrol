@@ -186,7 +186,8 @@ class LegacyBleCoordinator(
 
     val dkMasked: String
         get() {
-            val dk = prefs.getString(KEY_DK, "").orEmpty()
+            // ROADMAP S1：读取走 SecretPrefs（旧明文自动迁移，密文解密），再脱敏。
+            val dk = com.dphonor.bydguard.watch.SecretPrefs.getStringDecrypted(prefs, appContext, KEY_DK)
             if (dk.length < 8) return ""
             return dk.take(4) + "…" + dk.takeLast(4)
         }
@@ -261,7 +262,11 @@ class LegacyBleCoordinator(
         if (dk.length < 16 || !dk.matches(HEX)) {
             return Result.failure(IllegalArgumentException("DK 应为至少 16 位十六进制字符串"))
         }
-        prefs.edit().putString(KEY_DK, dk).putString(KEY_NO, no).apply()
+        // ROADMAP S1：手动导入的 DK 同口径加密落盘。
+        prefs.edit().putString(
+            KEY_DK,
+            com.dphonor.bydguard.watch.SecretPrefs.encryptForStore(appContext, dk),
+        ).putString(KEY_NO, no).apply()
         channel.setDk(dk, no)
         return Result.success(Unit)
     }
@@ -273,7 +278,8 @@ class LegacyBleCoordinator(
 
     /** 扫码授权后重新把落盘的 DK/keyNo 注入底层通道。 */
     fun reloadKey() {
-        val dk = prefs.getString(KEY_DK, "").orEmpty()
+        // ROADMAP S1：读取走 SecretPrefs（旧明文自动迁移，密文解密）。
+        val dk = com.dphonor.bydguard.watch.SecretPrefs.getStringDecrypted(prefs, appContext, KEY_DK)
         val no = prefs.getString(KEY_NO, "0") ?: "0"
         channel.setDk(dk, no)
         // 扫码授权会直接写 bleMac：这里同步一份给 UI 收集。

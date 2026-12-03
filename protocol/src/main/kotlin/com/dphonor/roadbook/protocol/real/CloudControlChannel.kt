@@ -97,7 +97,13 @@ class CloudControlChannel(
 
     override suspend fun login(): Result<Unit> = withContext(Dispatchers.IO) {
         _state.value = CloudState.LoggingIn
-        val raw = prefs.getString(SESSION_KEY, null) ?: ""
+        // ROADMAP S1：session 读取走 SecretPrefs（旧明文自动迁移，密文解密）；
+        // appContext 为 null 时是测试注入路径，保持明文读取。
+        val raw = if (appContext != null) {
+            com.dphonor.bydguard.watch.SecretPrefs.getStringDecrypted(prefs, appContext, SESSION_KEY)
+        } else {
+            prefs.getString(SESSION_KEY, null) ?: ""
+        }
         if (raw.isBlank()) {
             _state.value = CloudState.Degraded(AppError.CloudAuth)
             return@withContext Result.failure(IllegalStateException("无云端会话，请先扫码授权"))

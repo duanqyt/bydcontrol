@@ -98,12 +98,20 @@ class MainActivity : ComponentActivity() {
         // 守卫：prefs 已有非空 ble_watch_session 时跳过导入，避免覆盖刚扫码拿到的新会话
         // （reinstall 不丢 prefs，但若先跑过扫码再带 seed 启动，seed 会覆盖新会话导致 FETCH 失败）。
         val seed = File(getExternalFilesDir(null), "seed_session.json")
-        val hasSession = !prefs.getString("ble_watch_session", "").orEmpty().isBlank()
+        // ROADMAP S1：判断与落盘都要过 SecretPrefs（旧明文自动迁移，密文解密）。
+        val hasSession = com.dphonor.bydguard.watch.SecretPrefs.getStringDecrypted(
+            prefs, applicationContext, "ble_watch_session",
+        ).isNotBlank()
         if (seed.exists() && !hasSession) {
             runCatching {
                 val s = JSONObject(seed.readText())
                 val e = prefs.edit()
-                e.putString("ble_watch_session", s.optString("ble_watch_session"))
+                e.putString(
+                    "ble_watch_session",
+                    com.dphonor.bydguard.watch.SecretPrefs.encryptForStore(
+                        applicationContext, s.optString("ble_watch_session"),
+                    ),
+                )
                 e.putString("ble_watch_vin", s.optString("ble_watch_vin"))
                 e.apply()
                 out.appendText("SEEDED vin=${s.optString("ble_watch_vin")}\n")
@@ -114,8 +122,11 @@ class MainActivity : ComponentActivity() {
         out.writeText("START\n")
         val vin = prefs.getString("ble_watch_vin", "").orEmpty()
         out.appendText("VIN $vin\n")
+        // ROADMAP S1：诊断输出只打解密后的前 60 字符（本身就是脱敏诊断，非落盘）。
         out.appendText(
-            "SESSION ${prefs.getString("ble_watch_session", "").orEmpty().take(60)}\n"
+            "SESSION ${com.dphonor.bydguard.watch.SecretPrefs.getStringDecrypted(
+                prefs, applicationContext, "ble_watch_session",
+            ).take(60)}\n"
         )
         val channel = com.dphonor.roadbook.protocol.real.CloudControlChannel(
             prefs, vin, appContext = applicationContext,

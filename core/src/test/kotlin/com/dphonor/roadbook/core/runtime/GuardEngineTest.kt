@@ -179,6 +179,58 @@ class GuardEngineTest {
     }
 
     @Test
+    fun cloudFallback_failed_retryAllowedAfter60s() {
+        // ROADMAP A3：兜底 FAILED（不回 reportLockOk）后 60s 即可再次补锁，
+        // 不再像旧 10min 冷却那样让本周期锁车报废。
+        val eng = engine()
+        eng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
+        eng.setSwitch(GuardEngine.SwitchKeys.CLOUD_FALLBACK, true)
+        eng.tick(t0, -55, cleanVehicle())
+
+        val firstAt = t0 + GuardEngine.LOSS_LOCK_MS + 1_000
+        val first = eng.tick(firstAt, Int.MIN_VALUE, cleanVehicle())
+        assertEquals(Decision.CLOUD_LOCK, first.decision)
+        // 模拟 FAILED：不调用 reportLockOk。
+
+        // 60s 内：仍在节流窗，第二次不放行。
+        val withinWindow = eng.tick(firstAt + GuardEngine.CLOUD_LOCK_INTERVAL_MS - 1_000,
+            Int.MIN_VALUE, cleanVehicle())
+        assertEquals("60s 节流窗内第二次云兜底仍应拦截", Decision.NONE, withinWindow.decision)
+
+        // 满足 60s 间隔后：FAILED 重试放行（且仍在 LOSS_LOCK_MAX_AGE 30min 内）。
+        val retry = eng.tick(firstAt + GuardEngine.CLOUD_LOCK_INTERVAL_MS,
+            Int.MIN_VALUE, cleanVehicle())
+        assertEquals("兜底 FAILED 满足 60s 后应放行重试", Decision.CLOUD_LOCK, retry.decision)
+    }
+
+    @Test
+    fun cloudFallback_success_keeps10minSemantics_noRepeatWithinWindow() {
+        // ROADMAP A3：成功路径语义保持——reportLockOk 后下一次云兜底仍按 10min 间隔
+        // （防云端风暴原语义），60s 快通道只给失败重试用。
+        val eng = engine()
+        eng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
+        eng.setSwitch(GuardEngine.SwitchKeys.CLOUD_FALLBACK, true)
+        eng.tick(t0, -55, cleanVehicle())
+
+        val firstAt = t0 + GuardEngine.LOSS_LOCK_MS + 1_000
+        assertEquals(Decision.CLOUD_LOCK,
+            eng.tick(firstAt, Int.MIN_VALUE, cleanVehicle()).decision)
+        // 成功：执行链回 reportLockOk。
+        eng.reportLockOk(firstAt)
+
+        // 60s 后车况仍未确认 locked（用户未解锁、无新样本）：成功路径 10min 内不重锁。
+        val later = eng.tick(firstAt + GuardEngine.CLOUD_LOCK_INTERVAL_MS,
+            Int.MIN_VALUE, cleanVehicle())
+        assertEquals("成功路径 10min 内不应重复云锁", Decision.NONE, later.decision)
+
+        // 10min 后仍失联且未确认 locked：允许再次云兜底（原语义）。
+        val after10min = eng.tick(
+            firstAt + GuardEngine.CLOUD_LOCK_INTERVAL_SUCCESS_MS, Int.MIN_VALUE, cleanVehicle(),
+        )
+        assertEquals("成功路径 10min 后仍失联应可重锁", Decision.CLOUD_LOCK, after10min.decision)
+    }
+
+    @Test
     fun chargingPause_whenSwitchOn_producesPaused() {
         val eng = engine()
         eng.setSwitch(GuardEngine.SwitchKeys.PAUSE_WHEN_CHARGING, true)
@@ -774,6 +826,59 @@ class GuardEngineTest {
         val read = GuardEngine.SwitchKeys.read(store)
         assertTrue(read.autoUnlock)
         assertFalse(read.autoLock)
+    }
+
+    /**
+     * ROADMAP A4（审计 #10）：每 tick 只读一次开关（8 键一次快照）+ 一次阈值快照。
+     * 计数 store：统计 read() 次数，不做真实读写。
+     */
+    private class CountingStore : KeyValueStore {
+        val readCount = java.util.concurrent.atomic.AtomicInteger()
+        val writeCount = java.util.concurrent.atomic.AtomicInteger()
+        private val map = LinkedHashMap<String, String>()
+
+        override fun read(key: String): String? {
+            readCount.incrementAndGet()
+            return map[key]
+        }
+
+        override fun write(key: String, value: String?) {
+            writeCount.incrementAndGet()
+            if (value == null) map.remove(key) else map[key] = value
+        }
+    }
+
+    @Test
+    fun tick_readsSwitchesAndThresholdsOncePerTick() {
+        val store = CountingStore()
+        val eng = GuardEngine(store)
+        eng.setSwitch(GuardEngine.SwitchKeys.AUTO_UNLOCK, true)
+        // warm-up tick：消耗构造期/全局单例（PresenceState.bind / PresenceFusion.load）
+        // 的一次性读，之后每个 tick 的增量应稳定为 10（8 开关 + 2 阈值）。
+        eng.tick(t0, -50, cleanVehicle())
+        eng.tick(t0 + 500, -50, cleanVehicle())
+        val baseline = store.readCount.get()
+
+        eng.tick(t0 + 1_000, -50, cleanVehicle())
+        val afterTick = store.readCount.get()
+        eng.tick(t0 + 1_500, -50, cleanVehicle())
+        val afterTwo = store.readCount.get()
+
+        assertEquals("每 tick 读 10 次：开关快照 8 键 + 阈值快照 2 键", 10, afterTick - baseline)
+        assertEquals("第二个 tick 增量同为 10（缓存复用，无重复读）", 10, afterTwo - afterTick)
+        // A4 前每次 tick 为 2×8 + 2×2 = 20 次；收敛后应明显低于 20。
+        assertTrue("每 tick 读取次数应收敛到 20 以下", afterTick - baseline < 20)
+    }
+
+    @Test
+    fun switchesCache_invalidatedOnWrite() {
+        val store = InMemoryKeyValueStore()
+        val eng = GuardEngine(store)
+        eng.tick(t0, -50, cleanVehicle())
+        // tick 已建缓存；写开关后 switches() 必须立即反映新值（写入口同步重建缓存）。
+        eng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
+        assertTrue("写入后缓存应立即更新", eng.switches().autoLock)
+        assertTrue(store.read(GuardEngine.SwitchKeys.AUTO_LOCK).toBoolean())
     }
 
     /** 带充电参数的靠近解锁 tick。 */

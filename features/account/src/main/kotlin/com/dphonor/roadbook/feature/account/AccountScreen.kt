@@ -46,7 +46,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
@@ -202,16 +201,10 @@ private fun AccountContent(
     }
 }
 
+/** 页内标题（P1-27）：与 Trips/Settings 统一为 SectionHeader 口径，避免与 AppShell 顶栏大标题层级重复；heading 语义由 SectionHeader 提供。 */
 @Composable
 private fun AccountHeader() {
-    val colors = MaterialTheme.colorScheme
-
-    Text(
-        text = stringResource(R.string.account_page_title),
-        modifier = Modifier.semantics { heading() },
-        style = MaterialTheme.typography.displayMedium,
-        color = colors.onBackground
-    )
+    SectionHeader(title = stringResource(R.string.account_page_title))
 }
 
 @Composable
@@ -274,7 +267,13 @@ private fun AccountKeyCard(
         }
         if (keyMasked.isNotBlank()) {
             Text(
-                text = "DK $keyMasked" + if (boundMac.isNotBlank()) " · 车机 $boundMac" else "",
+                // 钥匙值行（P1-22）：DK 掩码与车机地址用资源模板拼接，保持脱敏口径
+                text = stringResource(R.string.account_key_value_template, keyMasked) +
+                    if (boundMac.isNotBlank()) {
+                        stringResource(R.string.account_key_bound_mac_template, boundMac)
+                    } else {
+                        ""
+                    },
                 style = RoadbookTypeScale.mono,
                 color = roadbookColors.textSecondary
             )
@@ -365,23 +364,26 @@ private fun KeyValueRow(label: String, value: String) {
     }
 }
 
-private enum class LogFilter(val label: String, val channel: LogChannel?) {
-    ALL("全部", null),
-    BLE("蓝牙", LogChannel.BLE),
-    CLOUD("云控", LogChannel.CLOUD)
+// 日志筛选（P1-25）：枚举只存 labelRes 与通道，UI 层 stringResource 解析；
+// 选中态按枚举比较，避免用展示文案字符串当 key（文案改动不影响状态）。
+private enum class LogFilter(val labelRes: Int, val channel: LogChannel?) {
+    ALL(R.string.account_log_filter_all, null),
+    BLE(R.string.account_log_filter_ble, LogChannel.BLE),
+    CLOUD(R.string.account_log_filter_cloud, LogChannel.CLOUD)
 }
 
 @Composable
 private fun OperationLogCard(logs: List<CommandLogEntry> = emptyList()) {
     val roadbookColors = RoadbookTheme.colors
     // 只按通道筛选：全部 / 蓝牙 / 云控；未执行是行内状态，不是分类。
-    var selectedFilter by remember { mutableStateOf(LogFilter.ALL.label) }
+    var selectedFilter by remember { mutableStateOf(LogFilter.ALL) }
     var openRequestId by remember { mutableStateOf("") }
-    val filter = LogFilter.entries.firstOrNull { it.label == selectedFilter } ?: LogFilter.ALL
+    val filter = selectedFilter
+    val filterLabels = LogFilter.entries.associateWith { stringResource(it.labelRes) }
     val orderedLogs = remember(logs) { logs.sortedByDescending { it.seq } }
-    val counts = remember(orderedLogs) {
+    val counts = remember(orderedLogs, filterLabels) {
         LogFilter.entries.associate { option ->
-            option.label to if (option.channel == null) {
+            filterLabels.getValue(option) to if (option.channel == null) {
                 orderedLogs.size
             } else {
                 orderedLogs.count { it.channel == option.channel }
@@ -424,9 +426,11 @@ private fun OperationLogCard(logs: List<CommandLogEntry> = emptyList()) {
             color = roadbookColors.textMuted
         )
         FilterChipRow(
-            options = LogFilter.entries.map { it.label },
-            selected = filter.label,
-            onSelect = { selectedFilter = it },
+            options = filterLabels.values.toList(),
+            selected = filterLabels[filter],
+            onSelect = { label ->
+                selectedFilter = LogFilter.entries.first { filterLabels[it] == label }
+            },
             counts = counts
         )
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -702,12 +706,16 @@ private fun LogActorTag(actor: LogActor) {
     }
 }
 
+/** 日志行元信息（P1-26）：文案走资源，替代硬编码「未发出/已发出」，脱敏口径不变。 */
+@Composable
 private fun logMetaText(entry: CommandLogEntry): String {
+    val notSent = stringResource(R.string.account_log_meta_not_sent)
+    val sent = stringResource(R.string.account_log_meta_sent)
     val parts = buildList {
         entry.reasonCode?.let(::add)
         entry.evidence?.let(::add)
         if (entry.outcome == LogOutcome.BLOCKED) {
-            add(if (entry.phase == LogPhase.REQUEST) "未发出" else "已发出")
+            add(if (entry.phase == LogPhase.REQUEST) notSent else sent)
         }
     }
     return parts.distinct().joinToString(" · ")
@@ -783,6 +791,17 @@ private fun RealScanSheet(
     val ui by controller.ui.collectAsStateWithLifecycle()
     val qr = remember(ui.payload) { ui.payload?.let { renderQr(it) } }
     val colors = RoadbookTheme.colors
+    // RealScanSheet 文案（P1-21）：组合期解析资源，含等待/失败态的兜底文案
+    val textTitle = stringResource(R.string.account_real_scan_title)
+    val textNote = stringResource(R.string.account_real_scan_note)
+    val textPreparing = stringResource(R.string.account_real_scan_preparing)
+    val textWaiting = stringResource(R.string.account_real_scan_waiting)
+    val textSuccess = stringResource(R.string.account_real_scan_success)
+    val textSuccessNext = stringResource(R.string.account_real_scan_success_next)
+    val textFailed = stringResource(R.string.account_real_scan_failed)
+    val textRetry = stringResource(R.string.account_real_scan_retry)
+    val textValueTemplate = stringResource(R.string.account_key_value_template)
+    val textBoundMacTemplate = stringResource(R.string.account_key_bound_mac_template)
 
     LaunchedEffect(Unit) { controller.start() }
 
@@ -794,12 +813,12 @@ private fun RealScanSheet(
     }
 
     BottomSheet(
-        title = "扫码授权车钥匙",
+        title = textTitle,
         onClose = onClose,
         closeLabel = stringResource(R.string.account_close)
     ) {
         Text(
-            text = "用比亚迪官方 App 扫描下方二维码，并在手机上点「确认」。授权成功后钥匙会自动写入本机。",
+            text = textNote,
             style = MaterialTheme.typography.bodyMedium,
             color = colors.textSecondary
         )
@@ -814,7 +833,7 @@ private fun RealScanSheet(
                 ) {
                     CircularProgressIndicator(modifier = Modifier.size(22.dp))
                     Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.sm))
-                    Text(text = ui.message.ifBlank { "正在准备加密通道…" })
+                    Text(text = ui.message.ifBlank { textPreparing })
                 }
             }
 
@@ -838,7 +857,7 @@ private fun RealScanSheet(
                     CircularProgressIndicator(modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.sm))
                     Text(
-                        text = ui.message.ifBlank { "等待官方 App 确认…" },
+                        text = ui.message.ifBlank { textWaiting },
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textMuted
                     )
@@ -847,18 +866,19 @@ private fun RealScanSheet(
 
             QrStage.SUCCESS -> {
                 Text(
-                    text = "钥匙已授权",
+                    text = textSuccess,
                     style = MaterialTheme.typography.titleLarge,
                     color = colors.success
                 )
                 Text(
-                    text = "DK ${ui.keyMasked}" +
-                        if (ui.boundMac.isNotBlank()) " · 车机 ${ui.boundMac}" else "",
+                    // 成功值行（P1-21）：复用钥匙卡同款 DK/车机模板，口径一致
+                    text = textValueTemplate.format(ui.keyMasked) +
+                        if (ui.boundMac.isNotBlank()) textBoundMacTemplate.format(ui.boundMac) else "",
                     style = RoadbookTypeScale.mono,
                     color = colors.textSecondary
                 )
                 Text(
-                    text = "回到「蓝牙」页切到真实模式，点「连接车辆」即可。",
+                    text = textSuccessNext,
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.textMuted
                 )
@@ -866,12 +886,12 @@ private fun RealScanSheet(
 
             QrStage.ERROR -> {
                 Text(
-                    text = ui.message.ifBlank { "扫码授权失败" },
+                    text = ui.message.ifBlank { textFailed },
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.danger
                 )
                 PrimaryButton(
-                    label = "重新出码",
+                    label = textRetry,
                     onClick = { controller.retry() }
                 )
             }

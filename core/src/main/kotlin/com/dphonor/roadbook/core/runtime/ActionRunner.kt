@@ -10,6 +10,8 @@ import com.dphonor.roadbook.core.model.VehiclePatch
 import com.dphonor.roadbook.core.protocol.BleCoordinator
 import com.dphonor.roadbook.core.protocol.BleState
 import com.dphonor.roadbook.core.protocol.VehicleRepository
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * 双云路由统一出口的抽象。
@@ -34,6 +36,11 @@ interface CloudRoute {
  *  - 其余情况直接走 [CloudRoute.execute]。
  *  - 执行后调用 [refreshStateAfterAction]（请求车况刷新，`VehicleRepository.refresh(force=true)`）。
  *
+ * ROADMAP A6（审计 #16）：[execute] 整段经 [serialGate] 串行——同一时刻仅一个动作在途
+ * （BLE/云端下发 + 车况刷新都算在途）。多链并发、20s 超时重发或用户手动动作同时到达时，
+ * 后到者按到达顺序排队等待，绝不与前序动作交错发帧。刷新放到锁外：它只是状态跟随，
+ * 不影响动作正确性，也不应阻塞下一个动作的开始。
+ *
  * 依赖全部通过构造参数注入接口，便于单测替换为 fake。
  */
 class ActionRunner(
@@ -41,6 +48,9 @@ class ActionRunner(
     private val cloud: CloudRoute,
     private val vehicle: VehicleRepository,
 ) {
+
+    /** 串行门：协程互斥锁，同一时刻仅允许一个 [execute] 的下发段在途。 */
+    private val serialGate = Mutex()
 
     /**
      * @param ctx 执行上下文（接线时传 Android Context 等；core 视为不透明值，路由不依赖它）。
@@ -60,15 +70,18 @@ class ActionRunner(
             createdAt = System.currentTimeMillis(),
         )
 
-        val result = if (!bleOnly && !forceCloud && ble.state.value is BleState.Ready) {
-            val bleResult = ble.execute(request)
-            if (bleResult.canFallBackToCloud(noCloudFallback)) {
-                cloud.execute(request)
+        // ROADMAP A6：并发进入时在 Mutex 上排队，同一时刻仅一个动作在途。
+        val result = serialGate.withLock {
+            if (!bleOnly && !forceCloud && ble.state.value is BleState.Ready) {
+                val bleResult = ble.execute(request)
+                if (bleResult.canFallBackToCloud(noCloudFallback)) {
+                    cloud.execute(request)
+                } else {
+                    bleResult
+                }
             } else {
-                bleResult
+                cloud.execute(request)
             }
-        } else {
-            cloud.execute(request)
         }
 
         refreshStateAfterAction()

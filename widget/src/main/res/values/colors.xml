@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  桌面组件配色集中表（P1-49）：
+  widget_byd.xml / widget_glass_bg.xml / widget_btn_bg.xml 不再散落硬编码色值，
+  统一引用这里的 widget_ 前缀 color 资源，深浅色桌面观感只调这一处。
+-->
+<resources>
+    <!-- 标题与按钮文字：白字，深浅色壁纸下由玻璃底保证可读性（P1-49） -->
+    <color name="widget_color_title_text">#FFFFFFFF</color>
+    <color name="widget_color_button_text">#FFFFFFFF</color>
+
+    <!-- 状态行文字：提深一档的灰，浅色壁纸下对比度达标（P1-49） -->
+    <color name="widget_color_status_text">#FF3A3F47</color>
+
+    <!-- 按钮胶囊底与描边：半透明白底 + 深色描边，浅色壁纸下按钮仍可辨识（P1-49） -->
+    <color name="widget_color_button_container">#33FFFFFF</color>
+    <color name="widget_color_button_stroke">#401B222C</color>
+
+    <!-- 按钮行容器：更浅的半透明白，与玻璃底区分层级（P1-49） -->
+    <color name="widget_color_row_container">#22FFFFFF</color>
+
+    <!-- 玻璃近似底：半透明深色圆角 + 高光描边（P1-49） -->
+    <color name="widget_color_glass_bg">#331B222C</color>
+    <color name="widget_color_glass_stroke">#40FFFFFF</color>
+</resources>

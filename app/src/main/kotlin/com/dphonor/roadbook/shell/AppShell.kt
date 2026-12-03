@@ -157,10 +157,17 @@ fun AppShell(
     androidx.compose.runtime.LaunchedEffect(Unit) {
         // connectedDevice 类型的前台服务在 Android 14+ 要求 BLUETOOTH_CONNECT；
         // 权限未授予时先不拉起，等用户在蓝牙页授权后自动补启，避免 startForeground 崩溃。
-        while (!hasBleConnectPermission(appContext)) {
-            delay(1_000)
+        // 审计 #5 / ROADMAP S7：权限等待加 60s 超时——死循环会阻塞 changes.collect，
+        // 权限始终不授予时开关变化将永远无人消费。超时后跳过本次拉起，
+        // 服务启动交给后续 changes 事件或下次进 shell。
+        kotlinx.coroutines.withTimeoutOrNull(60_000) {
+            while (!hasBleConnectPermission(appContext)) {
+                delay(1_000)
+            }
         }
-        BydControlService.start(appContext)
+        if (hasBleConnectPermission(appContext)) {
+            BydControlService.start(appContext)
+        }
         AutomationSettings.changes.collect {
             val sw = AutomationSettings.readSwitches(appContext)
             if (AutomationSettings.shouldRunService(sw)) {

@@ -27,6 +27,8 @@ android {
 
 dependencies {
     implementation(project(":core"))
+    // ROADMAP S1：DK/tokens 加密工具在 data 层（SecretStore/DkPrefCompat）
+    implementation(project(":data"))
     implementation(libs.kotlinx.coroutines.core)
 
     testImplementation(libs.junit)

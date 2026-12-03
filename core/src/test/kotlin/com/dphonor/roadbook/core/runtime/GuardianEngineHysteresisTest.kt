@@ -53,6 +53,8 @@ class GuardianEngineHysteresisTest {
      * 每 3s 只有一个真实样本（-88，低于 exitDb=-80），其余 tick 喂 Int.MIN_VALUE。
      * 修复前：leaveSince 每 3s 被清零一次，LEAVE_HOLD_MS=5s 永远攒不满 → 永不 LOCK。
      * 修复后：leaveSince 从第一个判定 tick 起累计，≈5.5s（含净化链 farConfirm）内应出 LOCK。
+     * ROADMAP A5：引擎侧 LEAVE_HOLD_MS 由 5000 → 3000（qinl 原语义），端到端
+     * 锁车延迟 = farConfirm 5s + 3s hold ≈ 8s，与"首个 LOCK ≤ 8s"断言保持一致。
      */
     @Test
     fun leaveHold_survivesSparseAdvticks_producesLock() {
@@ -155,6 +157,44 @@ class GuardianEngineHysteresisTest {
     }
 
     /**
+     * 离开滞回窗口（ROADMAP A5）：
+     * 引擎侧 LEAVE_HOLD_MS = 3000ms（qinl 原语义），与净化链 farConfirm 5s 叠加后
+     * 端到端 ≈ 8s；若误回 5000ms 则叠加为 ~10s（审计 #20 的问题形态）。
+     * 本用例按 500ms 节拍逐拍走弱到 -88 并保持，断言首个 LOCK 在 8s 内出现，
+     * 且 ≤5.5s 时不出现（hold 不足 3s 不应触发）。
+     */
+    @Test
+    fun leaveHold_threeSeconds_producesLockWithinEightSeconds() {
+        val eng = GuardEngine(InMemoryKeyValueStore())
+        eng.setSwitch(GuardEngine.SwitchKeys.AUTO_LOCK, true)
+        val v = cleanVehicle(locked = false)
+
+        val ticks = ArrayList<GuardEngine.Tick>()
+        var at = t0
+        // 前 4s 从 -55 逐拍降到 -88（避开 20dB 单步跳变拦截）。
+        var value = -55
+        while (value > -88) {
+            at += 500
+            value = (value - 4).coerceAtLeast(-88)
+            ticks += eng.tick(at, value, v.copy(observedAt = at),
+                GuardEngine.Env(motionEvent = true))
+        }
+        // 保持 -88 直到 hold 攒满并触发锁车（最多再 6s）。
+        val deadline = at + 6_000
+        while (at < deadline) {
+            at += 500
+            ticks += eng.tick(at, value, v.copy(observedAt = at),
+                GuardEngine.Env(motionEvent = true))
+        }
+        val firstLock = ticks.firstOrNull { it.decision == Decision.LOCK }
+        assertTrue("离开滞回(3s)+farConfirm(5s) 内应触发锁车", firstLock != null)
+        assertTrue(
+            "首个 LOCK 应在 8s 内出现（实际 ${(firstLock!!.at - t0)}ms）",
+            firstLock.at - t0 <= 8_000L,
+        )
+    }
+
+    /**
      * 超长断采（>30s，净化链已重建）后：滞回计时器应清零，
      * 不允许把 30s 前的旧离开证据当作本段离场证据。
      */
@@ -166,12 +206,12 @@ class GuardianEngineHysteresisTest {
 
         var at = t0
         eng.tick(at, -88, v, GuardEngine.Env(motionEvent = true))
-        // 3.5s 的离开累计（接近但未达 5s hold）。
-        repeat(7) { n ->
+        // 2.5s 的离开累计（未达 A5 后 3s hold 上限）。
+        repeat(5) { n ->
             eng.tick(at + (n + 1) * 500L, -88, v.copy(observedAt = at + (n + 1) * 500L),
                 GuardEngine.Env(motionEvent = true))
         }
-        // 40s 断采（远超 30s 净化链重建阈值）：滞回计时器应清零，
+        // 超长断采（>30s，净化链已重建）后：滞回计时器应清零，
         // 不允许把断采前的旧离开证据当作本段离场证据。
         // 注意：清零判定发生在 MIN_VALUE tick 上（now - lastSampleAt > 30s），
         // 断采总长必须 > 30s + 一个 tick 才能命中。

@@ -101,7 +101,8 @@ object VehicleStatusRefresher {
             val appCtx = context.applicationContext
             val prefs: SharedPreferences = appCtx.getSharedPreferences(GUARD_PREFS, Context.MODE_PRIVATE)
             val vin = prefs.getString(VIN_KEY, "").orEmpty()
-            val session = prefs.getString(SESSION_KEY, "").orEmpty()
+            // ROADMAP S1：session 读取走 SecretPrefs（旧明文自动迁移，密文解密）。
+            val session = com.dphonor.bydguard.watch.SecretPrefs.getStringDecrypted(prefs, appCtx, SESSION_KEY)
 
             // 未授权：显式刷新走「去授权」引导；静默刷新不打扰前台。
             if (session.isBlank() || vin.isBlank()) {

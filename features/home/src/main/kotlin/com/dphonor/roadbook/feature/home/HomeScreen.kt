@@ -283,26 +283,38 @@ private fun HomeContent(
     val textStartConfirmed = stringResource(R.string.home_notice_start_confirmed)
     val textStopDispatched = stringResource(R.string.home_notice_stop_dispatched)
     val textWindowsClosed = stringResource(R.string.home_notice_windows_closed)
+    // localNotice 文案资源化（P1-1/U1）：在组合期解析模板，非 Composable 回调里直接用变量
+    val textNotConnected = stringResource(R.string.home_notice_not_connected)
+    val textNotAuthorized = stringResource(R.string.home_notice_not_authorized)
+    val textTrunkCloseSent = stringResource(R.string.home_notice_trunk_close_sent)
+    val textTrunkOpenSent = stringResource(R.string.home_notice_trunk_open_sent)
+    val textAcOn = stringResource(R.string.home_notice_ac_on)
+    val textFlashSent = stringResource(R.string.home_notice_flash_sent)
+    val textFindSent = stringResource(R.string.home_notice_find_sent)
+    val textFailedTemplate = stringResource(R.string.home_notice_failed)
+    val textCloudLoginFailedTemplate = stringResource(R.string.home_notice_cloud_login_failed)
+    val textActionConfirmedTemplate = stringResource(R.string.home_notice_action_confirmed)
+    val textActionSentTemplate = stringResource(R.string.home_notice_action_sent)
 
     // 确认后的实际执行体（从确认弹窗 onClick 提取；操作确认关闭时直达）。
     fun runConfirmed(kind: String) {
         val controller = ble
         if (controller == null) {
-            localNotice = "未连接车辆"
+            localNotice = textNotConnected
             return
         }
         when (kind) {
             "start" -> controller.run(ActionId.ENGINE_START, "启动") { result ->
                 localNotice = when (result) {
                     is CommandResult.Confirmed -> textStartConfirmed
-                    is CommandResult.Failed -> "失败：${result.error.userMessage}"
+                    is CommandResult.Failed -> textFailedTemplate.format(result.error.userMessage)
                     else -> null
                 }
             }
             "flameout" -> controller.run(ActionId.ENGINE_STOP, "熄火") { result ->
                 localNotice = when (result) {
                     is CommandResult.Confirmed -> textStopDispatched
-                    is CommandResult.Failed -> "失败：${result.error.userMessage}"
+                    is CommandResult.Failed -> textFailedTemplate.format(result.error.userMessage)
                     else -> null
                 }
             }
@@ -316,7 +328,7 @@ private fun HomeContent(
                             VehicleStatusRefresher.refresh(appContext, silent = true)
                         }
                     }
-                    is CommandResult.Failed -> localNotice = "失败：${result.error.userMessage}"
+                    is CommandResult.Failed -> localNotice = textFailedTemplate.format(result.error.userMessage)
                     else -> Unit
                 }
             }
@@ -329,13 +341,13 @@ private fun HomeContent(
                     when (result) {
                         is CommandResult.Confirmed, is CommandResult.Sent -> {
                             // 尾门状态以车况回读为准，不用回执直接翻转。
-                            localNotice = if (open) "关尾门指令已发送" else "开尾门指令已发送"
+                            localNotice = if (open) textTrunkCloseSent else textTrunkOpenSent
                             scope.launch {
                                 delay(3_000)
                                 VehicleStatusRefresher.refresh(appContext, silent = true)
                             }
                         }
-                        is CommandResult.Failed -> localNotice = "失败：${result.error.userMessage}"
+                        is CommandResult.Failed -> localNotice = textFailedTemplate.format(result.error.userMessage)
                         else -> Unit
                     }
                 }
@@ -416,7 +428,7 @@ private fun HomeContent(
     fun runCloud(action: ActionId, label: String, onDone: ((CommandResult) -> Unit)? = null) {
         val channel = VehicleStatusRefresher.cloudChannel(appContext)
         if (channel == null) {
-            localNotice = "未授权，去账户页扫码"
+            localNotice = textNotAuthorized
             ble?.log("发送：$label", error = true)
             ble?.log("失败：未授权（无云端会话）", error = true)
             return
@@ -428,7 +440,7 @@ private fun HomeContent(
                 val msg = login.exceptionOrNull()?.message ?: "会话失效"
                 ble?.log("$label 失败：云端登录失败（$msg）", error = true)
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                    localNotice = "云端登录失败：$msg"
+                    localNotice = textCloudLoginFailedTemplate.format(msg)
                 }
                 onDone?.invoke(
                     CommandResult.Failed("", Channel.CLOUD, AppError.CloudAuth, retryable = false),
@@ -452,15 +464,15 @@ private fun HomeContent(
                             AutomationSettings.clearTempAway(appContext)
                             if (wasTempAway) ble?.log("解锁成功：临时下车已取消")
                         }
-                        localNotice = "$label 已确认"
+                        localNotice = textActionConfirmedTemplate.format(label)
                         ble?.log("$label 已确认（云端）")
                     }
                     is CommandResult.Sent -> {
-                        localNotice = "$label 已发出"
+                        localNotice = textActionSentTemplate.format(label)
                         ble?.log("$label 已发出（云端）")
                     }
                     is CommandResult.Failed -> {
-                        localNotice = "失败：${result.error.userMessage}"
+                        localNotice = textFailedTemplate.format(result.error.userMessage)
                         ble?.log("$label 失败：${result.error.userMessage}", error = true)
                     }
                 }
@@ -499,7 +511,7 @@ private fun HomeContent(
                             }
                             is CommandResult.Failed -> {
                                 lockReviewing = false
-                                localNotice = "失败：${result.error.userMessage}"
+                                localNotice = textFailedTemplate.format(result.error.userMessage)
                             }
                         }
                     }
@@ -510,7 +522,7 @@ private fun HomeContent(
                     runCloud(if (turnOff) ActionId.AC_OFF else ActionId.AC_ON, if (turnOff) "关空调" else "开空调") { result ->
                         if (result is CommandResult.Confirmed) {
                             VehicleStateCache.setAc(!turnOff)
-                            localNotice = if (turnOff) textAcOff else "空调已开"
+                            localNotice = if (turnOff) textAcOff else textAcOn
                         }
                     }
                 }
@@ -525,7 +537,7 @@ private fun HomeContent(
         } else {
         val controller = ble
         if (controller == null) {
-            localNotice = "未连接车辆"
+            localNotice = textNotConnected
         } else {
             when (id) {
                 ACTION_LOCK -> {
@@ -553,7 +565,7 @@ private fun HomeContent(
                             }
                             is CommandResult.Failed -> {
                                 lockReviewing = false
-                                localNotice = "失败：${result.error.userMessage}"
+                                localNotice = textFailedTemplate.format(result.error.userMessage)
                                 // 解锁云端兜底（P0-1）：BLE 解锁失败 → 云端 OPENDOOR。
                                 if (unlock) tryUnlockCloudFallback(actionAt)
                             }
@@ -570,27 +582,27 @@ private fun HomeContent(
                         when (result) {
                             is CommandResult.Confirmed -> {
                                 VehicleStateCache.setAc(!turnOff)
-                                localNotice = if (turnOff) textAcOff else "空调已开"
+                                localNotice = if (turnOff) textAcOff else textAcOn
                             }
                             is CommandResult.Failed ->
-                                localNotice = "失败：${result.error.userMessage}"
+                                localNotice = textFailedTemplate.format(result.error.userMessage)
                             else -> Unit
                         }
                     }
                 }
                 ACTION_FLASH -> controller.run(ActionId.FLASH, "闪灯") { result ->
                     localNotice = if (result is CommandResult.Failed) {
-                        "失败：${result.error.userMessage}"
+                        textFailedTemplate.format(result.error.userMessage)
                     } else {
-                        "闪灯已下发"
+                        textFlashSent
                     }
                 }
                 ACTION_WINDOWS -> requestConfirm("windows")
                 ACTION_FIND -> controller.run(ActionId.FIND, "寻车") { result ->
                     localNotice = if (result is CommandResult.Failed) {
-                        "失败：${result.error.userMessage}"
+                        textFailedTemplate.format(result.error.userMessage)
                     } else {
-                        "寻车已下发"
+                        textFindSent
                     }
                 }
                 ACTION_START -> requestConfirm("start")
@@ -607,7 +619,7 @@ private fun HomeContent(
                                 result is CommandResult.Failed && result.error == AppError.Unsupported ->
                                     textVentCloudHint
                                 result is CommandResult.Failed ->
-                                    "失败：${result.error.userMessage}"
+                                    textFailedTemplate.format(result.error.userMessage)
                                 else -> textVentDispatched
                             }
                         }

@@ -139,7 +139,11 @@ class LegacyKeyProvisioner(context: Context) : KeyProvisioner {
     }
 
     private fun importFromGuard() {
-        val dk = guardPrefs.getString("ble_dk_key", "").orEmpty()
+        // ROADMAP S1：guard prefs 里的 ble_dk_key 可能是 SecretStore 密文，走统一解密口；
+        // 旧明文自动迁移重加密，KeyStore 异常时降级按明文读，不丢钥匙。
+        val dk = com.dphonor.bydguard.watch.SecretPrefs.getStringDecrypted(
+            guardPrefs, appContext, "ble_dk_key",
+        )
         val keyNo = guardPrefs.getString("ble_key_no", "0") ?: "0"
         val mac = guardPrefs.getString("bleMac", "").orEmpty()
         if (dk.isBlank()) {

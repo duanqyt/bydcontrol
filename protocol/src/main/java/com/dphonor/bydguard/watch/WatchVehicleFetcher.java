@@ -18,6 +18,8 @@ import java.util.LinkedHashSet;
  * 流程对齐 qinl {@code WatchCloud.brief()}：
  *   ble_watch_session 恢复 WatchApiClient 会话 → vehicleRealTimeRequest 拿 requestSerial
  *   → 1.2s × 6 轮询 vehicleRealTimeResult → 满足 isReadyRaw 后 deep 抽取字段填充 VehicleStatus。
+ *
+ * ROADMAP S1：session 读取/回写统一走 SecretStore 加密口（旧明文自动迁移）。
  */
 public final class WatchVehicleFetcher {
     private static final String PREF = "guard";
@@ -43,8 +45,9 @@ public final class WatchVehicleFetcher {
                 Log.w("WatchVehicle", "WatchChan 未就绪");
                 return null;
             }
-            String sessionRaw = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
-                    .getString(SESSION_KEY, "");
+            // ROADMAP S1：session 读取走 SecretPrefs（旧明文自动迁移，密文解密）。
+            String sessionRaw = com.dphonor.bydguard.watch.SecretPrefs.getStringDecrypted(
+                    ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE), ctx, SESSION_KEY);
             if (sessionRaw == null || sessionRaw.trim().length() == 0) {
                 Log.w("WatchVehicle", "无 ble_watch_session");
                 return null;
@@ -105,8 +108,11 @@ public final class WatchVehicleFetcher {
                         if (!tboxV.isEmpty()) session.put("tbox_version", tboxV);
                         if (!autoT.isEmpty()) session.put("auto_type", autoT);
                         if (!energyT.isEmpty()) session.put("energy_type", energyT);
+                        // ROADMAP S1：回写 session 同口径加密。
                         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
-                                .putString("ble_watch_session", session.toString()).apply();
+                                .putString("ble_watch_session",
+                                        com.dphonor.bydguard.watch.SecretPrefs.encryptForStore(
+                                                ctx, session.toString())).apply();
                     }
                 }
             } catch (Throwable ignore) {

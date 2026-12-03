@@ -1,8 +1,10 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <!--
-  桌面组件玻璃近似：RemoteViews 不支持 RenderEffect 背景模糊，
-  因此用「半透明圆角底 + 高光描边」近似玻璃观感，不做过度设计（skill §14 降级基线）。
-  6 键布局（P1-49 整改）：两行 3 键，按钮底加深色描边方案，浅色壁纸下仍可辨识。
+  桌面组件玻璃近似（P1-49/P1-50/P1-51 整改）：
+  RemoteViews 不支持 RenderEffect 背景模糊，用「半透明圆角底 + 高光描边」近似玻璃观感。
+  6 键布局：两行 3 键，全部按钮复用 widget_btn_bg 单一 drawable（P1-51），
+  标题/状态行/按钮文字与容器底色统一引用 values/colors.xml 的 widget_ 前缀 color（P1-49），
+  标题与状态行带 contentDescription 语义（P1-50）。
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
@@ -18,7 +20,7 @@
         android:layout_height="wrap_content"
         android:text="@string/widget_title"
         android:contentDescription="@string/widget_title"
-        android:textColor="#FFFFFFFF"
+        android:textColor="@color/widget_color_title_text"
         android:textSize="14sp"
         android:textStyle="bold" />
 
@@ -30,7 +32,7 @@
         android:gravity="center_vertical"
         android:text="@string/widget_status_idle"
         android:contentDescription="@string/widget_status_idle"
-        android:textColor="#FF3A3F47"
+        android:textColor="@color/widget_color_status_text"
         android:textSize="12sp" />
 
     <LinearLayout
@@ -38,7 +40,7 @@
         android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:padding="4dp"
-        android:background="#22FFFFFF">
+        android:background="@color/widget_color_row_container">
 
         <Button
             android:id="@+id/widget_unlock"
@@ -48,7 +50,7 @@
             android:layout_marginEnd="6dp"
             android:background="@drawable/widget_btn_bg"
             android:text="@string/widget_unlock"
-            android:textColor="#FFFFFFFF"
+            android:textColor="@color/widget_color_button_text"
             android:textSize="12sp" />
 
         <Button
@@ -59,7 +61,7 @@
             android:layout_marginEnd="6dp"
             android:background="@drawable/widget_btn_bg"
             android:text="@string/widget_lock"
-            android:textColor="#FFFFFFFF"
+            android:textColor="@color/widget_color_button_text"
             android:textSize="12sp" />
 
         <Button
@@ -69,7 +71,7 @@
             android:layout_weight="1"
             android:background="@drawable/widget_btn_bg"
             android:text="@string/widget_trunk"
-            android:textColor="#FFFFFFFF"
+            android:textColor="@color/widget_color_button_text"
             android:textSize="12sp" />
     </LinearLayout>
 
@@ -78,7 +80,7 @@
         android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:padding="4dp"
-        android:background="#22FFFFFF">
+        android:background="@color/widget_color_row_container">
 
         <Button
             android:id="@+id/widget_ac"
@@ -88,7 +90,7 @@
             android:layout_marginEnd="6dp"
             android:background="@drawable/widget_btn_bg"
             android:text="@string/widget_ac"
-            android:textColor="#FFFFFFFF"
+            android:textColor="@color/widget_color_button_text"
             android:textSize="12sp" />
 
         <Button
@@ -99,7 +101,7 @@
             android:layout_marginEnd="6dp"
             android:background="@drawable/widget_btn_bg"
             android:text="@string/widget_flash"
-            android:textColor="#FFFFFFFF"
+            android:textColor="@color/widget_color_button_text"
             android:textSize="12sp" />
 
         <Button
@@ -109,7 +111,7 @@
             android:layout_weight="1"
             android:background="@drawable/widget_btn_bg"
             android:text="@string/widget_find"
-            android:textColor="#FFFFFFFF"
+            android:textColor="@color/widget_color_button_text"
             android:textSize="12sp" />
     </LinearLayout>
 </LinearLayout>

@@ -39,11 +39,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.sqrt
 
@@ -483,12 +486,20 @@ class BydControlService : Service() {
     }
 
     override fun onDestroy() {
+        // 审计 #17：生命周期清理顺序 = 先取消循环 Job → 再同步回收资源 → 最后 scope.cancel()。
+        // 原实现把 controller.disconnect 塞进 scope.launch：下面 scope.cancel() 之后该协程
+        // 会被取消，GATT 断链/停扫描变成「听天由命」；改为 runBlocking + 短超时同步执行，
+        // 保证服务销毁前 BLE 资源一定释放（超时 2s 防止 JNI 卡死拖垮系统销毁流程）。
         tickJob?.cancel()
         observeJob?.cancel()
         stopSensors()
-        scope.launch { controller.disconnect() }
         guardEngine.reset()
         RssiBus.resetLink()
+        runBlocking {
+            withTimeoutOrNull(2_000L) { controller.disconnect() }
+        }
+        // 审计 #17：scope.cancel() 必须放最后——先同步清理依赖协程的资源，再关协程域。
+        scope.cancel()
         super.onDestroy()
     }
 

@@ -3,6 +3,8 @@ package com.dphonor.bydguard.watch;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import com.dphonor.roadbook.data.security.SecretStore;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -27,7 +29,8 @@ import java.util.Locale;
  * TODO(zxing): qrPngB64 尚未移植（BydGuard 无 zxing core），当前以 payload 文本降级：
  *   把 uuid 字符串写入 files/watch_qr.txt 并交给 UI 展示，实车联调再补 PNG。
  * TODO(security): qinl 用 EncryptedSharedPreferences(qinl_secure_prefs)，BydGuard 无 AndroidX，
- *   这里先写普通 SharedPreferences("guard") 的 ble_dk_* 键，后续应替换为加密存储。
+ *   这里用 AndroidKeyStore AES/GCM（SecretStore，ROADMAP S1）加密 DK/tokens/session；
+ *   蓝牙密码 ble_watch_pwd 仍为明文（legacy 车机必需），后续评估同口径加密。
  */
 public final class WatchQrService {
     private static final int MAX_ROUNDS = 6;
@@ -352,9 +355,11 @@ public final class WatchQrService {
         SharedPreferences.Editor e = p.edit();
         if (dk != null && dk.trim().length() > 0) {
             String d = dk.trim();
-            e.putString(BLE_DK_KEY, d);
-            e.putString(BLE_KA_KEY, d);
-            e.putString(BLE_KD_KEY, d);
+            // 审计 #18 / ROADMAP S1：DK 用 AndroidKeyStore AES/GCM 加密落盘（密文头 0x02）。
+            String enc = SecretStore.encrypt(context, d);
+            e.putString(BLE_DK_KEY, enc);
+            e.putString(BLE_KA_KEY, enc);
+            e.putString(BLE_KD_KEY, enc);
             e.putString(BLE_DK_SRC, "scan");
         }
         e.putString(BLE_KEY_NO, String.valueOf(keyNo >= 0 ? keyNo : 0));
@@ -370,8 +375,13 @@ public final class WatchQrService {
         if (vin.length() > 0) e.putString(BLE_WATCH_VIN, vin);
         if (userId != null && userId.length() > 0) e.putString(BLE_WATCH_USER_ID, userId);
         e.putString(BLE_WATCH_IMEI, c.getWatchImei());
-        if (c.getSignToken() != null) e.putString(BLE_SIGN_TOKEN, c.getSignToken());
-        if (c.getEncryToken() != null) e.putString(BLE_ENCRY_TOKEN, c.getEncryToken());
+        // 审计 #18 / ROADMAP S1：tokens 同口径加密落盘。
+        if (c.getSignToken() != null && c.getSignToken().length() > 0) {
+            e.putString(BLE_SIGN_TOKEN, SecretStore.encrypt(context, c.getSignToken()));
+        }
+        if (c.getEncryToken() != null && c.getEncryToken().length() > 0) {
+            e.putString(BLE_ENCRY_TOKEN, SecretStore.encrypt(context, c.getEncryToken()));
+        }
 
         // 协议族：有 dk 时按 qinl 语义，无云端字段则反推 "1"（DK 新钥匙）
         if (proto.length() > 0) {
@@ -402,7 +412,8 @@ public final class WatchQrService {
             session.put("pass_word", c.getPassWord());
             session.put("support", c.getSupport());
             session.put("time_base", c.getTimeBase());
-            e.putString(BLE_WATCH_SESSION, session.toString());
+            // 审计 #18 / ROADMAP S1：session JSON 同口径加密落盘。
+            e.putString(BLE_WATCH_SESSION, SecretStore.encrypt(context, session.toString()));
         } catch (Exception ignored) {}
         e.apply();
     }

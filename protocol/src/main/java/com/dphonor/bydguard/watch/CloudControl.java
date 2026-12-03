@@ -182,7 +182,8 @@ public final class CloudControl {
                             "云端通道未就绪（网络或授权异常）");
                 }
                 SharedPreferences p = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE);
-                String raw = p.getString(SESSION_KEY, "");
+                // ROADMAP S1：session 读取走 SecretPrefs（旧明文自动迁移，密文解密）。
+                String raw = SecretPrefs.getStringDecrypted(p, ctx, SESSION_KEY);
                 if (raw == null || raw.trim().isEmpty()) {
                     return new Result(false, false, false, commandType, serial, -1,
                             "没有云端授权会话，请重新扫码授权");

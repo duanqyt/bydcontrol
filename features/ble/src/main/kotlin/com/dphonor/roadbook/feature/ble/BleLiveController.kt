@@ -613,7 +613,9 @@ class BleLiveController(
             trace(
                 "$label result=${resultLabel(result)} cost=${System.currentTimeMillis() - startedAt}ms " +
                     "latency=${(result as? CommandResult.Confirmed)?.latencyMs ?: "-"} " +
-                    "rssi=${uiNow.rssi} state=${uiNow.connStateRaw} auth=${uiNow.authDetail.ifBlank { "-" }}"
+                    // 审计 #19 / ROADMAP S2：authDetail 含密钥派生片段，落 trace 前脱敏。
+                    "rssi=${uiNow.rssi} state=${uiNow.connStateRaw} " +
+                    "auth=${com.dphonor.roadbook.data.security.Masking.maskAuthDetail(uiNow.authDetail)}"
             )
             if (result is CommandResult.Confirmed) {
                 val now = System.currentTimeMillis()

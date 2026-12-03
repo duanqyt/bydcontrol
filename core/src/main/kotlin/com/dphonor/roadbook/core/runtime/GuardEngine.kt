@@ -23,13 +23,19 @@ import com.dphonor.roadbook.core.runtime.presence.SceneGuard
  *    的 guard_enter_db / guard_leave_db 调节，每 tick 读取并同步给 PresenceState 与净化链）；
  *  - 车内停留宽限：judged≥-60 持续时 LEAVING 延长 120s（IN_CAR_GRACE_MS）；
  *  - 靠近/离开滞回保持：nearHoldMs=1500 / leaveHoldMs=3000（rawHold 实测 1743ms 量级）；
+ *  - ROADMAP A5：离开滞回取 qinl 原语义 3000ms——净化链 farConfirm(5s) 已保证判定值
+ *    持续低于离开阈值，若引擎侧再叠 5000ms hold，端到端锁车延迟会被放大到 ~10s；
+ *    两段只取 farConfirm 一段，离开确认总时长回到 ~5s 量级。
  *  - 口袋静默 3s（[PocketSense.isGuardActive]），口袋解锁阈值偏移照 [PocketSense.offsetDb]；
  *  - 锁车复核 LOCK_RECHECK：锁车后 5s 车况未确认且已确认离场 → 补发复核，
  *    单轮最多 [MAX_LOCK_RECHECKS] 次；走近解锁/锁车确认后取消并清零；
  *  - 失联补锁：无样本 5min 后输出 CLOUD_LOCK（云端兜底链），不再复用普通 LOCK（LOSS_LOCK_MS）；
  *  - 锁车被门/尾箱/引擎盖拦截：布防 3min，场景恢复且仍在离场时补锁一次（[LOCK_REARM_MS]）；
  *  - 服务重启静默：Env.quietUntil 之前强制 NONE，避免重建瞬间误判；
- *  - 官方冷却窗：自动解锁 30s / 自动锁车 20s / 锁后 20s 内不解锁。
+ *  - 官方冷却窗：自动解锁 30s / 自动锁车 20s / 锁后 20s 内不解锁；
+ *  - ROADMAP A3：云兜底失败重试间隔 60s（成功路径由 reportLockOk 重置，
+ *    再次失联仍按 LOSS_LOCK_MS 全窗判定）；
+ *  - ROADMAP A4：开关/阈值快照每 tick 读一次（审计 #10 磁盘 IO 收敛）。
  *
  * 适配：原 qinl GuardService 是 Android Service 内私有循环，这里改为无 Android 依赖的纯
  * Kotlin 类——传感器读数、车况、开关由调用方（阶段 2 的 BydControlService）按 tick 喂入，
@@ -204,13 +210,14 @@ class GuardEngine(
     /** 本轮离车补锁布防是否已超时（超时后在离场证据中断前不再重复布防）。 */
     @Volatile
     private var lockRearmExpired = false
-    /** 上次云端兜底锁车时刻（失联补锁限频，避免每 20s 反复发云锁）。 */
+    /** 上次云端兜底锁车时刻（ROADMAP A3：失败 60s 后可重试；成功路径 10min 语义保持）。 */
     private var lastCloudLockAt = 0L
+    /** 上次云兜底是否已确认成功（true=走 10min 成功间隔，false=走 60s 失败重试间隔）。 */
+    private var lastCloudLockOk = false
     /** 本轮离车已补发复核次数（上限 [MAX_LOCK_RECHECKS]；锁车确认/走近解锁后清零）。 */
     private var lockRecheckCount = 0
     /** 洗车模式暂停截止时刻。 */
-    private var washUntil = 0L
-    /** 最近一次决策。 */
+    private var washUntil = 0L    /** 最近一次决策。 */
     @Volatile
     private var lastDecision: Decision = Decision.NONE
 
@@ -266,18 +273,44 @@ class GuardEngine(
         private const val IN_CAR_GRACE_MS = 120_000L
         /** 靠近滞回保持（rawHold 实测 1743ms 量级）。 */
         private const val NEAR_HOLD_MS = 1_500L
-        /** 离开滞回保持。 */
-        private const val LEAVE_HOLD_MS = 5_000L
+        /** 离开滞回保持（ROADMAP A5：qinl 原语义 3000ms；端到端 = farConfirm 5s + 3s hold）。 */
+        private const val LEAVE_HOLD_MS = 3_000L
         /** 锁车复核窗口：锁车后 5s 车况未确认则补发复核。 */
         private const val LOCK_RECHECK_MS = 5_000L
-        /** 云端兜底锁车最小间隔：失联期间最多每 10min 补一次，避免云端风暴。 */
-        const val CLOUD_LOCK_INTERVAL_MS = 10L * 60L * 1000L
+        /**
+         * 云兜底失败快速重试间隔（ROADMAP A3）：兜底 FAILED 后 60s 即可重试（原 10min
+         * 会让一次云控失败把本周期锁车报废）。成功路径语义保持——[reportLockOk] 后
+         * 下一次云兜底仍按原 10min 间隔防云端风暴，失败重试才走 60s 快通道。
+         */
+        const val CLOUD_LOCK_INTERVAL_MS = 60_000L
+        /** 云兜底成功路径仍按原 10min 间隔（成功后防云端风暴的原始语义）。 */
+        const val CLOUD_LOCK_INTERVAL_SUCCESS_MS = 10L * 60L * 1000L
         /** 单轮离车最多补发复核次数（防止复核失控反复发锁车帧）。 */
         const val MAX_LOCK_RECHECKS = 3
     }
 
-    /** 当前开关（从 [store] 读取；未绑定 store 时全默认 OFF）。 */
-    fun switches(): Switches = store?.let { SwitchKeys.read(it) } ?: Switches()
+    /**
+     * 当前开关（从 [store] 读取；未绑定 store 时全默认 OFF）。
+     * ROADMAP A4（审计 #10）：[tick] 内不再直接走本方法；开关改为 tick 首部
+     * 经 [refreshSwitchesCache] 一次读入内存缓存复用，写入入口失效缓存，
+     * 每 tick 的 8 次 switches 读收敛为 0 次。
+     */
+    fun switches(): Switches {
+        val cached = switchesCache
+        if (cached != null) return cached
+        return refreshSwitchesCache()
+    }
+
+    /** tick 内复用的开关缓存（null=缓存失效，下次读取时重建）。 */
+    @Volatile
+    private var switchesCache: Switches? = null
+
+    /** 重建开关缓存并返回（tick 首部调用一次；写入口调用使缓存失效后同步重建）。 */
+    private fun refreshSwitchesCache(): Switches {
+        val s = store?.let { SwitchKeys.read(it) } ?: Switches()
+        switchesCache = s
+        return s
+    }
 
     /** 暴露场景守卫实例（执行器复用同一实例，保证判定状态一致）。 */
     fun sceneGuard(): SceneGuard = sceneGuard
@@ -286,12 +319,15 @@ class GuardEngine(
     fun setSwitches(s: Switches) {
         val st = store ?: return
         SwitchKeys.write(st, s)
+        // ROADMAP A4：写库后同步重建缓存，保证同进程读写一致（不做时间戳失效）。
+        switchesCache = s
     }
 
     /** 开启/关闭单个开关。 */
     fun setSwitch(key: String, on: Boolean) {
         val st = store ?: return
-        val cur = SwitchKeys.read(st)
+        // ROADMAP A4：setSwitch 内部的读也走缓存（缓存由写入入口维护），不再每 tick 直读。
+        val cur = switches()
         setSwitches(
             when (key) {
                 SwitchKeys.AUTO_UNLOCK -> cur.copy(autoUnlock = on)
@@ -320,13 +356,17 @@ class GuardEngine(
         slotNow = now
         // 每 tick 清空上一次拦截结论，避免场景恢复后仍沿用旧 blockReason（通知会反复误报）。
         pendingSceneDecision = null
-        val sw = switches()
+        // ROADMAP A4（审计 #10）：tick 一次性刷新开关与阈值缓存，后续判定全部读内存
+        // 快照，不再每 tick 反复读 store（原实现每 tick 读 switches 2 次 + 阈值 2 次）。
+        val sw = refreshSwitchesCache()
+        // ROADMAP A4：阈值快照同 tick 一次读入（原实现每 tick 分两次读 ENTER/LEAVE）。
+        refreshThresholdsCache()
         // 临时下车（开关或 TEMP_AWAY 窗口）：只压制锁车族动作，解锁照常判定。
         // 等价 SceneGuard.Input.tempPark；但云兜底/锁车复核不经过 SceneGuard，
         // 这里一并挡住，避免停采 5min 后被误判为失联而发云端补锁。
         val lockSuppressed = sw.tempPark || env.tempAwayActive
 
-        // 0) 阈值同源：每 tick 从 store 读 guard_enter_db / guard_leave_db（字符串），
+        // 0) 阈值同源：读 A4 阈值快照（tick 首部已刷新），
         //    校验后同步给在场判定与净化链；缺失/非法回退官方默认 -70/-80。
         val (enterDb, leaveDb) = loadThresholds()
         PresenceState.setThresholds(enterDb, leaveDb)
@@ -512,11 +552,15 @@ class GuardEngine(
             } else when {
                 // 失联 5min 补锁（无样本超时 + 自动锁车总开关 + 云端兜底开关 → 交给云端链处理）。
                 // 单独输出 CLOUD_LOCK：执行器必须走云端通道，不能复用普通 BLE 锁车链。
+                // ROADMAP A3：兜底 FAILED（执行链不回 reportLockOk）时 60s 后即可重试，
+                // 避免一次云控失败让本周期锁车报废 10min；成功路径（reportLockOk 已回）
+                // 仍按 10min 间隔防云端风暴，语义保持。
                 !lockSuppressed &&
                     judged == Int.MIN_VALUE && lastSampleAt > 0L &&
                     now - lastSampleAt >= LOSS_LOCK_MS &&
                     now - lastSampleAt <= LOSS_LOCK_MAX_AGE_MS &&
-                    now - lastCloudLockAt >= CLOUD_LOCK_INTERVAL_MS &&
+                    now - lastCloudLockAt >=
+                    (if (lastCloudLockOk) CLOUD_LOCK_INTERVAL_SUCCESS_MS else CLOUD_LOCK_INTERVAL_MS) &&
                     sw.autoLock && sw.cloudFallback -> {
                     lastCloudLockAt = now
                     Decision.CLOUD_LOCK
@@ -640,13 +684,39 @@ class GuardEngine(
     // ---- 内部：阈值 / 子决策 ----
 
     /**
+     * 阈值缓存（ROADMAP A4）：tick 首部一次读入，后续 loadThresholds 复用。
+     * 键→原始字符串快照；缺失键为 null。
+     */
+    @Volatile
+    private var thresholdsCache: Map<String, String?> = emptyMap()
+
+    /** tick 首部刷新阈值缓存（一次 store 读）。 */
+    private fun refreshThresholdsCache() {
+        val st = store
+        thresholdsCache = if (st == null) {
+            mapOf(ENTER_DB_KEY to null, LEAVE_DB_KEY to null)
+        } else {
+            // 安全读 prefs：历史 Int 值会让 getString 抛 ClassCastException，按缺失处理。
+            val readSafe = { key: String ->
+                try {
+                    st.read(key)
+                } catch (_: ClassCastException) {
+                    null
+                }
+            }
+            mapOf(ENTER_DB_KEY to readSafe(ENTER_DB_KEY), LEAVE_DB_KEY to readSafe(LEAVE_DB_KEY))
+        }
+    }
+
+    /**
      * 读当前阈值（guard_enter_db / guard_leave_db 均为字符串）。
+     * ROADMAP A4：改读 [thresholdsCache]（tick 首部刷新），不再每 tick 两次读 store。
      *
-     * @return enter to leave；未绑定 store / 缺失 / 解析失败 / 越界 / enter≤leave 时回退官方默认。
+     * @return enter to leave；未绑定 store / 缓存缺失 / 解析失败 / 越界 / enter≤leave 时回退官方默认。
      */
     private fun loadThresholds(): Pair<Int, Int> {
-        val enter = readPref(ENTER_DB_KEY)?.trim()?.toIntOrNull()
-        val leave = readPref(LEAVE_DB_KEY)?.trim()?.toIntOrNull()
+        val enter = thresholdsCache[ENTER_DB_KEY]?.trim()?.toIntOrNull()
+        val leave = thresholdsCache[LEAVE_DB_KEY]?.trim()?.toIntOrNull()
         return if (enter != null && leave != null &&
             enter in THRESHOLD_MIN_DB..THRESHOLD_MAX_DB &&
             leave in THRESHOLD_MIN_DB..THRESHOLD_MAX_DB &&
@@ -658,7 +728,7 @@ class GuardEngine(
         }
     }
 
-    /** 安全读 prefs：历史 Int 值会让 getString 抛 ClassCastException，按缺失处理。 */
+    /** 安全读 prefs（历史 Int 值按缺失处理）；ROADMAP A4 后仅 refreshThresholdsCache 快照使用。 */
     private fun readPref(key: String): String? = try {
         store?.read(key)
     } catch (_: ClassCastException) {
@@ -827,9 +897,13 @@ class GuardEngine(
         lockRearmReason = ""
         lockRearmExpired = false
         lastCloudLockAt = 0L
+        lastCloudLockOk = false
         lockRecheckCount = 0
         washUntil = 0L
         pendingSceneDecision = null
+        // ROADMAP A4：reset 后缓存失效（无样本期间可能被外部改过 prefs），下次 tick 重建。
+        switchesCache = null
+        thresholdsCache = emptyMap()
         PresenceFusion.resetState()
     }
 
@@ -849,6 +923,9 @@ class GuardEngine(
         lastAutoLockAt = now
         lockRecheckCount = 0
         lockConfirmed = false
+        // ROADMAP A3：成功路径语义保持——标记上次云兜底已成功，下一次云兜底
+        // 仍按 CLOUD_LOCK_INTERVAL_SUCCESS_MS(10min) 间隔防云端风暴。
+        lastCloudLockOk = true
         clearLockRearm()
     }
 

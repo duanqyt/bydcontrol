@@ -16,6 +16,7 @@ import android.content.SharedPreferences
 import android.os.Build
 import android.util.Log
 import com.dphonor.roadbook.core.runtime.KeyValueStore
+import com.dphonor.roadbook.data.automation.AutomationSettings
 
 /**
  * 后台看门狗（v3.0，移植自 qinl bydguard/GuardWatchdogJobService.java）。
@@ -63,8 +64,15 @@ class GuardWatchdogJobService : JobService() {
             val store = serviceStore()
             val autostart = store.read(KEY_AUTOSTART)?.toBooleanStrictOrNull() ?: true
             val dk = store.read(KEY_DK).orEmpty()
-            if (autostart && dk.isNotEmpty() && !isGuardRunning()) {
-                Log.i(TAG, "看门狗发现守护未运行，尝试拉起")
+            // 审计 #11：拉起前必须检查自动化开关（AutomationSettings.BG_SERVICE_KEY，
+            // 唯一事实源是 data 层 AutomationSettings.shouldRunService 写入的布尔值）。
+            // 用户在设置页关掉「自动解锁/自动锁车」后，看门狗不得再偷偷拉起服务。
+            // 这里只引用 data 层常量（GUARD_PREFS/BG_SERVICE_KEY）读单键布尔，
+            // 不订阅 AutomationSettings 的 Flow，看门狗 onStartJob 保持同步轻量。
+            val automationEnabled = getSharedPreferences(AutomationSettings.GUARD_PREFS, MODE_PRIVATE)
+                .getBoolean(AutomationSettings.BG_SERVICE_KEY, false)
+            if (autostart && dk.isNotEmpty() && automationEnabled && !isGuardRunning()) {
+                Log.i(TAG, "看门狗发现守护未运行且自动化开关已开启，尝试拉起")
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         startForegroundService(Intent(this, BydControlService::class.java))
@@ -75,6 +83,12 @@ class GuardWatchdogJobService : JobService() {
                     Log.w(TAG, "后台拉起被系统拒绝，发通知提示", t)
                     notifyManual()
                 }
+            } else {
+                Log.i(
+                    TAG,
+                    "看门狗跳过拉起：autostart=$autostart dk=${dk.isNotEmpty()} " +
+                        "automationEnabled=$automationEnabled guardRunning=${isGuardRunning()}",
+                )
             }
         } catch (t: Throwable) {
             Log.w(TAG, "看门狗执行异常", t)

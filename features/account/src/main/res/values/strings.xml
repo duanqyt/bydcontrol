@@ -56,4 +56,22 @@
     <string name="account_log_chain_title">链路详情</string>
     <string name="account_log_chain_sub">%1$d 条记录 · %2$d 个通道</string>
     <string name="account_log_chain_note">筛选不影响链路。这里始终展示同一 requestId 的全部记录，跨通道也不例外。</string>
+
+    <!-- 操作日志元信息（P1-26）：BLOCKED 行未发出/已发出标签，替代硬编码中文 -->
+    <string name="account_log_meta_not_sent">未发出</string>
+    <string name="account_log_meta_sent">已发出</string>
+
+    <!-- 钥匙卡值行模板（P1-22）：DK 掩码与车机绑定地址拼接 -->
+    <string name="account_key_value_template" formatted="false">DK %1$s</string>
+    <string name="account_key_bound_mac_template" formatted="false"> · 车机 %1$s</string>
+
+    <!-- 扫码授权弹层（P1-21）：RealScanSheet 全部文案资源化 -->
+    <string name="account_real_scan_title">扫码授权车钥匙</string>
+    <string name="account_real_scan_note">用比亚迪官方 App 扫描下方二维码，并在手机上点「确认」。授权成功后钥匙会自动写入本机。</string>
+    <string name="account_real_scan_preparing">正在准备加密通道…</string>
+    <string name="account_real_scan_waiting">等待官方 App 确认…</string>
+    <string name="account_real_scan_success">钥匙已授权</string>
+    <string name="account_real_scan_success_next">回到「蓝牙」页切到真实模式，点「连接车辆」即可。</string>
+    <string name="account_real_scan_failed">扫码授权失败</string>
+    <string name="account_real_scan_retry">重新出码</string>
 </resources>

@@ -433,8 +433,9 @@ public class BleDirectChannel {
     public BleDirectChannel(Context ctx, SharedPreferences prefs) {
         this.ctx = ctx.getApplicationContext();
         this.prefs = prefs;
-        // 自动从扫码授权落盘的存储里读 dk（ble_dk_key / ble_key_no），无需手动 setDk
-        String dk = prefs.getString("ble_dk_key", "");
+        // 自动向从扫码授权落盘的存储里读 dk（ble_dk_key / ble_key_no），无需手动 setDk。
+        // ROADMAP S1：DK 可能是 SecretStore 加密密文，走 SecretPrefs 统一读取（旧明文自动迁移）。
+        String dk = com.dphonor.bydguard.watch.SecretPrefs.getStringDecrypted(prefs, this.ctx, "ble_dk_key");
         String keyNo = prefs.getString("ble_key_no", "0");
         if (dk != null && dk.trim().length() > 0) {
             setDk(dk.trim(), keyNo);
@@ -791,7 +792,8 @@ public class BleDirectChannel {
     }
 
     private int authenticateIfNeededInner() throws InterruptedException {
-        String dkNow = prefs.getString("ble_dk_key", "").trim();
+        // ROADMAP S1：DK 读取走 SecretPrefs（旧明文自动迁移，密文解密）。
+        String dkNow = com.dphonor.bydguard.watch.SecretPrefs.getStringDecrypted(prefs, ctx, "ble_dk_key").trim();
         String keyNoNow = prefs.getString("ble_key_no", "0").trim();
         if (keyNoNow.isEmpty()) {
             keyNoNow = "0";
