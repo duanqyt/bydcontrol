@@ -68,7 +68,6 @@ fun BleScreen(controller: BleLiveController? = null, onLockConfirmed: ((Long) ->
     androidx.compose.runtime.LaunchedEffect(Unit) { controller?.refreshKey() }
 
     var cloudOnly by remember { mutableStateOf(false) }
-    var wifiRelock by remember { mutableStateOf(false) }
     var pauseWifi by remember { mutableStateOf(false) }
     var pauseSchedule by remember { mutableStateOf(false) }
     var pauseCharging by remember { mutableStateOf(false) }
@@ -177,8 +176,6 @@ fun BleScreen(controller: BleLiveController? = null, onLockConfirmed: ((Long) ->
                                 it,
                             )
                         },
-                        wifiRelock = wifiRelock,
-                        onWifiRelockChange = { wifiRelock = it },
                     )
 
                     BleScene.Suppress -> SuppressionScene()
@@ -291,8 +288,6 @@ private fun ApproachScene(
 private fun LeaveScene(
     autoLock: Boolean,
     onAutoLockChange: (Boolean) -> Unit,
-    wifiRelock: Boolean,
-    onWifiRelockChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = RoadbookTheme.colors
@@ -305,13 +300,14 @@ private fun LeaveScene(
             onCheckedChange = onAutoLockChange
         )
         GroupDivider()
-        // WiFi 补锁未接入（P1-10）：灰显 + 明确标注，不留在可点状态。
+        // WiFi 补锁未接入（P1-10）：与其他灰显开关统一写法——checked=false、enabled=false、
+        // 回调置空，杜绝「看起来可写」的半假入口。
         SwitchRow(
             title = stringResource(R.string.ble_wifi_relock_title),
             subtitle = stringResource(R.string.ble_not_wired_subtitle),
-            checked = wifiRelock,
+            checked = false,
             enabled = false,
-            onCheckedChange = onWifiRelockChange
+            onCheckedChange = {}
         )
         GroupDivider()
         // 锁车链只读行：与 lockChain 实际行为一致（锁车→关窗，不含熄火）。
