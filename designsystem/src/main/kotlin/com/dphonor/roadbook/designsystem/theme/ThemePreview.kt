@@ -40,8 +40,9 @@ private fun ThemePreviewContent(modifier: Modifier = Modifier) {
             modifier = Modifier.padding(RoadbookTheme.Spacing.xl),
             verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)
         ) {
+            // preview-only 示例文案（P1-44）。
             Text(
-                text = "车辆已锁定",
+                text = "Vehicle locked",
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onBackground
             )
@@ -49,10 +50,10 @@ private fun ThemePreviewContent(modifier: Modifier = Modifier) {
                 onClick = {},
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(text = "解锁车辆")
+                Text(text = "Unlock")
             }
             Text(
-                text = "车门未关，请检查",
+                text = "Door open, please check",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.error
             )
