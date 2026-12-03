@@ -1,6 +1,5 @@
 package com.dphonor.roadbook.core.runtime
 
-import com.dphonor.roadbook.core.model.Gear
 import com.dphonor.roadbook.core.model.VehicleSnapshot
 import com.dphonor.roadbook.core.runtime.presence.GuardDecision
 import com.dphonor.roadbook.core.runtime.presence.MotionGate
@@ -404,8 +403,12 @@ class GuardEngine(
                 seatOccupied = env.seatOccupied,
                 poweredOn = ev?.poweredOn == true,
                 gearP = ev?.isGearP() == true,
-                driving = (ev?.speedKnown == true && ev.speedKmh > 0) ||
-                    (ev?.gearKnown == true && ev.gear != Gear.P),
+                // 行驶证据（审计 P0-3 修复）：只有「车速已知且 >0」才算在行驶。
+                // 原「gear != P 即行驶」没有速度条件：D 档驻车/等红灯（车速 0）会被
+                // 硬钉成 IN_CAR 0.99，离车判定被永久压制 → 离车不锁。
+                // 挡位非 P 但车速未知/为 0 时不再伪造行驶证据；此时若真的在行车，
+                // MotionGate 的 NOT_PARK / SceneGuard 的 DRIVING 拦截链仍会兜底拦锁。
+                driving = ev?.speedKnown == true && ev.speedKmh > 0,
                 pocketOffsetDb = pocketOffset,
                 fusionZone = fusion.zone.name,
                 fusionConfidence = fusion.confidence,
