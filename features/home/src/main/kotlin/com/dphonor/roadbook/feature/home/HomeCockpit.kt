@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -46,7 +47,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,6 +64,7 @@ import com.dphonor.roadbook.data.automation.AutomationSettings
 import com.dphonor.roadbook.designsystem.components.actions.RoadbookIcon
 import com.dphonor.roadbook.designsystem.modifiers.pressable
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
+import com.dphonor.roadbook.designsystem.theme.RoadbookTypeScale
 import com.dphonor.roadbook.feature.ble.BleAutomation
 import com.dphonor.roadbook.feature.ble.BleLiveUi
 import com.dphonor.roadbook.feature.home.refresher.VehicleStatusRefresher
@@ -83,8 +84,9 @@ import kotlin.math.round
  * - 功能色只在必要处出现：车窗冷蓝、透气青、尾门琥珀、充电绿。
  */
 
-private val CockpitShape = RoundedCornerShape(26.dp)
-private val CockpitInnerShape = RoundedCornerShape(16.dp)
+// P1-8：控制塔圆角沉淀为 token（RoadbookTheme.Radius.cockpit / cockpitInner）。
+private val CockpitShape = RoundedCornerShape(RoadbookTheme.Radius.cockpit)
+private val CockpitInnerShape = RoundedCornerShape(RoadbookTheme.Radius.cockpitInner)
 
 /**
  * 顶部身份区：车名 + 一行同步信息 + 纯图标刷新。
@@ -106,12 +108,7 @@ internal fun CockpitIdentityHeader(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = name,
-                style = TextStyle(
-                    fontSize = 21.sp,
-                    lineHeight = 27.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.3).sp,
-                ),
+                style = RoadbookTypeScale.title.copy(fontWeight = FontWeight.Bold),
                 color = colors.text,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -126,7 +123,7 @@ internal fun CockpitIdentityHeader(
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = subtitle,
-                    style = TextStyle(fontSize = 11.sp, lineHeight = 15.sp),
+                    style = RoadbookTypeScale.minor,
                     color = colors.textMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -145,7 +142,7 @@ internal fun CockpitBindingBanner(onAuthorize: () -> Unit) {
     val colors = RoadbookTheme.colors
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(RoadbookTheme.Radius.lg),
         color = colors.surface,
         contentColor = colors.text,
         border = BorderStroke(1.dp, colors.line),
@@ -153,7 +150,7 @@ internal fun CockpitBindingBanner(onAuthorize: () -> Unit) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 11.dp),
+                .padding(horizontal = RoadbookTheme.Spacing.md, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -173,17 +170,13 @@ internal fun CockpitBindingBanner(onAuthorize: () -> Unit) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = stringResource(R.string.home_unbound_title),
-                    style = TextStyle(
-                        fontSize = 14.sp,
-                        lineHeight = 18.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
+                    style = RoadbookTypeScale.body.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.text,
                 )
                 Spacer(modifier = Modifier.height(1.dp))
                 Text(
                     text = stringResource(R.string.home_unbound_hint),
-                    style = TextStyle(fontSize = 10.sp, lineHeight = 14.sp),
+                    style = RoadbookTypeScale.footnote,
                     color = colors.textMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -198,12 +191,8 @@ internal fun CockpitBindingBanner(onAuthorize: () -> Unit) {
             ) {
                 Text(
                     text = stringResource(R.string.home_action_go_authorize),
-                    style = TextStyle(
-                        fontSize = 11.sp,
-                        lineHeight = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    style = RoadbookTypeScale.minor.copy(fontWeight = FontWeight.SemiBold),
+                    modifier = Modifier.padding(horizontal = RoadbookTheme.CardSpacing.compact, vertical = RoadbookTheme.Spacing.sm),
                 )
             }
         }
@@ -329,12 +318,13 @@ internal fun CockpitControlDeck(
             .shadow(
                 elevation = 8.dp,
                 shape = CockpitShape,
-                ambientColor = Color(0x0F15181D),
-                spotColor = Color(0x1A15181D),
+                // P1-6：阴影色走语义 token（浅/暗各一套），不再硬编码。
+                ambientColor = colors.shadowAmbient,
+                spotColor = colors.shadowSpot,
             )
             .background(colors.surface, CockpitShape)
             .border(1.dp, colors.line, CockpitShape)
-            .padding(16.dp),
+            .padding(RoadbookTheme.CardSpacing.compact),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -347,12 +337,7 @@ internal fun CockpitControlDeck(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = stringResource(R.string.home_control_section),
-                    style = TextStyle(
-                        fontSize = 17.sp,
-                        lineHeight = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.2).sp,
-                    ),
+                    style = RoadbookTypeScale.subtitle.copy(fontWeight = FontWeight.Bold),
                     color = colors.text,
                 )
                 Spacer(modifier = Modifier.height(3.dp))
@@ -365,7 +350,7 @@ internal fun CockpitControlDeck(
                     Spacer(modifier = Modifier.width(5.dp))
                     Text(
                         text = connText,
-                        style = TextStyle(fontSize = 10.sp, lineHeight = 13.sp),
+                        style = RoadbookTypeScale.footnote,
                         color = colors.textMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -424,7 +409,7 @@ internal fun CockpitControlDeck(
             Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = actionStatus,
-                style = TextStyle(fontSize = 10.sp, lineHeight = 13.sp),
+                style = RoadbookTypeScale.footnote,
                 color = colors.textMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -527,11 +512,7 @@ private fun CockpitChannelOption(
             Spacer(modifier = Modifier.width(3.dp))
             Text(
                 text = label,
-                style = TextStyle(
-                    fontSize = 10.sp,
-                    lineHeight = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                ),
+                style = RoadbookTypeScale.footnote.copy(fontWeight = FontWeight.SemiBold),
                 color = content,
             )
         }
@@ -552,7 +533,7 @@ private fun LockActionRow(
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(RoadbookTheme.Radius.lg),
         color = if (dangerTone) colors.dangerSoft else colors.surfaceSunken,
         contentColor = colors.text,
         modifier = Modifier.fillMaxWidth(),
@@ -560,7 +541,7 @@ private fun LockActionRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = RoadbookTheme.Spacing.md, vertical = RoadbookTheme.Spacing.sm + 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -585,11 +566,7 @@ private fun LockActionRow(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    style = TextStyle(
-                        fontSize = 15.sp,
-                        lineHeight = 19.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
+                    style = RoadbookTypeScale.bodyStrong.copy(fontWeight = FontWeight.SemiBold),
                     color = if (dangerTone) colors.danger else colors.text,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -597,7 +574,7 @@ private fun LockActionRow(
                 Spacer(modifier = Modifier.height(1.dp))
                 Text(
                     text = subtitle,
-                    style = TextStyle(fontSize = 10.sp, lineHeight = 13.sp),
+                    style = RoadbookTypeScale.footnote,
                     color = colors.textMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -624,11 +601,7 @@ private fun LockActionRow(
             ) {
                 Text(
                     text = action,
-                    style = TextStyle(
-                        fontSize = 11.sp,
-                        lineHeight = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
+                    style = RoadbookTypeScale.minor.copy(fontWeight = FontWeight.SemiBold),
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                 )
             }
@@ -669,11 +642,7 @@ private fun CockpitControlTile(
             Spacer(modifier = Modifier.width(7.dp))
             Text(
                 text = control.label,
-                style = TextStyle(
-                    fontSize = 11.sp,
-                    lineHeight = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
+                style = RoadbookTypeScale.minor.copy(fontWeight = FontWeight.Medium),
                 color = contentColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -746,16 +715,16 @@ internal fun CockpitStatusCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                // P1-9：三张同级密排卡统一 padding（compact 16 / compactVertical 14）。
+                .padding(
+                    horizontal = RoadbookTheme.CardSpacing.compact,
+                    vertical = RoadbookTheme.CardSpacing.compactVertical,
+                ),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = stringResource(R.string.home_status_card_title),
-                    style = TextStyle(
-                        fontSize = 14.sp,
-                        lineHeight = 18.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
+                    style = RoadbookTypeScale.body.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.text,
                     modifier = Modifier.weight(1f),
                 )
@@ -794,22 +763,14 @@ internal fun CockpitStatusCard(
                     ) {
                         Text(
                             text = overview.riskText,
-                            style = TextStyle(
-                                fontSize = 11.sp,
-                                lineHeight = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
+                            style = RoadbookTypeScale.minor.copy(fontWeight = FontWeight.Medium),
                             color = colors.danger,
                             modifier = Modifier.weight(1f),
                         )
                         if (riskLabel != null) {
                             Text(
                                 text = riskLabel,
-                                style = TextStyle(
-                                    fontSize = 11.sp,
-                                    lineHeight = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                ),
+                                style = RoadbookTypeScale.minor.copy(fontWeight = FontWeight.Bold),
                                 color = colors.danger,
                             )
                         }
@@ -821,7 +782,7 @@ internal fun CockpitStatusCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = syncLine,
-                    style = TextStyle(fontSize = 9.5.sp, lineHeight = 13.sp),
+                    style = RoadbookTypeScale.footnote,
                     color = colors.textMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -830,7 +791,7 @@ internal fun CockpitStatusCard(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = autoText,
-                    style = TextStyle(fontSize = 9.5.sp, lineHeight = 13.sp),
+                    style = RoadbookTypeScale.footnote,
                     color = colors.textMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -866,11 +827,7 @@ private fun SafetyStatusPill(level: SafetyLevel, title: String) {
             Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = title,
-                style = TextStyle(
-                    fontSize = 10.sp,
-                    lineHeight = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                ),
+                style = RoadbookTypeScale.footnote.copy(fontWeight = FontWeight.SemiBold),
                 color = content,
             )
         }
@@ -888,7 +845,7 @@ private fun SafetyMiniCell(item: SafetyItem, modifier: Modifier = Modifier) {
     Column(modifier = modifier) {
         Text(
             text = item.label,
-            style = TextStyle(fontSize = 9.5.sp, lineHeight = 13.sp),
+            style = RoadbookTypeScale.footnote,
             color = colors.textMuted,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -903,11 +860,7 @@ private fun SafetyMiniCell(item: SafetyItem, modifier: Modifier = Modifier) {
             Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = item.value.substringBefore(" · "),
-                style = TextStyle(
-                    fontSize = 13.sp,
-                    lineHeight = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                ),
+                style = RoadbookTypeScale.compactBody.copy(fontWeight = FontWeight.SemiBold),
                 color = valueColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -949,11 +902,12 @@ internal fun CockpitDriveEnergyCard(
         speed > 0 -> stringResource(R.string.home_drive_driving)
         else -> stringResource(R.string.home_drive_parked)
     }
+    val chargeRemainUnit = stringResource(R.string.home_unit_minutes_suffix)
     val chargeLine = when (charging) {
         true -> buildList {
             add(stringResource(R.string.home_status_charging))
             chargePower?.let { add("${formatCockpitTemp(it)} kW") }
-            chargeRemain?.let { add("$it 分钟") }
+            chargeRemain?.let { add("$it $chargeRemainUnit") }
         }.joinToString(" · ")
         false -> stringResource(R.string.home_status_not_charging)
         null -> stringResource(R.string.home_status_charging_unknown)
@@ -997,17 +951,17 @@ internal fun CockpitDriveEnergyCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 13.dp),
+                // P1-9：与车况卡同组 padding。
+                .padding(
+                    horizontal = RoadbookTheme.CardSpacing.compact,
+                    vertical = RoadbookTheme.CardSpacing.compactVertical,
+                ),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = stringResource(R.string.home_drive_energy_title),
-                    style = TextStyle(
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.2.sp,
-                    ),
+                    // P1-7：标题同 caption 档加字距，letterSpacing 单独保留（token 无对应字段）。
+                    style = RoadbookTypeScale.caption.copy(letterSpacing = 0.2.sp),
                     color = colors.textSecondary,
                     modifier = Modifier.weight(1f),
                 )
@@ -1022,7 +976,7 @@ internal fun CockpitDriveEnergyCard(
                 Spacer(modifier = Modifier.width(5.dp))
                 Text(
                     text = driveState,
-                    style = TextStyle(fontSize = 10.sp, lineHeight = 13.sp),
+                    style = RoadbookTypeScale.footnote,
                     color = colors.textMuted,
                 )
             }
@@ -1031,25 +985,19 @@ internal fun CockpitDriveEnergyCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = stringResource(R.string.home_drive_speed_label),
-                        style = TextStyle(fontSize = 9.5.sp, lineHeight = 12.sp),
+                        style = RoadbookTypeScale.footnote,
                         color = colors.textMuted,
                     )
                     Row(verticalAlignment = Alignment.Bottom) {
                         Text(
                             text = speed?.toString() ?: "--",
-                            style = TextStyle(
-                                fontSize = 30.sp,
-                                lineHeight = 33.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = (-0.8).sp,
-                                fontFeatureSettings = "tnum",
-                            ),
+                            style = RoadbookTypeScale.display.copy(fontWeight = FontWeight.Bold),
                             color = if (speed != null) colors.text else colors.textMuted,
                             maxLines = 1,
                         )
                         Text(
                             text = stringResource(R.string.home_unit_kmh),
-                            style = TextStyle(fontSize = 9.5.sp, lineHeight = 13.sp),
+                            style = RoadbookTypeScale.footnote,
                             color = colors.textMuted,
                             modifier = Modifier.padding(start = 3.dp, bottom = 4.dp),
                         )
@@ -1059,17 +1007,12 @@ internal fun CockpitDriveEnergyCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = stringResource(R.string.home_drive_gear_label),
-                        style = TextStyle(fontSize = 9.5.sp, lineHeight = 12.sp),
+                        style = RoadbookTypeScale.footnote,
                         color = colors.textMuted,
                     )
                     Text(
                         text = gear?.name ?: "--",
-                        style = TextStyle(
-                            fontSize = 28.sp,
-                            lineHeight = 33.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            fontFeatureSettings = "tnum",
-                        ),
+                        style = RoadbookTypeScale.display.copy(fontWeight = FontWeight.SemiBold),
                         color = if (gear != null) colors.text else colors.textMuted,
                         maxLines = 1,
                     )
@@ -1080,17 +1023,12 @@ internal fun CockpitDriveEnergyCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = stringResource(R.string.home_battery),
-                        style = TextStyle(fontSize = 9.5.sp, lineHeight = 12.sp),
+                        style = RoadbookTypeScale.footnote,
                         color = colors.textMuted,
                     )
                     Text(
                         text = battery?.let { "$it%" } ?: "--",
-                        style = TextStyle(
-                            fontSize = 22.sp,
-                            lineHeight = 28.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFeatureSettings = "tnum",
-                        ),
+                        style = RoadbookTypeScale.title.copy(fontWeight = FontWeight.Bold),
                         color = batteryColor,
                         maxLines = 1,
                     )
@@ -1099,24 +1037,19 @@ internal fun CockpitDriveEnergyCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = stringResource(R.string.home_range),
-                        style = TextStyle(fontSize = 9.5.sp, lineHeight = 12.sp),
+                        style = RoadbookTypeScale.footnote,
                         color = colors.textMuted,
                     )
                     Row(verticalAlignment = Alignment.Bottom) {
                         Text(
                             text = rangeKm?.toString() ?: "--",
-                            style = TextStyle(
-                                fontSize = 22.sp,
-                                lineHeight = 28.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                fontFeatureSettings = "tnum",
-                            ),
+                            style = RoadbookTypeScale.title.copy(fontWeight = FontWeight.SemiBold),
                             color = if (rangeKm != null) colors.success else colors.textMuted,
                             maxLines = 1,
                         )
                         Text(
                             text = stringResource(R.string.home_unit_kilometers),
-                            style = TextStyle(fontSize = 9.5.sp, lineHeight = 13.sp),
+                            style = RoadbookTypeScale.footnote,
                             color = if (rangeKm != null) colors.success else colors.textMuted,
                             modifier = Modifier.padding(start = 3.dp, bottom = 3.dp),
                         )
@@ -1149,22 +1082,15 @@ internal fun CockpitDriveEnergyCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = temperatureLine,
-                    style = TextStyle(
-                        fontSize = 9.5.sp,
-                        lineHeight = 13.sp,
-                        fontFeatureSettings = "tnum",
-                    ),
+                    style = RoadbookTypeScale.footnote,
                     color = colors.textMuted,
                     maxLines = 1,
                     modifier = Modifier.weight(1f),
                 )
                 Text(
                     text = chargeLine,
-                    style = TextStyle(
-                        fontSize = 9.5.sp,
-                        lineHeight = 13.sp,
-                        fontWeight = if (charging == true) FontWeight.SemiBold else FontWeight.Normal,
-                        fontFeatureSettings = "tnum",
+                    style = RoadbookTypeScale.footnote.copy(
+                        fontWeight = if (charging == true) FontWeight.SemiBold else FontWeight.Normal
                     ),
                     color = if (charging == true) colors.success else colors.textMuted,
                     maxLines = 1,
@@ -1180,11 +1106,7 @@ internal fun CockpitDriveEnergyCard(
                         append(" $fuelPercent%")
                         fuelRange?.let { append(" · $it km") }
                     },
-                    style = TextStyle(
-                        fontSize = 9.5.sp,
-                        lineHeight = 13.sp,
-                        fontFeatureSettings = "tnum",
-                    ),
+                    style = RoadbookTypeScale.footnote,
                     color = colors.textMuted,
                 )
             }
@@ -1241,7 +1163,7 @@ internal fun CockpitClimateStrip(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(RoadbookTheme.Radius.lg),
         color = colors.surface,
         contentColor = colors.text,
         border = BorderStroke(1.dp, colors.line),
@@ -1249,7 +1171,8 @@ internal fun CockpitClimateStrip(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 13.dp, vertical = 10.dp),
+                // P1-9：与三张同级卡对齐（13/10 视觉上等同于 compact 组）。
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -1272,17 +1195,13 @@ internal fun CockpitClimateStrip(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = stringResource(R.string.home_climate_title),
-                    style = TextStyle(
-                        fontSize = 14.sp,
-                        lineHeight = 18.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
+                    style = RoadbookTypeScale.body.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.text,
                 )
                 Spacer(modifier = Modifier.height(1.dp))
                 Text(
                     text = subtitle,
-                    style = TextStyle(fontSize = 10.sp, lineHeight = 13.sp),
+                    style = RoadbookTypeScale.footnote,
                     color = if (isOn) accent else colors.textMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1307,6 +1226,9 @@ private fun CockpitToggle(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val colors = RoadbookTheme.colors
+    // P1-5：semantics lambda 非 composable，状态描述需在组合期解析。
+    val stateOn = stringResource(R.string.home_switch_on)
+    val stateOff = stringResource(R.string.home_switch_off)
     val knobOffset by animateDpAsState(
         targetValue = if (checked) 18.dp else 0.dp,
         animationSpec = spring(
@@ -1329,7 +1251,7 @@ private fun CockpitToggle(
             .height(26.dp)
             .semantics {
                 role = Role.Switch
-                stateDescription = if (checked) "已开启" else "已关闭"
+                stateDescription = if (checked) stateOn else stateOff
             },
     ) {
         Box(
@@ -1339,6 +1261,8 @@ private fun CockpitToggle(
                 .padding(3.dp),
             contentAlignment = Alignment.TopStart,
         ) {
+            // P1-10：knob 恒白是对齐 BYD 控件的刻意选择（轨道深灰时白球合理），
+            // 不随主题 surface 反转，避免暗色下 knob 不可见。
             Box(
                 modifier = Modifier
                     .offset(x = knobOffset)
@@ -1425,7 +1349,7 @@ internal fun CockpitDetailsCard(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(RoadbookTheme.Radius.lg),
         color = colors.surface,
         contentColor = colors.text,
         border = BorderStroke(1.dp, colors.line),
@@ -1437,7 +1361,7 @@ internal fun CockpitDetailsCard(
         ) {
             Surface(
                 onClick = { expanded = !expanded },
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(RoadbookTheme.Radius.lg),
                 color = Color.Transparent,
                 contentColor = colors.text,
             ) {
@@ -1450,17 +1374,13 @@ internal fun CockpitDetailsCard(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = stringResource(R.string.home_details_title),
-                            style = TextStyle(
-                                fontSize = 13.sp,
-                                lineHeight = 17.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
+                            style = RoadbookTypeScale.compactBody.copy(fontWeight = FontWeight.SemiBold),
                             color = colors.text,
                         )
                         Spacer(modifier = Modifier.height(1.dp))
                         Text(
                             text = collapsedSummary,
-                            style = TextStyle(fontSize = 9.5.sp, lineHeight = 13.sp),
+                            style = RoadbookTypeScale.footnote,
                             color = colors.textMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -1503,7 +1423,7 @@ internal fun CockpitDetailsCard(
                 ) {
                     Text(
                         text = stringResource(R.string.home_details_glass_title),
-                        style = TextStyle(fontSize = 9.5.sp, lineHeight = 13.sp),
+                        style = RoadbookTypeScale.footnote,
                         color = colors.textMuted,
                     )
                     Spacer(modifier = Modifier.height(7.dp))
@@ -1540,7 +1460,7 @@ internal fun CockpitDetailsCard(
                     Spacer(modifier = Modifier.height(13.dp))
                     Text(
                         text = stringResource(R.string.home_details_tire_title),
-                        style = TextStyle(fontSize = 9.5.sp, lineHeight = 13.sp),
+                        style = RoadbookTypeScale.footnote,
                         color = colors.textMuted,
                     )
                     Spacer(modifier = Modifier.height(7.dp))
@@ -1565,7 +1485,7 @@ internal fun CockpitDetailsCard(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = stringResource(R.string.home_total_mileage),
-                            style = TextStyle(fontSize = 9.5.sp, lineHeight = 13.sp),
+                            style = RoadbookTypeScale.footnote,
                             color = colors.textMuted,
                             modifier = Modifier.weight(1f),
                         )
@@ -1573,12 +1493,7 @@ internal fun CockpitDetailsCard(
                             text = snapshot.totalMileageKm.value?.let {
                                 "${NumberFormat.getIntegerInstance(Locale.getDefault()).format(it)} km"
                             } ?: missing,
-                            style = TextStyle(
-                                fontSize = 11.sp,
-                                lineHeight = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                fontFeatureSettings = "tnum",
-                            ),
+                            style = RoadbookTypeScale.minor.copy(fontWeight = FontWeight.Medium),
                             color = colors.textSecondary,
                         )
                     }
@@ -1598,7 +1513,7 @@ private fun CockpitDetailTile(
 ) {
     val colors = RoadbookTheme.colors
     Surface(
-        modifier = modifier.height(50.dp),
+        modifier = modifier.heightIn(min = 50.dp),
         shape = RoundedCornerShape(12.dp),
         color = colors.surfaceSunken,
         contentColor = colors.text,
@@ -1608,20 +1523,16 @@ private fun CockpitDetailTile(
         ) {
             Text(
                 text = label,
-                style = TextStyle(fontSize = 9.sp, lineHeight = 12.sp),
+                style = RoadbookTypeScale.micro,
                 color = colors.textMuted,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Spacer(modifier = Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
                     text = value,
-                    style = TextStyle(
-                        fontSize = 13.sp,
-                        lineHeight = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFeatureSettings = "tnum",
-                    ),
+                    style = RoadbookTypeScale.compactBody.copy(fontWeight = FontWeight.SemiBold),
                     color = valueColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1629,7 +1540,7 @@ private fun CockpitDetailTile(
                 if (unit != null) {
                     Text(
                         text = unit,
-                        style = TextStyle(fontSize = 8.5.sp, lineHeight = 11.sp),
+                        style = RoadbookTypeScale.footnote,
                         color = colors.textMuted,
                         modifier = Modifier.padding(start = 2.dp, bottom = 1.dp),
                     )

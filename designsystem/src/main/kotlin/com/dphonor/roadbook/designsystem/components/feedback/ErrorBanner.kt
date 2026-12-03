@@ -22,10 +22,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import com.dphonor.roadbook.designsystem.R
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import com.dphonor.roadbook.designsystem.theme.RoadbookTypeScale
 
@@ -43,6 +45,7 @@ fun ErrorBanner(
     code: String? = null,
     onRetry: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    retryLabel: String = stringResource(R.string.ds_common_retry),
     glass: Boolean = true
 ) {
     val errorColor = MaterialTheme.colorScheme.error
@@ -115,7 +118,7 @@ fun ErrorBanner(
                     colors = ButtonDefaults.textButtonColors(contentColor = errorColor)
                 ) {
                     Text(
-                        text = "重试",
+                        text = retryLabel,
                         style = MaterialTheme.typography.labelLarge
                     )
                 }

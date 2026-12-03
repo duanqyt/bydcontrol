@@ -15,7 +15,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import com.dphonor.roadbook.designsystem.R
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import com.dphonor.roadbook.designsystem.theme.RoadbookTypeScale
 import java.util.Locale
@@ -56,8 +58,8 @@ fun SliderRow(
         else -> value.coerceIn(rangeStart, rangeEnd)
     }
     val implicitError = when {
-        !rangeIsUsable -> "范围无效"
-        !valueIsFinite -> "数值无效"
+        !rangeIsUsable -> stringResource(R.string.ds_slider_invalid_range)
+        !valueIsFinite -> stringResource(R.string.ds_slider_invalid_value)
         else -> null
     }
     val visibleError = errorText ?: implicitError

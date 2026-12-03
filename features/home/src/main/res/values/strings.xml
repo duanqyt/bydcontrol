@@ -229,4 +229,11 @@
     <string name="home_details_closed_all">全部已关</string>
     <string name="home_state_closed_full">已关</string>
     <string name="home_state_open_full">未关</string>
+
+    <!-- CockpitToggle 无障碍语义（P1-5） -->
+    <string name="home_switch_on">已开启</string>
+    <string name="home_switch_off">已关闭</string>
+
+    <!-- 充电剩余时长单位（P1-1 同批补齐） -->
+    <string name="home_unit_minutes_suffix">分钟</string>
 </resources>

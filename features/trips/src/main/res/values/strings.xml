@@ -3,6 +3,25 @@
     <string name="trips_title">行程</string>
     <string name="trips_subtitle">今日概览与近 50km 能耗</string>
 
+    <!-- 行程页 v2（P1-18 资源化）：页面区块与文案 -->
+    <string name="trips_section_overview">总里程</string>
+    <string name="trips_section_today">今日</string>
+    <string name="trips_section_week">本周</string>
+    <string name="trips_section_recent">最近行程</string>
+    <string name="trips_today_distance_label">今日里程</string>
+    <string name="trips_today_count_label">今日行程</string>
+    <string name="trips_unit_count">条</string>
+    <string name="trips_unit_km_suffix">km</string>
+    <string name="trips_week_suffix_tail">km · 本周</string>
+    <string name="trips_week_stats">%1$d 段 · 平均 %2$s km</string>
+    <string name="trips_recent_empty">还没有行程记录</string>
+    <string name="trips_recent_meta">%1$s km · %2$s</string>
+    <string name="trips_recent_end_at">%1$s 结束</string>
+    <string name="trips_duration_hours_minutes">%1$d 小时 %2$d 分</string>
+    <string name="trips_duration_minutes">%1$d 分钟</string>
+    <string name="trips_empty_title">暂无行程数据</string>
+    <string name="trips_empty_message">行程在车辆上电到熄火之间自动记录，需接入车况数据后才会显示真实里程。</string>
+
     <string name="trips_today_stats">今日统计</string>
     <string name="trips_stat_total_distance">总里程</string>
     <string name="trips_stat_hev_distance">HEV 里程</string>
@@ -11,8 +30,8 @@
 
     <string name="trips_today_list">今日行程</string>
     <string name="trips_clear">清空</string>
-    <string name="trips_empty_title">暂无行程</string>
-    <string name="trips_empty_message">清空后，今天的行程会显示在这里。</string>
+    <string name="trips_empty_title_legacy">暂无行程</string>
+    <string name="trips_empty_message_legacy">清空后，今天的行程会显示在这里。</string>
     <string name="trips_empty_action">恢复示例</string>
 
     <string name="trips_metric_distance">里程</string>

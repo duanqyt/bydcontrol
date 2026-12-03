@@ -203,8 +203,8 @@ fun SettingsScreen(
             }
         ),
         SettingsEntry.Toggle(
-            title = "充电时停止采样",
-            subtitle = "插上充电器后暂停广播采样；拔枪自动恢复，服务保持常驻",
+            title = stringResource(R.string.settings_daily_pause_charging),
+            subtitle = stringResource(R.string.settings_daily_pause_charging_subtitle),
             checked = chargingPause,
             onCheckedChange = { on ->
                 chargingPause = on
@@ -213,8 +213,8 @@ fun SettingsScreen(
             }
         ),
         SettingsEntry.Toggle(
-            title = "暂停采样",
-            subtitle = "手动停采；服务与自动化判定保持运行",
+            title = stringResource(R.string.settings_daily_pause_sampling),
+            subtitle = stringResource(R.string.settings_daily_pause_sampling_subtitle),
             checked = manualSamplingPause,
             onCheckedChange = { on ->
                 manualSamplingPause = on
@@ -245,6 +245,10 @@ fun SettingsScreen(
         ),
     )
 
+    // P1-29：诊断复制提示带字数插值；onClick 非 composable，改为组合期取完整模板后手动插值。
+    val diagCopiedTemplate = androidx.compose.ui.platform.LocalContext.current
+        .getString(R.string.settings_diag_copied)
+
     // 高级（未接入）：灰显开关，明确标注，不留在主路径（验收标准 1）。
     val advancedEntries = listOf(
         SettingsEntry.Toggle(
@@ -266,7 +270,7 @@ fun SettingsScreen(
             onClick = {
                 val text = buildDiagnostics(context, ble)
                 clipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
-                hint = "诊断已复制到剪贴板（${text.length} 字）"
+                hint = diagCopiedTemplate.format(text.length)
                 focusManager.clearFocus()
             }
         )

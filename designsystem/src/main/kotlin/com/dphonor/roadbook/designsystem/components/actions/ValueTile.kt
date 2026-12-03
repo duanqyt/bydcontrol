@@ -16,7 +16,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
+import com.dphonor.roadbook.designsystem.R
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 
 /**
@@ -83,7 +85,7 @@ fun ValueTile(
                                 .background(colors.tertiary, CircleShape)
                         )
                         Text(
-                            text = "过期",
+                            text = stringResource(R.string.ds_value_stale),
                             style = MaterialTheme.typography.bodySmall,
                             color = labelColor
                         )

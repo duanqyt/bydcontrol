@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import com.dphonor.roadbook.designsystem.modifiers.pressable
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
@@ -59,9 +60,10 @@ fun QuietButton(
             .pressable(
                 enabled = enabled,
                 pressedScale = 0.97f,
-                highlightColor = Color.Black,
+                // P1-11：按压高光统一走 pressHighlight token（浅黑/暗白）。
+                highlightColor = RoadbookTheme.colors.pressHighlight,
                 restHighlightAlpha = 0f,
-                pressedHighlightAlpha = 0.05f
+                pressedHighlightAlpha = 1f
             )
     ) {
         Row(
@@ -75,7 +77,9 @@ fun QuietButton(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = content
+                color = content,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

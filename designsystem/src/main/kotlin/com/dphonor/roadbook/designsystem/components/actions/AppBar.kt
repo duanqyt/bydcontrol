@@ -14,8 +14,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import com.dphonor.roadbook.designsystem.R
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 
 /**
@@ -52,7 +54,7 @@ fun AppBar(
             ) {
                 if (back != null) {
                     AppBarTextAction(
-                        label = "返回",
+                        label = stringResource(R.string.ds_action_back),
                         onClick = back,
                         color = roadbookColors.link
                     )
@@ -67,7 +69,7 @@ fun AppBar(
                     color = colors.onSurface
                 )
                 AppBarTextAction(
-                    label = "设置",
+                    label = stringResource(R.string.ds_action_settings),
                     onClick = onSettings,
                     color = roadbookColors.link
                 )

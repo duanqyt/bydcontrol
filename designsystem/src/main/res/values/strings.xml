@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 通用操作文案（P1-39~42）：组件默认值不再持有硬编码中文 -->
+    <string name="ds_action_back">返回</string>
+    <string name="ds_action_settings">设置</string>
+    <string name="ds_common_close">关闭</string>
+    <string name="ds_common_retry">重试</string>
+    <string name="ds_value_stale">过期</string>
+    <string name="ds_slider_invalid_range">范围无效</string>
+    <string name="ds_slider_invalid_value">数值无效</string>
+</resources>

@@ -26,8 +26,10 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import com.dphonor.roadbook.designsystem.R
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 
 /**
@@ -44,7 +46,7 @@ fun BottomSheet(
     title: String,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
-    closeLabel: String = "关闭",
+    closeLabel: String = stringResource(R.string.ds_common_close),
     glass: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {

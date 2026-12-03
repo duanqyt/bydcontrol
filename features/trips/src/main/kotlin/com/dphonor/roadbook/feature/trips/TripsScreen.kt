@@ -18,6 +18,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -39,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dphonor.roadbook.designsystem.components.actions.SectionHeader
 import com.dphonor.roadbook.designsystem.components.actions.ValueTile
+import com.dphonor.roadbook.designsystem.components.feedback.Skeleton
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -72,6 +77,12 @@ fun TripsScreen(
         modifier = modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background
     ) {
+        // P1-48：provider 未注入时给骨架占位，避免冷启动整页空白。
+        if (provider == null) {
+            TripsSkeleton(modifier = Modifier.fillMaxSize())
+            return@Surface
+        }
+
         if (!hasTotal && !hasRecords) {
             TripsEmptyState(modifier = Modifier.fillMaxSize())
             return@Surface
@@ -85,40 +96,49 @@ fun TripsScreen(
                 .padding(top = RoadbookTheme.Spacing.md, bottom = RoadbookTheme.Spacing.xxl),
             verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.lg)
         ) {
-            SectionHeader(title = "行程")
+            SectionHeader(title = stringResource(R.string.trips_title))
 
             TripOverviewCard(totalKm = totalKm)
 
             if (hasRecords) {
                 val validRecords = TripAggregator.valid(records!!)
 
-                TripSectionCard(title = "今日", icon = R.drawable.ic_trip_today) {
+                TripSectionCard(
+                    title = stringResource(R.string.trips_section_today),
+                    icon = R.drawable.ic_trip_today
+                ) {
                     val today = TripAggregator.today(validRecords, now)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)
                     ) {
                         ValueTile(
-                            label = "今日里程",
+                            label = stringResource(R.string.trips_today_distance_label),
                             value = formatKm(today.km),
-                            unit = "km",
+                            unit = stringResource(R.string.trips_unit_km_suffix),
                             modifier = Modifier.weight(1f)
                         )
                         ValueTile(
-                            label = "今日行程",
+                            label = stringResource(R.string.trips_today_count_label),
                             value = today.count.toString(),
-                            unit = "条",
+                            unit = stringResource(R.string.trips_unit_count),
                             modifier = Modifier.weight(1f)
                         )
                     }
                 }
 
-                TripSectionCard(title = "本周", icon = R.drawable.ic_trip_week) {
+                TripSectionCard(
+                    title = stringResource(R.string.trips_section_week),
+                    icon = R.drawable.ic_trip_week
+                ) {
                     val week = TripAggregator.week(validRecords, now)
                     WeekBarsContent(week)
                 }
 
-                TripSectionCard(title = "最近行程", icon = R.drawable.ic_trip_recent) {
+                TripSectionCard(
+                    title = stringResource(R.string.trips_section_recent),
+                    icon = R.drawable.ic_trip_recent
+                ) {
                     val recent = TripAggregator.recent(validRecords)
                     RecentTripsContent(recent = recent)
                 }
@@ -147,7 +167,7 @@ private fun TripOverviewCard(totalKm: Int?) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "总里程",
+                    text = stringResource(R.string.trips_section_overview),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -168,7 +188,7 @@ private fun TripOverviewCard(totalKm: Int?) {
                         modifier = Modifier.alignByBaseline()
                     )
                     Text(
-                        text = " km",
+                        text = stringResource(R.string.trips_unit_km_suffix),
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
@@ -247,6 +267,9 @@ private fun WeekBarsContent(week: TripAggregator.WeekSummary) {
     val track = RoadbookTheme.colors.surfaceSunken
     val maxKm = maxOf(week.days.maxOfOrNull { it.km } ?: 0f, 1f)
     val dateFmt = rememberDateFormat("MM/dd")
+    val barMaxHeight = 64.dp
+    val barMinHeight = 3.dp
+    val barMinTrackHeight = 2.dp
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -266,11 +289,21 @@ private fun WeekBarsContent(week: TripAggregator.WeekSummary) {
                             .fillMaxWidth(),
                         contentAlignment = Alignment.BottomCenter
                     ) {
-                        val barHeight = if (day.km > 0f) {
-                            (64f * (day.km / maxKm)).coerceAtLeast(3f).dp
-                        } else {
-                            2.dp
+                        // P1-19：柱高用弹簧动画跟随数据变化，跨周重算不再突跳。
+                        val targetHeight = when {
+                            day.km > 0f -> (barMaxHeight.value * (day.km / maxKm))
+                                .coerceAtLeast(barMinHeight.value)
+                                .dp
+                            else -> barMinTrackHeight
                         }
+                        val barHeight by animateDpAsState(
+                            targetValue = targetHeight,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow,
+                            ),
+                            label = "week-bar-height"
+                        )
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth(0.58f)
@@ -305,14 +338,18 @@ private fun WeekBarsContent(week: TripAggregator.WeekSummary) {
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = " km · 本周",
+                text = " " + stringResource(R.string.trips_week_suffix_tail),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = RoadbookTheme.Spacing.xs)
             )
             Spacer(modifier = Modifier.weight(1f))
             Text(
-                text = "${week.tripCount} 段 · 平均 ${formatKm(week.avgKmPerTrip)} km",
+                text = stringResource(
+                    R.string.trips_week_stats,
+                    week.tripCount,
+                    formatKm(week.avgKmPerTrip)
+                ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.End
@@ -327,7 +364,7 @@ private fun RecentTripsContent(recent: List<TripRecord>) {
     Column(modifier = Modifier.fillMaxWidth()) {
         if (recent.isEmpty()) {
             Text(
-                text = "还没有行程记录",
+                text = stringResource(R.string.trips_recent_empty),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -335,7 +372,8 @@ private fun RecentTripsContent(recent: List<TripRecord>) {
         }
         recent.forEachIndexed { index, trip ->
             if (index > 0) {
-                HorizontalDivider(thickness = 0.5.dp, color = RoadbookTheme.colors.line)
+                // P1-17：与全仓列表 divider 统一，去掉 0.5dp 裸值（默认 1dp）。
+                HorizontalDivider(color = RoadbookTheme.colors.line)
             }
             Row(
                 modifier = Modifier
@@ -343,6 +381,16 @@ private fun RecentTripsContent(recent: List<TripRecord>) {
                     .padding(vertical = RoadbookTheme.Spacing.md),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val minutes = tripDurationMinutes(trip)
+                val duration = if (minutes >= 60) {
+                    stringResource(
+                        R.string.trips_duration_hours_minutes,
+                        minutes / 60,
+                        minutes % 60
+                    )
+                } else {
+                    stringResource(R.string.trips_duration_minutes, minutes)
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = DATE_FMT.format(Date(trip.startTs)),
@@ -350,14 +398,18 @@ private fun RecentTripsContent(recent: List<TripRecord>) {
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "${formatKm(trip.km)} km · ${tripDuration(trip)}",
+                        text = stringResource(
+                            R.string.trips_recent_meta,
+                            formatKm(trip.km),
+                            duration
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = RoadbookTheme.Spacing.xs)
                     )
                 }
                 Text(
-                    text = TIME_FMT.format(Date(trip.endTs)) + " 结束",
+                    text = stringResource(R.string.trips_recent_end_at, TIME_FMT.format(Date(trip.endTs))),
                     style = MaterialTheme.typography.labelMedium,
                     color = RoadbookTheme.colors.textMuted
                 )
@@ -397,12 +449,12 @@ private fun TripsEmptyState(modifier: Modifier = Modifier) {
                         modifier = Modifier.size(RoadbookTheme.Size.iconLg)
                     )
                     Text(
-                        text = "暂无行程数据",
+                        text = stringResource(R.string.trips_empty_title),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "行程在车辆上电到熄火之间自动记录，需接入车况数据后才会显示真实里程。",
+                        text = stringResource(R.string.trips_empty_message),
                         style = MaterialTheme.typography.bodyMedium,
                         color = RoadbookTheme.colors.textMuted,
                         textAlign = TextAlign.Center
@@ -416,6 +468,47 @@ private fun TripsEmptyState(modifier: Modifier = Modifier) {
 /** 图片资源 id → ImageVector 的小工具，供 Icon 着色使用。 */
 @Composable
 private fun tripIcon(id: Int): ImageVector = ImageVector.vectorResource(id)
+
+/** P1-48：行程页首帧骨架，复用 designsystem Skeleton（shimmer 底）。 */
+@Composable
+private fun TripsSkeleton(modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = RoadbookTheme.Spacing.lg)
+                .padding(top = RoadbookTheme.Spacing.md, bottom = RoadbookTheme.Spacing.xxl),
+            verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.lg)
+        ) {
+            Skeleton(
+                width = 96.dp,
+                height = 20.dp,
+                shape = RoundedCornerShape(RoadbookTheme.Radius.sm)
+            )
+            Skeleton(
+                modifier = Modifier.fillMaxWidth(),
+                width = 0.dp,
+                height = 96.dp,
+                shape = RoundedCornerShape(RoadbookTheme.Radius.card)
+            )
+            Skeleton(
+                modifier = Modifier.fillMaxWidth(),
+                width = 0.dp,
+                height = 140.dp,
+                shape = RoundedCornerShape(RoadbookTheme.Radius.card)
+            )
+            Skeleton(
+                modifier = Modifier.fillMaxWidth(),
+                width = 0.dp,
+                height = 180.dp,
+                shape = RoundedCornerShape(RoadbookTheme.Radius.card)
+            )
+        }
+    }
+}
 
 private val DATE_FMT = SimpleDateFormat("MM/dd HH:mm", Locale.US)
 private val TIME_FMT = SimpleDateFormat("HH:mm", Locale.US)
@@ -431,11 +524,5 @@ private fun formatKm(km: Float): String =
         String.format(Locale.US, "%.1f", km)
     }
 
-private fun tripDuration(trip: TripRecord): String {
-    val minutes = ((trip.endTs - trip.startTs) / 60000L).coerceAtLeast(0L)
-    return if (minutes >= 60) {
-        "${minutes / 60} 小时 ${minutes % 60} 分"
-    } else {
-        "$minutes 分钟"
-    }
-}
+private fun tripDurationMinutes(trip: TripRecord): Long =
+    ((trip.endTs - trip.startTs) / 60000L).coerceAtLeast(0L)
