@@ -96,6 +96,7 @@ Set-Location C:\bydc
 | [docs/BLE-ALGO-PROPOSAL-20261202.md](docs/BLE-ALGO-PROPOSAL-20261202.md) | BLE 守护算法提案 + 落地记录（6 commits / 20 用例 / 偏差修正说明） |
 | [docs/CODE-AUDIT-20261202.md](docs/CODE-AUDIT-20261202.md) | 全量代码审计：11 模块、高危/中危/低危分级与修法建议 |
 | [docs/UI-ISSUES-20261202.md](docs/UI-ISSUES-20261202.md) | UI 瑕疵清单：P0×3 / P1×48 / P2×11，含资源化/token/无障碍专项 |
+| [docs/ROADMAP-20261203.md](docs/ROADMAP-20261203.md) | **待办清单**：真机验证 / 算法后续 / 功能接入 / 安全硬化 / UI 剩余 / 发布计划 |
 
 ### 架构与规范
 
