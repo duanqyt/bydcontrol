@@ -488,24 +488,33 @@ private fun TripsSkeleton(modifier: Modifier = Modifier) {
                 height = 20.dp,
                 shape = RoundedCornerShape(RoadbookTheme.Radius.sm)
             )
-            Skeleton(
-                modifier = Modifier.fillMaxWidth(),
-                width = 0.dp,
-                height = 96.dp,
-                shape = RoundedCornerShape(RoadbookTheme.Radius.card)
-            )
-            Skeleton(
-                modifier = Modifier.fillMaxWidth(),
-                width = 0.dp,
-                height = 140.dp,
-                shape = RoundedCornerShape(RoadbookTheme.Radius.card)
-            )
-            Skeleton(
-                modifier = Modifier.fillMaxWidth(),
-                width = 0.dp,
-                height = 180.dp,
-                shape = RoundedCornerShape(RoadbookTheme.Radius.card)
-            )
+            // 骨架 Box 无固有高度，fillMaxWidth 依赖会让大卡片高度塌陷为 0
+            // （Skeleton 内部 width<=0 时返回 Dp.Unspecified）。改为外层 Box
+            // 撑满宽度并固定高度，Skeleton 在其中 fillMaxSize。
+            Box(modifier = Modifier.fillMaxWidth().height(96.dp)) {
+                Skeleton(
+                    modifier = Modifier.fillMaxSize(),
+                    width = 0.dp,
+                    height = 0.dp,
+                    shape = RoundedCornerShape(RoadbookTheme.Radius.card)
+                )
+            }
+            Box(modifier = Modifier.fillMaxWidth().height(140.dp)) {
+                Skeleton(
+                    modifier = Modifier.fillMaxSize(),
+                    width = 0.dp,
+                    height = 0.dp,
+                    shape = RoundedCornerShape(RoadbookTheme.Radius.card)
+                )
+            }
+            Box(modifier = Modifier.fillMaxWidth().height(180.dp)) {
+                Skeleton(
+                    modifier = Modifier.fillMaxSize(),
+                    width = 0.dp,
+                    height = 0.dp,
+                    shape = RoundedCornerShape(RoadbookTheme.Radius.card)
+                )
+            }
         }
     }
 }
