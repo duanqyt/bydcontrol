@@ -79,6 +79,14 @@ data class RoadbookColors(
     val onCockpitMuted: Color,
     val cockpitLine: Color,
     val cockpitTile: Color,
+    /** 卡片阴影（P1-6 token 化）：环境影更浅、聚光影稍深，替代硬编码 0x0F/0x1A15181D。 */
+    val shadowAmbient: Color,
+    val shadowSpot: Color,
+    /**
+     * 按压高光（P1-11 token 化）：浅色用黑 8%、暗色用白，替代四处混用的
+     * Color.White/Color.Black 裸值。仅小面积按压反馈，不改变内容对比。
+     */
+    val pressHighlight: Color,
     val overlay: Color
 )
 
@@ -131,6 +139,9 @@ val LightRoadbookColors = RoadbookColors(
     onCockpitMuted = Color(0xFF9A9DA5),
     cockpitLine = Color(0x1FFFFFFF),
     cockpitTile = Color(0x10FFFFFF),
+    shadowAmbient = Color(0x0F15181D),
+    shadowSpot = Color(0x1A15181D),
+    pressHighlight = Color(0x14000000),
     overlay = Color(0x800E1116)
 )
 
@@ -183,6 +194,9 @@ val DarkRoadbookColors = RoadbookColors(
     onCockpitMuted = Color(0xFFA2A5AC),
     cockpitLine = Color(0x26FFFFFF),
     cockpitTile = Color(0x14FFFFFF),
+    shadowAmbient = Color(0x33151A20),
+    shadowSpot = Color(0x66151A20),
+    pressHighlight = Color(0x24FFFFFF),
     overlay = Color(0xA8000000)
 )
 

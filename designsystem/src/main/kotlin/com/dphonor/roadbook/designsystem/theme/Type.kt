@@ -22,6 +22,16 @@ object RoadbookTypeScale {
     val body: TextStyle = roadbookTextStyle(14, 22, FontWeight.Normal, 0.sp)
     val bodyStrong: TextStyle = roadbookTextStyle(14, 22, FontWeight.SemiBold, 0.sp)
     val caption: TextStyle = roadbookTextStyle(12, 16, FontWeight.Medium, 0.1.sp)
+
+    /**
+     * 首页控制塔密排档（P1-7）：BYD 仪表盘观感需要 9.5–14sp 的低行高密排层级，
+     * 通用档（body 22sp 行高）会撑高卡片。四档 + tnum，替代 HomeCockpit 的内联 TextStyle。
+     */
+    val micro: TextStyle = roadbookTextStyle(9, 13, FontWeight.Medium, 0.sp)
+    val footnote: TextStyle = roadbookTextStyle(10, 14, FontWeight.Normal, 0.sp)
+    val minor: TextStyle = roadbookTextStyle(11, 14, FontWeight.Medium, 0.sp)
+    val compactBody: TextStyle = roadbookTextStyle(13, 17, FontWeight.SemiBold, 0.sp)
+
     val mono: TextStyle = TextStyle(
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Normal,

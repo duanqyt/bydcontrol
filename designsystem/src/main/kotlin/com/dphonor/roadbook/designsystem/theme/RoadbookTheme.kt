@@ -18,12 +18,11 @@ fun RoadbookTheme(
 ) {
     val colorScheme = if (darkTheme) DarkRoadbookColorScheme else LightRoadbookColorScheme
     val roadbookColors = if (darkTheme) DarkRoadbookColors else LightRoadbookColors
-    val glassTokens = if (darkTheme) DarkGlassTokens else LightGlassTokens
 
+    // P2-6：玻璃 token 体系（Glass.kt/LiquidGlass.kt）全仓零消费，已归档删除；
+    // 主题只保留语义色板 + Material3 映射，不再注入玻璃 CompositionLocal。
     CompositionLocalProvider(
-        LocalRoadbookColors provides roadbookColors,
-        LocalGlassTokens provides glassTokens,
-        LocalGlassNight provides darkTheme
+        LocalRoadbookColors provides roadbookColors
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
@@ -67,6 +66,10 @@ object RoadbookTheme {
         /** 悬浮底栏胶囊圆角（参考商店风格 28dp）。 */
         val bar = 28.dp
         val pill = 999.dp
+        /** 首页控制塔外层圆角（P1-8 沉淀，避免裸值 26）。 */
+        val cockpit = 26.dp
+        /** 控制塔内层控件圆角（P1-8 沉淀，避免裸值 16）。 */
+        val cockpitInner = 16.dp
     }
 
     /** 卡片间距：qinl 大留白，卡片之间 16dp。 */
@@ -74,6 +77,10 @@ object RoadbookTheme {
         val gap = 16.dp
         /** 卡片内边距下限，qinl 卡内留白充足，默认 20dp。 */
         val padding = 20.dp
+        /** 控制塔等密排卡片的水平内边距（P1-9），统一 16dp。 */
+        val compact = 16.dp
+        /** 密排卡片的纵向内边距（P1-9），14dp 略小于水平。 */
+        val compactVertical = 14.dp
     }
 
     object Size {
