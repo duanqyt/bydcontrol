@@ -51,6 +51,8 @@ class GuardActionExecutor(
     private val verifyTimeoutMs: Long = 12_000L,
     /** 等待新鲜车况的轮询间隔。 */
     private val verifyPollMs: Long = 400L,
+    /** retryable 失败的重试间隔（审计 P1：BLE/云控单次抖动不应让本周期动作丢失）。 */
+    private val retryDelayMs: Long = 2_000L,
 ) {
 
     /** 发帧抽象：BLE 直连或云端兜底。 */
@@ -287,7 +289,7 @@ class GuardActionExecutor(
 
     /** 发送一个动作，并只用车况复核该动作的结果。 */
     private suspend fun sendAndVerify(action: ActionId, cloudFallback: Boolean): VerifiedStep {
-        val result = if (cloudFallback) sender.sendCloud(action) else sender.sendBle(action)
+        val result = sendWithRetry(action, cloudFallback)
         val sentAt = System.currentTimeMillis()
         if (result is CommandResult.Failed) {
             return VerifiedStep(
@@ -327,6 +329,23 @@ class GuardActionExecutor(
             verify = verify,
             step = Step(status, detail),
         )
+    }
+
+    /**
+     * 发送一个动作，retryable 失败（BLE 忙/写失败/无 ACK/云端离线等）延迟重试一次。
+     *
+     * 审计 P1：原先 BLE/云控发一次失败就结束本周期——BLE 通道偶发 busy、云控抖动
+     * 都会让「离车锁车」直接丢失。这里单次重试（间隔 [retryDelayMs]，默认 2s），
+     * 不做多次重试：真实锁失败时由引擎的 LOCK_RECHECK 链（5s 粒度 ×3 次）兜底，
+     * 本层重试只覆盖「单次抖动」。
+     *
+     * 不可重试失败（车端拒绝、认证失效、PIN 锁定等）直接返回，不重试。
+     */
+    private suspend fun sendWithRetry(action: ActionId, cloudFallback: Boolean): CommandResult {
+        val first = if (cloudFallback) sender.sendCloud(action) else sender.sendBle(action)
+        if (first !is CommandResult.Failed || !first.retryable) return first
+        delay(retryDelayMs)
+        return if (cloudFallback) sender.sendCloud(action) else sender.sendBle(action)
     }
 
     /**
