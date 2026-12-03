@@ -156,10 +156,18 @@ class ProximityRssiFilter(
         }
         blockedFrames = 0
 
-        // 4) 野值连续计数 + 降 alpha 阻尼；连续 maxReject 次 → 强制接受 + 清窗。
+        // 4) 自适应 alpha（提案痛点 1A/2A 修复）：
+        //    分档依据 = 帧间变化量（|candidate − 上一接受样本|）：
+        //    - ≤2dB（信号稳）→ 0.35，收敛快，靠近响应 ~3 帧；
+        //    - ≤8dB（一般抖动/台阶）→ 0.25；
+        //    - >8dB（野值/遮挡台阶）→ 0.15，压制野值但保持响应性。
+        //    野值帧天然落 >8dB 档，与正常帧共用同一函数（原 dampedAlpha 0.02 起步
+        //    需 50 帧 ~25s 才恢复，是罚站的另一重根因，已废弃）。
+        //    注：不用回归预测偏差分档——回归外推会过冲趋势线，把稳态误判成抖动。
         val force = outlier && (rejects + 1) >= config.maxReject
         rejects = if (outlier) rejects + 1 else 0
-        val alpha = if (outlier) dampedAlpha(rejects) else config.emaAlpha
+        val stepDb = lastCandidate?.let { abs(candidate - it) } ?: 0.0
+        val alpha = lowPassAlpha(stepDb)
 
         if (force) {
             window.clear()
@@ -259,8 +267,27 @@ class ProximityRssiFilter(
 
     private fun predictCurrent(): Double? = regressionPredict(window.toList())
 
-    private fun dampedAlpha(rejects: Int): Double =
-        (rejects * 0.024).coerceIn(0.02, config.emaAlpha)
+    /**
+     * 本帧相对预测的偏差（dB）。
+     *
+     * 有回归预测时用 |candidate - pred|；样本不足（<2）或首帧时用
+     * |candidate - ema|（EMA 尚未建立时偏差按 0 处理，走快收敛档）。
+     */
+    /**
+     * 自适应 EMA 系数（提案痛点 1A 修复，替代原 dampedAlpha）。
+     *
+     * 分档依据是帧间变化量（stepDb = |candidate − 上一接受样本|）：
+     * ≤2dB（信号稳）→ 0.35，一步时间常数 ~3 帧；
+     * ≤8dB（一般抖动/台阶）→ 0.25；
+     * >8dB（野值/遮挡台阶）→ 0.15，压制野值但保持响应性。
+     *
+     * 原 dampedAlpha 的 0.02 起步需 50 帧 ~25s 才恢复，是罚站根因之一。
+     */
+    private fun lowPassAlpha(stepDb: Double): Double = when {
+        stepDb <= 2.0 -> 0.35
+        stepDb <= 8.0 -> 0.25
+        else -> 0.15
+    }
 }
 
 /**

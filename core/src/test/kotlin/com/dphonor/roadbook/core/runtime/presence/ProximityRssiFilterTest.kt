@@ -38,17 +38,18 @@ class ProximityRssiFilterTest {
     fun outlierIsDampedAndForceAcceptedAfterMaxReject() {
         val f = warmupNear()
 
-        // 第一次野值：-78 与预测 -60 差 18dB > 8，降 alpha 阻尼，净化值几乎不动。
+        // 第一次野值：-78 与预测 -60 差 18dB > 8，落野值档 alpha=0.15 阻尼（自适应 alpha，
+        // 提案痛点 1A：原 dampedAlpha 0.02 起步需 25s 恢复，改为 0.15 保持响应性）。
         val s1 = f.feed(-78, 6_000L)
         assertTrue(s1.outlier)
         assertFalse(s1.forced)
-        assertEquals(-60, s1.judged)
+        assertEquals(-63, s1.judged)
 
-        // 第二次野值：仍被阻尼，净化值只小幅下移，不直接落到 -78。
+        // 第二次野值：帧间差 0（-78 → -78）→ 稳档 0.35 加速适应；净化值显著下移。
         val s2 = f.feed(-78, 6_500L)
         assertTrue(s2.outlier)
         assertFalse(s2.forced)
-        assertEquals(-61, s2.judged)
+        assertEquals(-68, s2.judged)
 
         // 第三次连续野值：强制接受 + 清窗，净化值直接落到 -78。
         val s3 = f.feed(-78, 7_000L)
@@ -77,13 +78,15 @@ class ProximityRssiFilterTest {
         val f = warmupNear()
 
         // 原始 -75 已低于进入阈值（若用原始值会判“不靠近”）；
-        // 但野值被降 alpha 阻尼后净化值仍是 -60，判定必须保持 near。
+        // 野值档 alpha=0.15 阻尼后净化值 -62（-60 + 0.15×(-15)），判定必须保持 near。
+        // （自适应 alpha 行为变更：原 dampedAlpha 0.02 起步时几乎不动为 -60，
+        //   提案痛点 1A 明确要求 0.15 档保持响应性；-62 仍 ≥ enterDb(-70) 判 near。）
         val s = f.feed(-75, 6_000L)
         assertTrue(s.outlier)
         assertFalse(s.blocked)
         assertEquals(-75, s.raw)
-        assertEquals(-60, s.judged)
-        assertTrue("净化值 -60 达到进入阈值，判定应保持 near", s.near)
+        assertEquals(-62, s.judged)
+        assertTrue("净化值 -62 达到进入阈值，判定应保持 near", s.near)
         assertNull(s.event)
     }
 
