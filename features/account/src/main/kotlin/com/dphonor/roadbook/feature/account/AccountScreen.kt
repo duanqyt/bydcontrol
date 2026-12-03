@@ -181,7 +181,10 @@ private fun AccountContent(
                     .padding(
                         top = RoadbookTheme.Spacing.lg,
                         bottom = RoadbookTheme.Spacing.xxl
-                    ),
+                    )
+                    // 悬浮底部 Tab 会遮挡滚动内容末尾（操作日志分段控件），
+                    // 在常规底部间距之上再补 120dp 余量。
+                    .padding(bottom = 120.dp),
                 verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.lg)
             ) {
                 AccountHeader()
@@ -295,20 +298,21 @@ private fun AccountKeyCard(
             label = stringResource(R.string.account_key_scan),
             onClick = onScanKey
         )
-        // 移除授权：灰字次要样式
-        TextButton(
-            onClick = onRemoveKey,
-            enabled = keyAuthorized,
-            modifier = Modifier
-                .align(Alignment.End)
-                .heightIn(min = RoadbookTheme.Size.touchMin),
-            contentPadding = PaddingValues(horizontal = RoadbookTheme.Spacing.sm),
-            colors = ButtonDefaults.textButtonColors(contentColor = roadbookColors.textSecondary)
-        ) {
-            Text(
-                text = stringResource(R.string.account_key_remove),
-                style = MaterialTheme.typography.labelLarge
-            )
+        // 移除授权：灰字次要样式；未授权时钥匙不存在，「移除」按钮直接隐藏而非置灰。
+        if (keyAuthorized) {
+            TextButton(
+                onClick = onRemoveKey,
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .heightIn(min = RoadbookTheme.Size.touchMin),
+                contentPadding = PaddingValues(horizontal = RoadbookTheme.Spacing.sm),
+                colors = ButtonDefaults.textButtonColors(contentColor = roadbookColors.textSecondary)
+            ) {
+                Text(
+                    text = stringResource(R.string.account_key_remove),
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
         }
     }
 }
