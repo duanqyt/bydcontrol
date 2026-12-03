@@ -187,8 +187,25 @@ class CloudControlChannelTest {
         assertEquals("CLOSEWINDOW", channel.commandTypeOf(com.dphonor.roadbook.core.domain.ActionId.WINDOWS_CLOSE))
         assertEquals("DOWNWINDOW", channel.commandTypeOf(com.dphonor.roadbook.core.domain.ActionId.WINDOWS_VENT))
         assertEquals("RUNENGINENODRIVE", channel.commandTypeOf(com.dphonor.roadbook.core.domain.ActionId.ENGINE_START))
-        assertEquals("VPDREMOTEPOWER", channel.commandTypeOf(com.dphonor.roadbook.core.domain.ActionId.ENGINE_STOP))
+        // ENGINE_STOP(VPDREMOTEPOWER) defaults to disabled (unverified assumption, P1-9).
+        assertNull(channel.commandTypeOf(com.dphonor.roadbook.core.domain.ActionId.ENGINE_STOP))
         assertNull(channel.commandTypeOf(com.dphonor.roadbook.core.domain.ActionId.SEAT_CLIMATE))
+    }
+
+    @Test
+    fun `engine stop cloud command gated by runtime switch`() {
+        val client = RecordingClient()
+        val enabledPrefs = object : SharedPreferences by fakePrefs(sessionJson()) {
+            override fun getBoolean(key: String, defValue: Boolean): Boolean =
+                if (key == CloudControlChannel.ENGINE_STOP_ENABLED_KEY) true else defValue
+        }
+        val channel = CloudControlChannel(enabledPrefs, "VIN", client = client)
+
+        // With cloud.engine_stop.enabled explicitly on, VPDREMOTEPOWER is allowed.
+        assertEquals(
+            "VPDREMOTEPOWER",
+            channel.commandTypeOf(com.dphonor.roadbook.core.domain.ActionId.ENGINE_STOP),
+        )
     }
 
     // ---- 3. Ac ²ÎÊý 5 ¼ü¼¯ ----

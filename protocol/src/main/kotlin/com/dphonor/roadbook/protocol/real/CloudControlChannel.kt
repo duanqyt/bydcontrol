@@ -373,7 +373,9 @@ class CloudControlChannel(
 
     /**
      * ActionId → 云端 commandType（qinl WatchCloud 语义，全部有源 file:line 背书）。
-     * VPDREMOTEPOWER 在 qinl watch 通道不存在、属未验证假设：调用方必须按「已发送/未确认」处理。
+     * VPDREMOTEPOWER 在 qinl watch 通道不存在、属未验证假设：默认禁用（prefs
+     * `cloud.engine_stop.enabled`=false，真机确认前不启用），禁用时返回 null →
+     * 调用方得到 Unsupported，绝不把未验证指令当可用能力。
      */
     fun commandTypeOf(action: ActionId): String? = when (action) {
         ActionId.UNLOCK -> "OPENDOOR"
@@ -387,9 +389,17 @@ class CloudControlChannel(
         ActionId.WINDOWS_CLOSE -> "CLOSEWINDOW"
         ActionId.WINDOWS_VENT -> "DOWNWINDOW"
         ActionId.ENGINE_START -> "RUNENGINENODRIVE"
-        ActionId.ENGINE_STOP -> "VPDREMOTEPOWER"
+        ActionId.ENGINE_STOP -> if (engineStopEnabled()) "VPDREMOTEPOWER" else null
         else -> null
     }
+
+    /**
+     * 熄火云端指令运行时开关（P1-9，GAP §五.9）：读 guard prefs
+     * `cloud.engine_stop.enabled`，默认 false——VPDREMOTEPOWER 是未验证假设
+     * （CloudControlChannel.kt:55 注释自认，qinl watch 通道无此指令），真机确认前不启用。
+     */
+    private fun engineStopEnabled(): Boolean =
+        prefs.getBoolean(ENGINE_STOP_ENABLED_KEY, ENGINE_STOP_ENABLED_DEFAULT)
 
     /**
      * Ac 参数：官方 5 键集（WatchCloud.java:86-117）。
@@ -466,5 +476,12 @@ class CloudControlChannel(
                 vin,
                 appContext = context.applicationContext,
             )
+
+        /**
+         * 熄火云端指令（VPDREMOTEPOWER）运行时开关键与默认值。
+         * 未验证假设，真机确认前默认关闭（P1-9 / GAP §五.9）。
+         */
+        const val ENGINE_STOP_ENABLED_KEY = "cloud.engine_stop.enabled"
+        const val ENGINE_STOP_ENABLED_DEFAULT = false
     }
 }
