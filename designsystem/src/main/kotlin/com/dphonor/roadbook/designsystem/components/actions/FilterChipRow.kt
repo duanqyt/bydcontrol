@@ -75,9 +75,10 @@ fun FilterChipRow(
                     .pressable(
                         enabled = enabled,
                         pressedScale = 0.98f,
-                        highlightColor = Color.Black,
+                        // P1-11：按压高光统一走 pressHighlight token（浅黑/暗白）。
+                        highlightColor = roadbookColors.pressHighlight,
                         restHighlightAlpha = 0f,
-                        pressedHighlightAlpha = 0.05f
+                        pressedHighlightAlpha = 1f
                     )
             ) {
                 Box(

@@ -106,10 +106,11 @@ fun RoundControl(
                 .pressable(
                     enabled = enabled,
                     pressedScale = 0.96f,
-                    // 正常态按压叠加白色高光；危险/禁用态不叠加（由语义色表达状态）
-                    highlightColor = if (enabled && !danger) Color.White else null,
+                    // 正常态按压叠加高光；危险/禁用态不叠加（由语义色表达状态）。
+                    // P1-11：高光色统一走 pressHighlight token（浅黑/暗白）。
+                    highlightColor = if (enabled && !danger) RoadbookTheme.colors.pressHighlight else null,
                     restHighlightAlpha = 0f,
-                    pressedHighlightAlpha = 0.18f
+                    pressedHighlightAlpha = 1f
                 )
                 .semantics(mergeDescendants = true) {
                     role = Role.Button
@@ -181,19 +182,20 @@ private fun RoundControlPreviewContent() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)
     ) {
+        // preview-only 标签（P1-44）：组件本身不持有业务文案。
         RoundControl(
-            label = "解锁",
+            label = "unlock",
             onClick = {},
             iconRes = com.dphonor.roadbook.designsystem.R.drawable.ic_unlock
         )
         RoundControl(
-            label = "熄火",
+            label = "flameout",
             onClick = {},
             iconRes = com.dphonor.roadbook.designsystem.R.drawable.ic_power,
             danger = true
         )
         RoundControl(
-            label = "锁定",
+            label = "lock",
             onClick = {},
             iconRes = com.dphonor.roadbook.designsystem.R.drawable.ic_lock,
             enabled = false

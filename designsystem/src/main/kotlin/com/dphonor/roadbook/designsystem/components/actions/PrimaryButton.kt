@@ -60,9 +60,10 @@ fun PrimaryButton(
             .pressable(
                 enabled = clickable,
                 pressedScale = 0.97f,
-                highlightColor = Color.White,
+                // P1-11：按压高光统一走 pressHighlight token（浅黑/暗白）。
+                highlightColor = roadbookColors.pressHighlight,
                 restHighlightAlpha = 0f,
-                pressedHighlightAlpha = 0.14f
+                pressedHighlightAlpha = 1f
             )
     ) {
         Row(
