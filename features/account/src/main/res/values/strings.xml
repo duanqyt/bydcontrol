@@ -19,6 +19,18 @@
     <string name="account_dialog_cancel">取消</string>
 
     <string name="account_qr_description">车钥匙授权二维码</string>
+    <string name="account_di_entry_title">实验通道 · Di 官方账号</string>
+    <string name="account_di_entry_pill">实验</string>
+    <string name="account_di_entry_note">官方账号云通道（协议已实现）。登录接入尚未完成，当前仅可查看通道配置状态。</string>
+    <string name="account_di_entry_action">查看通道状态</string>
+    <string name="account_di_status_title">Di 通道状态（只读）</string>
+    <string name="account_di_status_intro">此页仅展示本地配置，不发任何网络请求；登录接入将在后续版本开放。</string>
+    <string name="account_di_status_config">账号配置</string>
+    <string name="account_di_status_configured">已配置（可在本机读取到账号）</string>
+    <string name="account_di_status_missing">未配置（需登录 UI，尚未接入）</string>
+    <string name="account_di_status_login">登录接入</string>
+    <string name="account_di_status_login_value">未接入</string>
+    <string name="account_di_status_note">通道实现：DiCloudChannel（协议层完整），路由：CloudRoute 优先官方账号通道。</string>
     <string name="account_close">关闭</string>
 
     <string name="account_log_section">操作日志</string>

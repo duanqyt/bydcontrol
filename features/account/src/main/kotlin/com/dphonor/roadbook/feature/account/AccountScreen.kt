@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dphonor.roadbook.designsystem.components.actions.FilterChipRow
 import com.dphonor.roadbook.designsystem.components.actions.PrimaryButton
+import com.dphonor.roadbook.designsystem.components.actions.QuietButton
 import com.dphonor.roadbook.designsystem.components.actions.SectionHeader
 import com.dphonor.roadbook.designsystem.components.actions.StatusPill
 import com.dphonor.roadbook.designsystem.components.actions.StatusTone
@@ -68,6 +69,7 @@ import com.dphonor.roadbook.core.log.LogActor
 import com.dphonor.roadbook.core.log.LogChannel
 import com.dphonor.roadbook.core.log.LogOutcome
 import com.dphonor.roadbook.core.log.LogPhase
+import com.dphonor.roadbook.protocol.real.DiCloudChannel
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -89,6 +91,7 @@ fun AccountScreen(
     var keyAuthorized by rememberSaveable { mutableStateOf(false) }
     var showScanSheet by rememberSaveable { mutableStateOf(false) }
     var showRemoveDialog by rememberSaveable { mutableStateOf(false) }
+    var showDiStatus by rememberSaveable { mutableStateOf(false) }
 
     val keyUi by keyProvisioner.ui.collectAsStateWithLifecycle()
     val logUi by commandLog.entries.collectAsStateWithLifecycle()
@@ -101,6 +104,13 @@ fun AccountScreen(
         keyUi?.let { keyAuthorized = it.hasKey }
     }
 
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val diConfigured = remember(appContext) {
+        val prefs = appContext.getSharedPreferences("guard", android.content.Context.MODE_PRIVATE)
+        prefs.getString(DiCloudChannel.KEY_IDENTIFIER, "").orEmpty().isNotBlank() &&
+            prefs.getString(DiCloudChannel.KEY_PASSWORD, "").orEmpty().isNotBlank()
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         AccountContent(
             keyAuthorized = keyAuthorized,
@@ -108,7 +118,8 @@ fun AccountScreen(
             boundMac = keyUi?.boundMac.orEmpty(),
             logs = logUi,
             onScanKey = { showScanSheet = true },
-            onRemoveKey = { showRemoveDialog = true }
+            onRemoveKey = { showRemoveDialog = true },
+            onOpenDiStatus = { showDiStatus = true }
         )
 
         if (showScanSheet) {
@@ -118,6 +129,13 @@ fun AccountScreen(
                     keyProvisioner.reset()
                     showScanSheet = false
                 }
+            )
+        }
+
+        if (showDiStatus) {
+            DiChannelStatusSheet(
+                configured = diConfigured,
+                onClose = { showDiStatus = false }
             )
         }
 
@@ -141,7 +159,8 @@ private fun AccountContent(
     boundMac: String,
     logs: List<CommandLogEntry>,
     onScanKey: () -> Unit,
-    onRemoveKey: () -> Unit
+    onRemoveKey: () -> Unit,
+    onOpenDiStatus: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
 
@@ -173,6 +192,7 @@ private fun AccountContent(
                     onScanKey = onScanKey,
                     onRemoveKey = onRemoveKey
                 )
+                DiChannelEntryCard(onOpen = onOpenDiStatus)
                 OperationLogCard(logs = logs)
             }
         }
@@ -893,6 +913,87 @@ private fun ScanStep(number: Int, text: String) {
     }
 }
 
+/**
+ * Di 官方账号通道实验入口（GAP P1-10）。
+ *
+ * DiCloudChannel 协议实现完整但无登录 UI——今晚不接真实登录，仅提供只读状态页入口：
+ * 点击展示通道是否已配置（prefs di_identifier/di_password 是否可读），不触发网络请求。
+ */
+@Composable
+private fun DiChannelEntryCard(onOpen: () -> Unit) {
+    val roadbookColors = RoadbookTheme.colors
+
+    AccountCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconCircle(iconRes = com.dphonor.roadbook.designsystem.R.drawable.ic_lock)
+            Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.md))
+            Text(
+                text = stringResource(R.string.account_di_entry_title),
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+                color = roadbookColors.text,
+                modifier = Modifier.weight(1f)
+            )
+            StatusPill(
+                text = stringResource(R.string.account_di_entry_pill),
+                tone = StatusTone.Neutral
+            )
+        }
+        Text(
+            text = stringResource(R.string.account_di_entry_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = roadbookColors.textMuted
+        )
+        QuietButton(label = stringResource(R.string.account_di_entry_action), onClick = onOpen)
+    }
+}
+
+/** Di 通道只读状态页：仅展示本地配置可用性，不发任何网络请求（P1-10 实验占位）。 */
+@Composable
+private fun DiChannelStatusSheet(
+    configured: Boolean,
+    onClose: () -> Unit,
+) {
+    val roadbookColors = RoadbookTheme.colors
+
+    BottomSheet(
+        title = stringResource(R.string.account_di_status_title),
+        onClose = onClose,
+        closeLabel = stringResource(R.string.account_close)
+    ) {
+        Text(
+            text = stringResource(R.string.account_di_status_intro),
+            style = MaterialTheme.typography.bodyMedium,
+            color = roadbookColors.textSecondary
+        )
+        Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.md))
+        KeyValueRow(
+            label = stringResource(R.string.account_di_status_config),
+            value = if (configured) {
+                stringResource(R.string.account_di_status_configured)
+            } else {
+                stringResource(R.string.account_di_status_missing)
+            }
+        )
+        KeyValueRow(
+            label = stringResource(R.string.account_di_status_login),
+            value = stringResource(R.string.account_di_status_login_value)
+        )
+        Text(
+            text = stringResource(R.string.account_di_status_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = roadbookColors.textMuted
+        )
+        Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.lg))
+        PrimaryButton(
+            label = stringResource(R.string.account_close),
+            onClick = onClose
+        )
+    }
+}
+
 @Composable
 private fun RemoveKeyDialog(
     onConfirm: () -> Unit,
@@ -936,7 +1037,8 @@ private fun AccountScreenLightPreview() {
             boundMac = "",
             logs = emptyList(),
             onScanKey = {},
-            onRemoveKey = {}
+            onRemoveKey = {},
+            onOpenDiStatus = {}
         )
     }
 }
@@ -951,7 +1053,8 @@ private fun AccountScreenDarkPreview() {
             boundMac = "",
             logs = emptyList(),
             onScanKey = {},
-            onRemoveKey = {}
+            onRemoveKey = {},
+            onOpenDiStatus = {}
         )
     }
 }
