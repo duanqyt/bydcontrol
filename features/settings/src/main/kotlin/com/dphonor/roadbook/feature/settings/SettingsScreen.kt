@@ -95,7 +95,7 @@ private fun buildDiagnostics(
  *   bg_service_enabled（AutomationSettings.BG_SERVICE_KEY），BootReceiver 读同一键。
  * - 跟随系统主题 / 操作确认：接线到 prefs("ui") 的 follow_system_theme / confirm_actions，
  *   MainActivity 与 HomeScreen 消费同一键。
- * - 常驻扫描 / 快速连接：未接入，移入「高级（未接入）」灰显。
+ * - 常驻扫描：只读真实状态行（随后台常驻启停、息屏自动稀疏）；快速连接未接入，灰显。
  * - 音效：无实现，已删除。
  */
 @Composable
@@ -249,14 +249,15 @@ fun SettingsScreen(
     val diagCopiedTemplate = androidx.compose.ui.platform.LocalContext.current
         .getString(R.string.settings_diag_copied)
 
-    // 高级（未接入）：灰显开关，明确标注，不留在主路径（验收标准 1）。
+    // 高级：常驻扫描是真实状态行（随后台常驻启停，息屏自动稀疏采样），快速连接才是未接入。
+    // 不再给「常驻扫描」灰显假开关——GAP 报告 P1-8：功能实际已在跑，灰显会误导用户以为没开。
     val advancedEntries = listOf(
-        SettingsEntry.Toggle(
+        SettingsEntry.ReadOnly(
             title = stringResource(R.string.settings_advanced_scan),
-            subtitle = stringResource(R.string.settings_advanced_not_wired),
-            checked = false,
-            enabled = false,
-            onCheckedChange = {}
+            value = stringResource(
+                if (background) R.string.settings_advanced_scan_value_on
+                else R.string.settings_advanced_scan_value_off
+            )
         ),
         SettingsEntry.Toggle(
             title = stringResource(R.string.settings_advanced_fast_connect),

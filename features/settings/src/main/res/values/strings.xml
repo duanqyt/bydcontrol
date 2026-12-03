@@ -37,8 +37,11 @@
     <!-- 诊断提示（P1-29 资源化） -->
     <string name="settings_diag_copied">诊断已复制到剪贴板（%1$d 字）</string>
 
-    <string name="settings_section_advanced">高级（未接入）</string>
+    <string name="settings_section_advanced">高级</string>
+    <!-- 常驻扫描：真实状态只读行。功能随「后台常驻」启停（前台 ACTIVE / 息屏 SPARSE），不是假开关。 -->
     <string name="settings_advanced_scan">常驻扫描</string>
+    <string name="settings_advanced_scan_value_on">运行中（息屏自动省电）</string>
+    <string name="settings_advanced_scan_value_off">随「后台常驻」启停</string>
     <string name="settings_advanced_fast_connect">快速连接</string>
     <string name="settings_advanced_not_wired">未接入</string>
     <string name="settings_diagnostics_export">导出诊断包</string>
