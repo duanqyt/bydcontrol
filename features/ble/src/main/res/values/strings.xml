@@ -80,13 +80,13 @@
     <string name="ble_action_reconnect">重新连接</string>
     <string name="ble_action_stop_scan">停止采集</string>
     <string name="ble_mac_action">绑定车机</string>
-    <string name="ble_judgment_none">—</string>
+    <string name="ble_judgment_none">--</string>
 
     <!-- 三格状态条 -->
     <string name="ble_metric_signal">信号</string>
     <string name="ble_metric_presence">在场</string>
     <string name="ble_metric_action">本轮决策</string>
-    <string name="ble_value_none">—</string>
+    <string name="ble_value_none">--</string>
     <string name="ble_zone_in_car">车内</string>
     <string name="ble_zone_near">车边</string>
     <string name="ble_zone_leaving">正在离开</string>
