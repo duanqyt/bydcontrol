@@ -1,4 +1,4 @@
-package com.dphonor.roadbook.designsystem.components.feedback
+﻿package com.dphonor.roadbook.designsystem.components.feedback
 
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -27,7 +27,9 @@ import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
  * works on light and dark surfaces without a hard-coded grey.
  *
  * Callers choose the width, height and optional shape (the default is the 8dp
- * Roadbook small radius). The box is decorative and has no accessibility node.
+ * Roadbook small radius). Passing `width <= 0.dp` lets the caller's modifier
+ * decide the width (e.g. `Modifier.fillMaxWidth()`). The box is decorative and
+ * has no accessibility node.
  */
 @Composable
 fun Skeleton(
@@ -37,7 +39,8 @@ fun Skeleton(
     shape: Shape = RoundedCornerShape(RoadbookTheme.Radius.sm)
 ) {
     val colors = RoadbookTheme.colors
-    val safeWidth = if (width < 0.dp) 0.dp else width
+    // width <= 0 表示由调用方 modifier 决定宽度（如 fillMaxWidth），不强制 size。
+    val safeWidth = if (width <= 0.dp) Dp.Unspecified else width
     val safeHeight = if (height < 0.dp) 0.dp else height
     val transition = rememberInfiniteTransition(label = "skeleton")
     val progress by transition.animateFloat(
@@ -55,7 +58,13 @@ fun Skeleton(
 
     Box(
         modifier = modifier
-            .size(width = safeWidth, height = safeHeight)
+            .then(
+                if (safeWidth == Dp.Unspecified) {
+                    Modifier
+                } else {
+                    Modifier.size(width = safeWidth, height = safeHeight)
+                }
+            )
             .clip(shape)
             .drawWithCache {
                 val bandWidth = size.width * 0.55f

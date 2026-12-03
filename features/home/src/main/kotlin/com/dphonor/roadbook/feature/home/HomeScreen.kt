@@ -1455,7 +1455,6 @@ private fun PrimaryVehicleAction(snapshot: VehicleSnapshot, onClick: () -> Unit)
         subtitle = stringResource(subtitleRes),
         actionLabel = stringResource(actionRes),
         enabled = locked != null,
-        glass = false,
         onClick = onClick
     )
 }
