@@ -215,6 +215,15 @@ class GuardEngine(
     @Volatile
     private var lastDecision: Decision = Decision.NONE
 
+    /**
+     * 锁车族动作已发出但未确认（P0-3 引入：lockConfirmed latch）。
+     * true=引擎本 tick 刚输出锁车族决策；执行层确认成功时调 [reportLockOk]，
+     * 失败/超时也必须显式调用 [reportLockOk]（当前实现按“已尝试”处理），
+     * 解锁/走近链调 [reportUnlock] 清零。
+     */
+    @Volatile
+    private var lockConfirmed = false
+
     init {
         val st = store ?: InMemoryKeyValueStore()
         PresenceState.bind(st)
@@ -434,14 +443,30 @@ class GuardEngine(
             Decision.PAUSED
         } else {
             // 滞回保持：靠近/离开分别累计保持时长，防抖（照 qinl rawHold 语义）。
+            // 广播稀疏期（judged==MIN_VALUE）按官方 advFallback 语义「保持旧判定」，
+            // 计时器不清零：否则每 3s 一个样本间隔就会把 nearHold/leaveHold 清零，
+            // 滞回永远攒不满（靠近罚站/离车不锁的共同根因，审计 P0-2）。
+            // 只有出现反方向的真实判定（有样本且不满足条件）才清零。
             val nearNow = judged != Int.MIN_VALUE &&
                 judged >= PresenceState.enterDb - pocketOffset
             // 官方 farConfirm：判定值持续低于离开阈值 5s 才锁车（不再绑在 zone 上，
             // LEAVING latch 过期后 zone 变 UNKNOWN 会重置计时）。
             val leaveNow = judged != Int.MIN_VALUE &&
                 judged <= PresenceState.exitDb
-            nearSince = if (nearNow) if (nearSince == 0L) now else nearSince else 0L
-            leaveSince = if (leaveNow) if (leaveSince == 0L) now else leaveSince else 0L
+            nearSince = when {
+                // 无样本：短断采（≤30s，与净化链 SAMPLE_GAP_RESET_MS 同源）保留计时器，
+                // 超长断采（净化链已重建）或从未有过样本 → 重新累计。
+                judged == Int.MIN_VALUE ->
+                    if (lastSampleAt == 0L || now - lastSampleAt > SAMPLE_GAP_RESET_MS) 0L else nearSince
+                nearNow -> if (nearSince == 0L) now else nearSince
+                else -> 0L
+            }
+            leaveSince = when {
+                judged == Int.MIN_VALUE ->
+                    if (lastSampleAt == 0L || now - lastSampleAt > SAMPLE_GAP_RESET_MS) 0L else leaveSince
+                leaveNow -> if (leaveSince == 0L) now else leaveSince
+                else -> 0L
+            }
             val nearHoldOk = nearNow && now - nearSince >= NEAR_HOLD_MS
             val leaveHoldOk = leaveNow && now - leaveSince >= LEAVE_HOLD_MS
 
@@ -505,7 +530,6 @@ class GuardEngine(
                     lastLockAt = now
                     Decision.LOCK_RECHECK
                 }
-
                 // 3min 布防补锁：被门/尾箱/引擎盖拦下后，场景恢复且仍在离场时补发一次。
                 // 仍完整经过 MotionGate + SceneGuard（lockChainDecision 内部），不绕过拦截链。
                 rearmActive && leaveHoldOk && sw.autoLock -> {
@@ -580,6 +604,12 @@ class GuardEngine(
             Decision.LOCK_CLOSE_WINDOWS,
             Decision.LOCK_FLAMEOUT -> lastAutoLockAt = now
             else -> Unit
+        }
+        // 锁车确认回写：锁车族动作成功后由执行层调用，锁定复核计时起点并清零额度。
+        // （P0-3 修复：此前只有单测调用本方法，真实执行链从未接线，导致 LOCK_RECHECK
+        //  分支每 5s 重复刷新 lastLockAt，与注释“3 次复核”矛盾。）
+        if (decision.isLockFamily()) {
+            lockConfirmed = true
         }
         if (judged != Int.MIN_VALUE) sampleCount++
         lastTickZone = presence.zone.name
@@ -783,6 +813,7 @@ class GuardEngine(
         lastPocket = false
         lastDoorOpen = null
         lastLockAt = 0L
+        lockConfirmed = false
         lastAutoUnlockAt = 0L
         lastAutoLockAt = 0L
         lockRearmUntil = 0L
@@ -810,6 +841,7 @@ class GuardEngine(
         lastLockAt = now
         lastAutoLockAt = now
         lockRecheckCount = 0
+        lockConfirmed = false
         clearLockRearm()
     }
 
@@ -823,6 +855,7 @@ class GuardEngine(
     private fun cancelLockReview() {
         lastLockAt = 0L
         lockRecheckCount = 0
+        lockConfirmed = false
     }
 
     /** 清空布防补锁状态（成功补锁/解锁/锁车确认后调用），并允许下一轮重新布防。 */

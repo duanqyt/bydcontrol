@@ -310,6 +310,15 @@ class BydControlService : Service() {
         // 走近解锁一旦发生，立刻取消本轮锁车复核，避免“解锁后又被复核锁回”。
         if (chain == GuardActionGate.Chain.APPROACH_UNLOCK) {
             guardEngine.reportUnlock()
+        } else if (chain == GuardActionGate.Chain.LEAVE_LOCK ||
+            chain == GuardActionGate.Chain.LOCK_RECHECK ||
+            chain == GuardActionGate.Chain.CLOUD_FALLBACK_LOCK ||
+            chain == GuardActionGate.Chain.LOCK_CLOSE_WINDOWS ||
+            chain == GuardActionGate.Chain.LOCK_FLAMEOUT
+        ) {
+            // P0-3 修复接线：锁车族链派发后必须调用 reportLockOk，锁定复核计时起点，
+            // 使 LOCK_RECHECK 分支的 lastLockAt 刷新逻辑真正生效（原代码只在单测里调用）。
+            guardEngine.reportLockOk(now)
         }
         val env = readEnv(snapshot, now)
         actionExecutor.execute(
