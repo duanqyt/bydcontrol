@@ -524,10 +524,14 @@ class GuardEngine(
 
                 // 锁车复核：只在「已确认离场」时补发，且单轮最多 MAX_LOCK_RECHECKS 次。
                 // 不在车内/不确定时补锁，也不在用户走近解锁途中补锁（nearHoldOk 期间取消）。
+                // 无车况（snapshot==null）时不再补发：`?.locked?.value != true` 恒真会让
+                // 复核链在车况不可达时空转发帧（被执行链 STATE_UNKNOWN 拦截仍占额度，
+                // 3 次耗尽后本周期锁车彻底结束）。无车况视为「无法确认」，等执行链/云链
+                // 回馈或车况恢复（审计 P1-12）。
                 !lockSuppressed && lastLockAt > 0L && sw.autoLock && away && !nearHoldOk &&
                     lockRecheckCount < MAX_LOCK_RECHECKS &&
                     now - lastLockAt >= LOCK_RECHECK_MS &&
-                    snapshot?.locked?.value != true -> {
+                    snapshot != null && snapshot.locked.value != true -> {
                     lockRecheckCount++
                     // 以本次复核为新的计时起点：3 次复核按 5s 间隔补发，而不是同 tick 连发。
                     lastLockAt = now
