@@ -1,7 +1,6 @@
 ﻿package com.dphonor.roadbook.feature.account
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -43,14 +42,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -78,8 +73,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private const val QrModuleCount = 25
-private const val QrQuietModules = 2
 private const val QrExpireMillis = 110_000L
 
 /**
@@ -90,19 +83,19 @@ private const val QrExpireMillis = 110_000L
  */
 @Composable
 fun AccountScreen(
-    keyProvisioner: KeyProvisioningController? = null,
+    keyProvisioner: KeyProvisioningController,
     commandLog: CommandLogStore = CommandLogProvider.store,
 ) {
     var keyAuthorized by rememberSaveable { mutableStateOf(false) }
     var showScanSheet by rememberSaveable { mutableStateOf(false) }
     var showRemoveDialog by rememberSaveable { mutableStateOf(false) }
 
-    val keyUi = keyProvisioner?.ui?.collectAsStateWithLifecycle()?.value
+    val keyUi by keyProvisioner.ui.collectAsStateWithLifecycle()
     val logUi by commandLog.entries.collectAsStateWithLifecycle()
 
     LaunchedEffect(keyProvisioner) {
-        keyProvisioner?.refresh()
-        if (keyProvisioner != null) keyAuthorized = keyProvisioner.ui.value.hasKey
+        keyProvisioner.refresh()
+        keyAuthorized = keyProvisioner.ui.value.hasKey
     }
     LaunchedEffect(keyUi?.hasKey) {
         keyUi?.let { keyAuthorized = it.hasKey }
@@ -119,23 +112,19 @@ fun AccountScreen(
         )
 
         if (showScanSheet) {
-            if (keyProvisioner != null) {
-                RealScanSheet(
-                    controller = keyProvisioner,
-                    onClose = {
-                        keyProvisioner.reset()
-                        showScanSheet = false
-                    }
-                )
-            } else {
-                AccountScanSheet(onClose = { showScanSheet = false })
-            }
+            RealScanSheet(
+                controller = keyProvisioner,
+                onClose = {
+                    keyProvisioner.reset()
+                    showScanSheet = false
+                }
+            )
         }
 
         if (showRemoveDialog) {
             RemoveKeyDialog(
                 onConfirm = {
-                    keyProvisioner?.revoke()
+                    keyProvisioner.revoke()
                     keyAuthorized = false
                     showRemoveDialog = false
                 },
@@ -809,7 +798,7 @@ private fun RealScanSheet(
                 if (qr != null) {
                     Image(
                         bitmap = qr,
-                        contentDescription = "车钥匙授权二维码",
+                        contentDescription = stringResource(R.string.account_qr_description),
                         modifier = Modifier
                             .align(Alignment.CenterHorizontally)
                             .size(220.dp),
@@ -875,68 +864,6 @@ private fun RealScanSheet(
 }
 
 @Composable
-private fun AccountScanSheet(onClose: () -> Unit) {
-    val roadbookColors = RoadbookTheme.colors
-
-    BottomSheet(
-        title = stringResource(R.string.account_scan_sheet_title),
-        onClose = onClose,
-        closeLabel = stringResource(R.string.account_close)
-    ) {
-        Text(
-            text = stringResource(R.string.account_scan_intro),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.lg))
-        DemoQrSquare(
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .size(200.dp)
-        )
-        Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.sm))
-        Text(
-            text = stringResource(R.string.account_qr_caption),
-            modifier = Modifier.align(Alignment.CenterHorizontally),
-            style = MaterialTheme.typography.bodySmall,
-            color = roadbookColors.textMuted
-        )
-        Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.xl))
-        SectionHeader(title = stringResource(R.string.account_scan_steps_title))
-        Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.sm))
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.medium,
-            color = roadbookColors.surfaceAlt,
-            contentColor = MaterialTheme.colorScheme.onSurface
-        ) {
-            Column(
-                modifier = Modifier.padding(RoadbookTheme.Spacing.lg),
-                verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)
-            ) {
-                ScanStep(
-                    number = 1,
-                    text = stringResource(R.string.account_scan_step_1)
-                )
-                ScanStep(
-                    number = 2,
-                    text = stringResource(R.string.account_scan_step_2)
-                )
-                ScanStep(
-                    number = 3,
-                    text = stringResource(R.string.account_scan_step_3)
-                )
-            }
-        }
-        Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.xl))
-        PrimaryButton(
-            label = stringResource(R.string.account_close),
-            onClick = onClose
-        )
-    }
-}
-
-@Composable
 private fun ScanStep(number: Int, text: String) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -964,155 +891,6 @@ private fun ScanStep(number: Int, text: String) {
             color = MaterialTheme.colorScheme.onSurface
         )
     }
-}
-
-@Composable
-private fun DemoQrSquare(modifier: Modifier = Modifier) {
-    val foreground = MaterialTheme.colorScheme.onSurface
-    val background = MaterialTheme.colorScheme.surface
-    val borderColor = RoadbookTheme.colors.line
-    val description = stringResource(R.string.account_qr_description)
-
-    Surface(
-        modifier = modifier.semantics { contentDescription = description },
-        shape = MaterialTheme.shapes.medium,
-        color = background,
-        border = BorderStroke(1.dp, borderColor)
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val modulesWithQuietZone = QrModuleCount + QrQuietModules * 2
-            val cell = size.minDimension / modulesWithQuietZone
-            val qrExtent = cell * QrModuleCount
-            val qrOrigin = Offset(
-                x = (size.width - qrExtent) / 2f,
-                y = (size.height - qrExtent) / 2f
-            )
-
-            drawRect(color = background)
-
-            for (row in 0 until QrModuleCount) {
-                for (column in 0 until QrModuleCount) {
-                    if (
-                        !isFinderOrAlignmentArea(row, column) &&
-                        isDemoQrModule(row, column)
-                    ) {
-                        drawRect(
-                            color = foreground,
-                            topLeft = Offset(
-                                x = qrOrigin.x + column * cell,
-                                y = qrOrigin.y + row * cell
-                            ),
-                            size = Size(cell, cell)
-                        )
-                    }
-                }
-            }
-
-            drawQrFinder(
-                origin = qrOrigin,
-                cell = cell,
-                column = 0,
-                row = 0,
-                foreground = foreground,
-                background = background
-            )
-            drawQrFinder(
-                origin = qrOrigin,
-                cell = cell,
-                column = QrModuleCount - 7,
-                row = 0,
-                foreground = foreground,
-                background = background
-            )
-            drawQrFinder(
-                origin = qrOrigin,
-                cell = cell,
-                column = 0,
-                row = QrModuleCount - 7,
-                foreground = foreground,
-                background = background
-            )
-            drawQrAlignment(
-                origin = qrOrigin,
-                cell = cell,
-                column = QrModuleCount - 7,
-                row = QrModuleCount - 7,
-                foreground = foreground,
-                background = background
-            )
-        }
-    }
-}
-
-private fun isFinderOrAlignmentArea(row: Int, column: Int): Boolean {
-    val topLeftFinder = row < 8 && column < 8
-    val topRightFinder = row < 8 && column >= QrModuleCount - 8
-    val bottomLeftFinder = row >= QrModuleCount - 8 && column < 8
-    val bottomRightAlignment = row in 16..22 && column in 16..22
-    return topLeftFinder || topRightFinder || bottomLeftFinder || bottomRightAlignment
-}
-
-private fun isDemoQrModule(row: Int, column: Int): Boolean {
-    val mixed = row * 37 + column * 19 + row * column * 7 + (row xor column) * 11 + 17
-    return mixed % 13 < 6
-}
-
-private fun DrawScope.drawQrFinder(
-    origin: Offset,
-    cell: Float,
-    column: Int,
-    row: Int,
-    foreground: Color,
-    background: Color
-) {
-    val topLeft = Offset(
-        x = origin.x + column * cell,
-        y = origin.y + row * cell
-    )
-    drawRect(
-        color = foreground,
-        topLeft = topLeft,
-        size = Size(cell * 7f, cell * 7f)
-    )
-    drawRect(
-        color = background,
-        topLeft = Offset(x = topLeft.x + cell, y = topLeft.y + cell),
-        size = Size(cell * 5f, cell * 5f)
-    )
-    drawRect(
-        color = foreground,
-        topLeft = Offset(x = topLeft.x + cell * 2f, y = topLeft.y + cell * 2f),
-        size = Size(cell * 3f, cell * 3f)
-    )
-}
-
-private fun DrawScope.drawQrAlignment(
-    origin: Offset,
-    cell: Float,
-    column: Int,
-    row: Int,
-    foreground: Color,
-    background: Color
-) {
-    val topLeft = Offset(
-        x = origin.x + column * cell,
-        y = origin.y + row * cell
-    )
-    drawRect(
-        color = foreground,
-        topLeft = topLeft,
-        size = Size(cell * 5f, cell * 5f)
-    )
-    drawRect(
-        color = background,
-        topLeft = Offset(x = topLeft.x + cell, y = topLeft.y + cell),
-        size = Size(cell * 3f, cell * 3f)
-    )
-    drawRect(
-        color = foreground,
-        topLeft = Offset(x = topLeft.x + cell * 2f, y = topLeft.y + cell * 2f),
-        size = Size(cell, cell)
-    )
 }
 
 @Composable
@@ -1149,8 +927,17 @@ private fun RemoveKeyDialog(
 @Preview(name = "Account · Light", showBackground = true, widthDp = 390, heightDp = 1400)
 @Composable
 private fun AccountScreenLightPreview() {
+    // Preview 无真机环境：KeyProvisioningController 需要 Context，Preview 下不构造，
+    // 只预览 AccountContent 的静态骨架。
     RoadbookTheme(darkTheme = false) {
-        AccountScreen()
+        AccountContent(
+            keyAuthorized = false,
+            keyMasked = "",
+            boundMac = "",
+            logs = emptyList(),
+            onScanKey = {},
+            onRemoveKey = {}
+        )
     }
 }
 
@@ -1158,6 +945,13 @@ private fun AccountScreenLightPreview() {
 @Composable
 private fun AccountScreenDarkPreview() {
     RoadbookTheme(darkTheme = true) {
-        AccountScreen()
+        AccountContent(
+            keyAuthorized = false,
+            keyMasked = "",
+            boundMac = "",
+            logs = emptyList(),
+            onScanKey = {},
+            onRemoveKey = {}
+        )
     }
 }

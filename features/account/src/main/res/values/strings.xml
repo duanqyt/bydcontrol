@@ -18,14 +18,7 @@
     <string name="account_remove_confirm">确认移除</string>
     <string name="account_dialog_cancel">取消</string>
 
-    <string name="account_scan_sheet_title">扫码授权钥匙</string>
-    <string name="account_scan_intro">本面板用于扫码授权车钥匙，数据保存在本机。</string>
     <string name="account_qr_description">车钥匙授权二维码</string>
-    <string name="account_qr_caption">车钥匙授权二维码</string>
-    <string name="account_scan_steps_title">授权步骤</string>
-    <string name="account_scan_step_1">打开官方 App，进入「数字钥匙」。</string>
-    <string name="account_scan_step_2">扫描二维码，核对车辆 VIN。</string>
-    <string name="account_scan_step_3">确认后钥匙自动写入本机。</string>
     <string name="account_close">关闭</string>
 
     <string name="account_log_section">操作日志</string>
