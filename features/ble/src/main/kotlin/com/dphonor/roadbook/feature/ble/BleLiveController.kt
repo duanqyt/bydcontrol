@@ -137,6 +137,9 @@ class BleLiveController(
     /** 锁动作 Confirmed 后的期望锁态，供 10s 内到达的 0x32 帧学习锁字节。 */
     private var lockExpectation: LockExpectation? = null
 
+    /** 关窗 Confirmed 后的期望窗态，供 10s 内到达的 0x32 帧学习「全关」车窗字节。 */
+    private var windowExpectation: WindowExpectation? = null
+
     /** 状态订阅协调器（P0-3）：认证后订阅 0x28/0x32/0x36，接收推送状态帧。 */
     private val statusSubscriber = StatusSubscriber(
         coordinator,
@@ -300,11 +303,57 @@ class BleLiveController(
             false -> "已解锁"
             null -> "未标定"
         } + (rawLock?.let { "(${hexByte(it)})" } ?: "")
+        // 车窗字节：只写「标定过的全关值 → 全关」；未标定/值不匹配不猜开窗侧，
+        // windowsOpen 缓存保持原值，交由云端车况/0x3D 覆盖（qinl：车窗不反推开侧）。
+        // 学习窗：关窗 Confirmed 后 10s 内的首个 0x32 到达时，若该窗尚未标定则记录全关值。
+        val winExpected = windowExpectation
+        if (winExpected != null) {
+            val age = now - winExpected.atMs
+            if (age > LOCK_LEARN_WINDOW_MS) {
+                windowExpectation = null
+                log("0x32 车窗学习超时（>${LOCK_LEARN_WINDOW_MS / 1000}s），本次不学习")
+            } else if (winExpected.closed && frame.windowRaw != null &&
+                frame.windowRaw != RAW_WINDOW_UNKNOWN &&
+                guardPrefs.getString(KEY_WINDOW_CLOSED, null).isNullOrBlank()
+            ) {
+                guardPrefs.edit()
+                    .putString(KEY_WINDOW_CLOSED, frame.windowRaw.toString())
+                    .apply()
+                windowExpectation = null
+                log("0x32 车窗全关字节学习：${hexByte(frame.windowRaw)} → 全关")
+            }
+        }
+        val windowClosedAll = mapWindowsAllClosed(frame.windowRaw)
+        if (windowClosedAll != null) {
+            val fields = StatusFields(windowOpenMap = windowAllClosedSlots(windowClosedAll))
+            VehicleStateCache.applyVehicleStatus(fields)
+        }
         log(
-            "0x32 解析：锁=$lockText 车窗=${hexByte(frame.windowRaw)} " +
-                "电源=${frame.powerRaw ?: "-"} 挡位=${frame.gearRaw ?: "-"}"
+            "0x32 解析：锁=$lockText 车窗=${hexByte(frame.windowRaw)}" +
+                (windowClosedAll?.let { if (it) "（全关）" else "（未全关，不反推开侧）" } ?: "（未标定全关值）") +
+                " 电源=${frame.powerRaw ?: "-"} 挡位=${frame.gearRaw ?: "-"}"
         )
     }
+
+    /**
+     * 0x32 车窗字节 → 「是否全关」三态。
+     * 已标定全关值：raw==closedValue → true；其他值 → false；
+     * 未标定/255（无效哨兵）→ null（不写缓存）。
+     */
+    private fun mapWindowsAllClosed(raw: Int?): Boolean? {
+        if (raw == null || raw == RAW_WINDOW_UNKNOWN) return null
+        val closed = guardPrefs.getString(KEY_WINDOW_CLOSED, null)
+            ?.trim()?.toIntOrNull()?.takeIf { it in 0..MAX_LEARNABLE_WINDOW } ?: return null
+        return raw == closed
+    }
+
+    /** 全关判定写缓存：五窗槽位统一标 open=false（qinl 口径：字节是聚合值，无法拆单窗）。 */
+    private fun windowAllClosedSlots(closedAll: Boolean): Map<VehicleStateCache.VehicleStatusFields.WindowSlot, Boolean?> =
+        if (closedAll) {
+            VehicleStateCache.VehicleStatusFields.WindowSlot.entries.associateWith { false }
+        } else {
+            emptyMap()
+        }
 
     /** 0x36：startState 1=OFF / 2=ON，gearState 1..4=P/R/N/D；字段为 null 不写入。 */
     private fun handleConditionFrame(raw: ByteArray) {
@@ -335,6 +384,16 @@ class BleLiveController(
     private fun expectLock(locked: Boolean) {
         lockExpectation = LockExpectation(locked, System.currentTimeMillis())
         log("锁字节学习窗口开启：期望=${lockName(locked)}，${LOCK_LEARN_WINDOW_MS / 1000}s 内等待 0x32")
+    }
+
+    /**
+     * 关窗 Confirmed 后开启 10s 车窗学习窗口；0x32 到达时学习「全关」字节值。
+     * qinl 语义（changelog_raw:11-12）：车窗只标定「全关」单点——非全关值不反推开窗侧，
+     * 缓存保持不变，交由云端车况复核；关窗动作成功而字节仍等于旧全关值（窗已在关）不重复学习。
+     */
+    private fun expectWindows(closed: Boolean) {
+        windowExpectation = WindowExpectation(closed, System.currentTimeMillis())
+        log("车窗学习窗口开启：期望=${if (closed) "全关" else "有开窗"}，${LOCK_LEARN_WINDOW_MS / 1000}s 内等待 0x32")
     }
 
     private fun lockName(locked: Boolean): String = if (locked) "锁定" else "解锁"
@@ -576,6 +635,8 @@ class BleLiveController(
                     }
                     else -> Unit
                 }
+                // 关窗 Confirmed：开 10s 车窗学习窗（qinl 语义——学习 0x32 车窗字节的「全关」值）。
+                if (action == ActionId.WINDOWS_CLOSE) expectWindows(closed = true)
             }
             // 指令回执时刻记为控制事件，供蓝牙页时序图叠加标记线。
             val kind = when (action) {
@@ -706,6 +767,9 @@ class BleLiveController(
     /** 锁动作 Confirmed 后的期望锁态 + 确认时刻。 */
     private data class LockExpectation(val locked: Boolean, val atMs: Long)
 
+    /** 关窗 Confirmed 后的期望窗态 + 确认时刻（学习窗内首个 0x32 车窗字节做全关标定）。 */
+    private data class WindowExpectation(val closed: Boolean, val atMs: Long)
+
     /**
      * 0x32/0x36 的缓存写入适配器：只暴露本帧实际解析出的字段，
      * 其余保持 null，[VehicleStateCache.applyVehicleStatus] 不会覆盖既有值。
@@ -714,10 +778,10 @@ class BleLiveController(
         override val locked: Boolean? = null,
         override val powerStateName: String? = null,
         override val gearName: String? = null,
+        override val windowOpenMap: Map<VehicleStateCache.VehicleStatusFields.WindowSlot, Boolean?> =
+            emptyMap(),
     ) : VehicleStateCache.VehicleStatusFields {
         override val doorOpenMap: Map<VehicleStateCache.VehicleStatusFields.DoorSlot, Boolean?>
-            get() = emptyMap()
-        override val windowOpenMap: Map<VehicleStateCache.VehicleStatusFields.WindowSlot, Boolean?>
             get() = emptyMap()
         override val tireKpaList: List<Int?>
             get() = emptyList()
@@ -734,6 +798,15 @@ class BleLiveController(
         private const val CONTROL_EVENT_LIMIT = 20
         /** 锁动作确认后，仅在该窗口内到达的 0x32 才用于锁字节学习。 */
         private const val LOCK_LEARN_WINDOW_MS = 10_000L
+
+        /** 0x32 车窗「全关」字节标定的 guard prefs 键（与锁字节标定同份存储）。 */
+        private const val KEY_WINDOW_CLOSED = "window.closedValue"
+
+        /** 车窗字节「无效/未上报」哨兵（与 qinl 0xFF 口径一致），不参与标定。 */
+        private const val RAW_WINDOW_UNKNOWN = 0xFF
+
+        /** 车窗字节可学习上限（0xFE，与 LockByteCalibration 口径一致）。 */
+        private const val MAX_LEARNABLE_WINDOW = 0xFE
         private val TIME = SimpleDateFormat("HH:mm:ss", Locale.CHINA)
     }
 }
