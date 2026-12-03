@@ -38,3 +38,13 @@ dependencies {
     testImplementation(libs.kotlin.test)
     testImplementation(libs.kotlinx.coroutines.test)
 }
+
+// 测试基建修复（2026-12-03）：同 core——中文路径 + GBK 系统编码导致 JUnit worker ClassNotFound。
+tasks.withType<Test>().configureEach {
+    jvmArgs(
+        "-Dfile.encoding=UTF-8",
+        "-Dsun.jnu.encoding=UTF-8",
+        "-Duser.language=en",
+        "-Duser.country=US",
+    )
+}
