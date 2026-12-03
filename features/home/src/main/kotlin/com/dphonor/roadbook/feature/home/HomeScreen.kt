@@ -102,7 +102,9 @@ import com.dphonor.roadbook.feature.ble.BleAutomation
 import com.dphonor.roadbook.feature.ble.BleLiveController
 import com.dphonor.roadbook.feature.ble.BleLiveUi
 import com.dphonor.roadbook.feature.home.refresher.CloudLockReviewer
+import com.dphonor.roadbook.feature.home.refresher.UnlockCloudFallback
 import com.dphonor.roadbook.feature.home.refresher.VehicleStatusRefresher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -120,6 +122,12 @@ internal const val ACTION_START = "start"
 internal const val ACTION_FLAMEOUT = "flameout"
 internal const val ACTION_VENT = "vent"
 private const val NOTICE_CLEAR_MS = 3_000L
+
+/** 自动链解锁云兜底：ActionFeedback 轮询间隔（RESUMED 期间）。 */
+private const val UNLOCK_FALLBACK_POLL_MS = 2_000L
+
+/** 自动链解锁云兜底：单次观察回看窗口（必须 ≥ wrapper 的 10s 失败样本窗）。 */
+private const val FALLBACK_LOOKBACK_MS = 20_000L
 
 internal const val CHANNEL_BLE = "蓝牙"
 internal const val CHANNEL_CLOUD = "云端"
@@ -246,6 +254,28 @@ private fun HomeContent(
         }
     }
 
+    /**
+     * 解锁云端兜底入口（GAP-ANALYSIS §八 P0-1）：
+     * BLE 解锁失败（手动回调或自动走近链观察命中）→ 尝试云端 OPENDOOR。
+     * 幂等/冷却护栏在 [UnlockCloudFallback] 内部。
+     */
+    fun tryUnlockCloudFallback(actionAt: Long) {
+        scope.launch(Dispatchers.IO) {
+            val hit = UnlockCloudFallback.observe(
+                context = appContext,
+                actionAt = actionAt,
+                feedback = actionFeedback,
+            ) { text, err ->
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    ble?.log(text, error = err)
+                }
+            }
+            if (hit) {
+                kotlinx.coroutines.withContext(Dispatchers.Main) { refreshNow() }
+            }
+        }
+    }
+
     val textAcOff = stringResource(R.string.home_notice_ac_off)
     val textVentCloudHint = stringResource(R.string.home_notice_vent_cloud_hint)
     val textVentNotEnabledHint = stringResource(R.string.home_notice_vent_not_enabled_hint)
@@ -335,6 +365,28 @@ private fun HomeContent(
             while (true) {
                 delay(2_000)
                 VehicleStatusRefresher.refresh(appContext, silent = true)
+            }
+        }
+    }
+
+    // 自动走近链的解锁云兜底观察（P0-1）：前台每 2s 扫一遍 ActionFeedback，
+    // 命中「UNLOCK 已终态失败」且窗口内则尝试云端 OPENDOOR（幂等/冷却在 wrapper 内）。
+    // 手动链失败已在上面的 controller.run 回调里直接触发，这里只补自动链。
+    if (actionFeedback != null) {
+        LaunchedEffect(actionFeedback) {
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    delay(UNLOCK_FALLBACK_POLL_MS)
+                    UnlockCloudFallback.observe(
+                        context = appContext,
+                        actionAt = System.currentTimeMillis() - FALLBACK_LOOKBACK_MS,
+                        feedback = actionFeedback,
+                    ) { text, err ->
+                        kotlinx.coroutines.withContext(Dispatchers.Main) {
+                            ble?.log(text, error = err)
+                        }
+                    }
+                }
             }
         }
     }
@@ -502,6 +554,8 @@ private fun HomeContent(
                             is CommandResult.Failed -> {
                                 lockReviewing = false
                                 localNotice = "失败：${result.error.userMessage}"
+                                // 解锁云端兜底（P0-1）：BLE 解锁失败 → 云端 OPENDOOR。
+                                if (unlock) tryUnlockCloudFallback(actionAt)
                             }
                         }
                     }
