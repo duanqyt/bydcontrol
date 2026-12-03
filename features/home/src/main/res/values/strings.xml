@@ -108,7 +108,8 @@
     <string name="home_action_confirm">确认</string>
     <string name="home_action_cancel">取消</string>
     <string name="home_notice_vent_dispatched">已下发</string>
-    <string name="home_notice_vent_ble_hint">当前为蓝牙模式，透气需走云端通道，请切换到真实模式</string>
+    <string name="home_notice_vent_cloud_hint">蓝牙通道不支持透气，请切到「云端」页签下发（需车辆已熄火）</string>
+    <string name="home_notice_vent_not_enabled_hint">车控未启用：请先在账户页扫码授权车钥匙</string>
     <string name="home_notice_ac_off">空调已关（仅关空调，非下电）</string>
     <string name="home_notice_start_confirmed">已启动</string>
     <string name="home_notice_stop_dispatched">熄火指令已下发（云端未验证）</string>

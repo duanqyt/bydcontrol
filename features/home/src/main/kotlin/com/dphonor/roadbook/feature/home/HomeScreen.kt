@@ -247,7 +247,8 @@ private fun HomeContent(
     }
 
     val textAcOff = stringResource(R.string.home_notice_ac_off)
-    val textVentBleHint = stringResource(R.string.home_notice_vent_ble_hint)
+    val textVentCloudHint = stringResource(R.string.home_notice_vent_cloud_hint)
+    val textVentNotEnabledHint = stringResource(R.string.home_notice_vent_not_enabled_hint)
     val textVentDispatched = stringResource(R.string.home_notice_vent_dispatched)
     val textStartConfirmed = stringResource(R.string.home_notice_start_confirmed)
     val textStopDispatched = stringResource(R.string.home_notice_stop_dispatched)
@@ -541,18 +542,23 @@ private fun HomeContent(
                 ACTION_START -> requestConfirm("start")
                 ACTION_FLAMEOUT -> requestConfirm("flameout")
                 ACTION_VENT -> {
-                    // 透气：BLE 通道无回执，仅「已下发」；BLE 模式下提示切云端（qinl VehicleScreen.kt:528-532）
-                    val isBleMode = controller.mode.value == com.dphonor.roadbook.feature.ble.BleMode.DEMO
-                    if (isBleMode) {
-                        localNotice = textVentBleHint
-                    } else {
+                    // 透气（qinl VehicleScreen.kt:528-532 语义）：BleMode.REAL 才是「BLE 直连态」。
+                    // BLE 通道不支持降窗（WINDOWS_VENT 无 BleAction 映射），真实下发会被
+                    // coordinator 以 Unsupported 拒绝，此时按 qinl 口径提示切云端；
+                    // DEMO（车控未启用）不走下发，只引导授权。
+                    val realBle = controller.mode.value == com.dphonor.roadbook.feature.ble.BleMode.REAL
+                    if (realBle) {
                         controller.run(ActionId.WINDOWS_VENT, "透气") { result ->
-                            localNotice = if (result is CommandResult.Failed) {
-                                "失败：${result.error.userMessage}"
-                            } else {
-                                textVentDispatched
+                            localNotice = when {
+                                result is CommandResult.Failed && result.error == AppError.Unsupported ->
+                                    textVentCloudHint
+                                result is CommandResult.Failed ->
+                                    "失败：${result.error.userMessage}"
+                                else -> textVentDispatched
                             }
                         }
+                    } else {
+                        localNotice = textVentNotEnabledHint
                     }
                 }
             }
