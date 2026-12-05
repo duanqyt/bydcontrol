@@ -253,6 +253,14 @@ private fun HomeContent(
     // 时刻；10s 内 HomePollPolicy 进入 CONFIRM_SPRINT（500ms 轮询），结束自动回落阶梯。
     // 写入点：runConfirmed（BLE 全动作）与 runCloud（云端全动作）下发时刻。
     var lastActionAt by remember { mutableStateOf(0L) }
+
+    // 确认态提前翻转（控制反馈提速 2026-12-05）：BLE 动作「已发出」后的本地等待标记，
+    // 期望锁态流命中（0x32 帧锁态与期望一致）或云端 Confirmed 回执到达时清空。
+    // true 期间主操作卡显示「XX 已发出…」等待态，命中即翻 Success「XX 已确认」。
+    var lockSentPending by remember { mutableStateOf(false) }
+
+    /** 等待中的动作名（锁车/解锁），供 10s 兜底提示文案复用。 */
+    var pendingActionLabel by remember { mutableStateOf("") }
     // 滚动状态：驱动顶栏下缘的滚动边缘渐隐（skill §6、原型 .scroll-edge）
     val scrollState = rememberLazyListState()
     val appContext = LocalContext.current.applicationContext
@@ -472,6 +480,35 @@ private fun HomeContent(
     val showAuthorize = statusError == VehicleStatusRefresher.ERR_NOT_AUTHORIZED
     val authorized = !showAuthorize
 
+    // 确认态提前翻转（控制反馈提速 2026-12-05）：collect BleLiveController.lockExpectationFlow。
+    // 期望命中（0x32 推送帧锁态与期望一致，控制器已消费清空）→ lockSentPending 立即翻 false，
+    // 主操作卡从「已发出」翻「已确认」Success（文案复用 textActionConfirmedTemplate），不等云端。
+    // 云端模式 Confirmed 回执已自带 Success，不走该流；NONE 清空语义以 confirmedAtMs>0 判定。
+    val lockExpectationState by ble?.lockExpectationFlow?.collectAsState()
+        ?: remember { mutableStateOf(BleLiveController.LockExpectationState.NONE) }
+    LaunchedEffect(lockExpectationState.confirmedAtMs) {
+        val atMs = lockExpectationState.confirmedAtMs
+        if (atMs > 0L && lockSentPending) {
+            lockSentPending = false
+            localNotice = textActionConfirmedTemplate.format(
+                if (lockExpectationState.locked) "锁车" else "解锁",
+            )
+            localNoticeTone = HomeNoticeTone.Success
+        }
+    }
+    LaunchedEffect(lockSentPending) {
+        if (lockSentPending) {
+            // 兜底：10s 冲刺窗口结束仍未命中（0x32 未到/标定缺失）→ 回落「已发出」提示，
+            // 由云端轮询/复核链路继续兜底，绝不乐观报成功。
+            delay(HomePollPolicy.CONFIRM_SPRINT_WINDOW_MS)
+            if (lockSentPending) {
+                lockSentPending = false
+                localNotice = textActionSentTemplate.format(pendingActionLabel)
+                localNoticeTone = HomeNoticeTone.Warning
+            }
+        }
+    }
+
     // BLE 实时 UI 态：驱动通道状态行与刷新交互。ble 为 null 时用空态。
     // 用 null 兜底的 StateFlow 订阅（lint ProduceStateDoesNotAssignValue：produceState
     // 内的 collect 回调赋值不被静态分析识别，改用 collectAsState）。
@@ -570,6 +607,14 @@ private fun HomeContent(
                             is CommandResult.Confirmed, is CommandResult.Sent -> {
                                 // 回执只代表指令送达，不代表车门已锁；等车况复核再改状态。
                                 lockReviewing = true
+                                // 确认态提前翻转（控制反馈提速）：Sent 时先进「已发出」等待态；
+                                // 云端 Confirmed 回执（本分支 Confirmed）在 runCloud 内已直接
+                                // 显示「XX 已确认」Success，lockSentPending 只服务 BLE 0x32 帧
+                                // 提前翻转路径，云端模式不清它（Sent 分支由 10s 兜底回落）。
+                                if (result is CommandResult.Sent) {
+                                    lockSentPending = true
+                                    pendingActionLabel = if (unlock) "解锁" else "锁车"
+                                }
                                 scope.launch {
                                     val reviewResult = CloudLockReviewer.review(
                                         context = appContext,
@@ -578,6 +623,7 @@ private fun HomeContent(
                                         feedback = actionFeedback,
                                     )
                                     lockReviewing = false
+                                    lockSentPending = false
                                     localNotice = reviewResult.label
                                     localNoticeTone = when {
                                         reviewResult.confirmed -> HomeNoticeTone.Success
@@ -588,6 +634,7 @@ private fun HomeContent(
                             }
                             is CommandResult.Failed -> {
                                 lockReviewing = false
+                                lockSentPending = false
                                 localNotice = textFailedTemplate.format(result.error.userMessage)
                                 localNoticeTone = HomeNoticeTone.Error
                             }
@@ -632,6 +679,11 @@ private fun HomeContent(
                                         is CommandResult.Confirmed, is CommandResult.Sent -> {
                                             // 回执不等于车门已锁：等动作后的新鲜车况复核再改状态。
                                             lockReviewing = true
+                                            // 确认态提前翻转（控制反馈提速）：「已发出」态先显示，
+                                            // 0x32 推送帧锁态与期望一致 → 立即翻「已确认」Success
+                                            //（lockExpectationFlow 命中消费，不等云端）。
+                                            lockSentPending = true
+                                            pendingActionLabel = if (unlock) "解锁" else "锁车"
                                             scope.launch {
                                                 val reviewResult = CloudLockReviewer.review(
                                                     context = appContext,
@@ -640,6 +692,7 @@ private fun HomeContent(
                                                     feedback = actionFeedback,
                                                 )
                                                 lockReviewing = false
+                                                lockSentPending = false
                                                 localNotice = reviewResult.label
                                                 localNoticeTone = when {
                                                     reviewResult.confirmed -> HomeNoticeTone.Success
@@ -650,6 +703,7 @@ private fun HomeContent(
                                         }
                                         is CommandResult.Failed -> {
                                             lockReviewing = false
+                                            lockSentPending = false
                                             localNotice = textFailedTemplate.format(result.error.userMessage)
                                             localNoticeTone = HomeNoticeTone.Error
                                             // 解锁云端兜底（P0-1）：BLE 解锁失败 → 云端 OPENDOOR。
