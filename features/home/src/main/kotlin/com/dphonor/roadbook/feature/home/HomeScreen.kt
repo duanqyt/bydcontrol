@@ -391,13 +391,12 @@ private fun HomeContent(
             "windows" -> controller.run(ActionId.WINDOWS_CLOSE, "关车窗") { result ->
                 when (result) {
                     is CommandResult.Confirmed, is CommandResult.Sent -> {
-                        // 不乐观改写“车窗已关”；3s 后拉一次车况，让车端样本确认。
+                        // 不乐观改写「车窗已关」；车端结果确认改走两条快路径（控制反馈提速）：
+                        // 1) 0x32/0x36 推送帧 → VehicleStateCache 落盘 → updates 流 → UI 立即重组；
+                        // 2) 确认冲刺窗口 500ms 轮询兜底（推送新鲜自动跳过）。
+                        // 旧「delay(3_000) 后单次拉取」固定等待已删——双路径都比 3s 快且不阻塞。
                         localNotice = textWindowsClosed
                         localNoticeTone = HomeNoticeTone.Warning
-                        scope.launch {
-                            delay(3_000)
-                            VehicleStatusRefresher.refresh(appContext, silent = true)
-                        }
                     }
                     is CommandResult.Failed -> {
                         localNotice = textFailedTemplate.format(result.error.userMessage)
@@ -414,13 +413,11 @@ private fun HomeContent(
                 ) { result ->
                     when (result) {
                         is CommandResult.Confirmed, is CommandResult.Sent -> {
-                            // 尾门状态以车况回读为准，不用回执直接翻转。
+                            // 尾门状态以车况回读为准，不用回执直接翻转；
+                            // 渲染路径同关窗：缓存流直刷 + 冲刺窗口 500ms 轮询兜底，
+                            // 旧「delay(3_000) 后单次拉取」固定等待已删。
                             localNotice = if (open) textTrunkCloseSent else textTrunkOpenSent
                             localNoticeTone = HomeNoticeTone.Warning
-                            scope.launch {
-                                delay(3_000)
-                                VehicleStatusRefresher.refresh(appContext, silent = true)
-                            }
                         }
                         is CommandResult.Failed -> {
                             localNotice = textFailedTemplate.format(result.error.userMessage)
