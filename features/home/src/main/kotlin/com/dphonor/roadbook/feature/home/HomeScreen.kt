@@ -192,13 +192,20 @@ fun HomeScreen(
     actionFeedback: ActionFeedback? = null,
     onGoSettings: () -> Unit = {},
 ) {
+    // 控制反馈提速（2026-12-05）：车况渲染主数据源是 VehicleStateCache.state
+    // （collectAsStateWithLifecycle 订阅 StateFlow），叠加订阅 VehicleStateCache.updates
+    // 版本号流——0x36/0x32 推送帧到达 → applyVehicleStatus 实际落盘 → updates 版本
+    // 递增 → 本组合立即重组，推送帧到看到车端结果不再等下一次轮询回调
+    // （最坏 7~8s 反馈时延砍半的关键路径）。轮询保留为云端兜底/未连接场景。
     val snapshot by VehicleStateCache.state.collectAsStateWithLifecycle()
+    val vehicleVersion by VehicleStateCache.updates.collectAsStateWithLifecycle()
     val refreshUi by VehicleStatusRefresher.ui.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val appContext = LocalContext.current.applicationContext
 
     HomeContent(
         snapshot = snapshot,
+        vehicleVersion = vehicleVersion,
         ble = ble,
         onGoAuthorize = onGoAuthorize,
         actionFeedback = actionFeedback,
@@ -218,6 +225,12 @@ fun HomeScreen(
 @Composable
 private fun HomeContent(
     snapshot: VehicleSnapshot,
+    /**
+     * 缓存变更版本号（控制反馈提速）： VehicleStateCache.updates 的当前值。
+     * 版本变化 → 本组合重组 → 所有子卡按最新 snapshot 渲染；推送帧到达即刷新，
+     * 与轮询回调解耦。
+     */
+    vehicleVersion: Long = 0L,
     ble: BleLiveController? = null,
     onGoAuthorize: () -> Unit = {},
     actionFeedback: ActionFeedback? = null,
@@ -710,6 +723,10 @@ private fun HomeContent(
     }
 
     // 时间只用于安全卡结论与自动化暂停判断；随组合刷新即可。
+    // 控制反馈提速：本行读取缓存变更版本号，updates 递增时强制本组合重组，
+    // nowMs 同步前推，新鲜度/年龄类渲染不卡在旧轮询时刻。
+    @Suppress("UNUSED_EXPRESSION")
+    vehicleVersion
     val nowMs = System.currentTimeMillis()
 
     // U5（P1-12）：车况首帧未到（缓存为空且从未刷新）时整页骨架占位，
