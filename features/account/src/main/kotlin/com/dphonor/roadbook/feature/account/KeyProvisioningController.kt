@@ -1,6 +1,7 @@
 package com.dphonor.roadbook.feature.account
 
 import android.content.Context
+import com.dphonor.roadbook.data.key.KeyLifecyclePrefs
 import com.dphonor.roadbook.core.protocol.KeyState
 import com.dphonor.roadbook.protocol.real.LegacyKeyProvisioner
 import kotlinx.coroutines.CoroutineScope
@@ -34,6 +35,8 @@ data class KeyProvisioningUi(
 class KeyProvisioningController(context: Context) {
 
     private val provisioner = LegacyKeyProvisioner(context)
+    // F5：授权成功/刷新成功时记录本机生命周期档案（data/key/KeyLifecyclePrefs）
+    private val lifecycle = KeyLifecyclePrefs(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val _ui = MutableStateFlow(
@@ -60,6 +63,14 @@ class KeyProvisioningController(context: Context) {
             provisioner.state.collect { state ->
                 when (state) {
                     is KeyState.Ready -> _ui.update {
+                        // F5：授权成功即记录本机生命周期档案（30 天估算窗口，真机校准后覆盖）
+                        lifecycle.recordProvisioned(
+                            dk = provisioner.keyMasked,
+                            keyNo = provisioner.keyNumber,
+                            mac = provisioner.boundMac,
+                            vin = readVin(),
+                            now = System.currentTimeMillis(),
+                        )
                         it.copy(
                             stage = QrStage.SUCCESS,
                             message = "钥匙已写入本机",
@@ -129,6 +140,7 @@ class KeyProvisioningController(context: Context) {
         job?.cancel()
         scope.launch {
             provisioner.revoke()
+            lifecycle.clear()  // F5：撤销钥匙同时清生命周期档案，旧 key 回读为空
             _ui.update {
                 KeyProvisioningUi(
                     stage = QrStage.IDLE,
@@ -137,6 +149,12 @@ class KeyProvisioningController(context: Context) {
                 )
             }
         }
+    }
+
+    /** 读本机 VIN（guard prefs ble_watch_vin，与 WatchQrService.saveKey 写入口径一致）。 */
+    private fun readVin(): String {
+        val prefs = provisioner.guardPrefsForLifecycle()
+        return prefs?.getString("ble_watch_vin", "").orEmpty()
     }
 
     fun refresh() {

@@ -55,6 +55,9 @@ class LegacyKeyProvisioner(context: Context) : KeyProvisioner {
     val boundMac: String
         get() = blePrefs.getString(LegacyBleCoordinator.K_BLE_MAC, "").orEmpty()
 
+    /** 生命周期层读 VIN 用：暴露 guard prefs 只读入口（F5 KeyProvisioningController 调）。 */
+    fun guardPrefsForLifecycle(): SharedPreferences = guardPrefs
+
     fun refreshState() {
         _state.value = readState()
     }
