@@ -140,7 +140,7 @@ object PrepPrefs {
     }
 
     /** 一次性快照（UI 显示与调度器共用，避免逐字段读散）。 */
-    fun snapshot(context: Context): PrepSnapshot = snapshotOf(
+    fun snapshot(context: Context): PrepSnapshot = PrepSnapshot(
         mode = mode(context),
         scheduleMin = scheduleMinute(context),
         seasonStartMin = seasonStartMinute(context),

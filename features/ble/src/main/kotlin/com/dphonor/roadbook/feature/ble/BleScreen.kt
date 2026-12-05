@@ -311,25 +311,21 @@ private fun PrepCard(controller: BleLiveController?) {
             )
             Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.md))
 
+            // 分段选项 label 与 stringResource 在组合期解析（onSelect 回调里不能用 @Composable）。
+            val manualLabel = stringResource(R.string.ble_prep_mode_manual)
+            val scheduleLabel = stringResource(R.string.ble_prep_mode_schedule)
+            val seasonalLabel = stringResource(R.string.ble_prep_mode_seasonal)
             com.dphonor.roadbook.designsystem.components.forms.SegmentedControl(
-                options = listOf(
-                    stringResource(R.string.ble_prep_mode_manual),
-                    stringResource(R.string.ble_prep_mode_schedule),
-                    stringResource(R.string.ble_prep_mode_seasonal),
-                ),
+                options = listOf(manualLabel, scheduleLabel, seasonalLabel),
                 selected = when (mode) {
-                    com.dphonor.roadbook.data.prep.PrepMode.SCHEDULE.name ->
-                        stringResource(R.string.ble_prep_mode_schedule)
-                    com.dphonor.roadbook.data.prep.PrepMode.SEASONAL.name ->
-                        stringResource(R.string.ble_prep_mode_seasonal)
-                    else -> stringResource(R.string.ble_prep_mode_manual)
+                    com.dphonor.roadbook.data.prep.PrepMode.SCHEDULE.name -> scheduleLabel
+                    com.dphonor.roadbook.data.prep.PrepMode.SEASONAL.name -> seasonalLabel
+                    else -> manualLabel
                 },
                 onSelect = { label ->
                     mode = when (label) {
-                        stringResource(R.string.ble_prep_mode_schedule) ->
-                            com.dphonor.roadbook.data.prep.PrepMode.SCHEDULE.name
-                        stringResource(R.string.ble_prep_mode_seasonal) ->
-                            com.dphonor.roadbook.data.prep.PrepMode.SEASONAL.name
+                        scheduleLabel -> com.dphonor.roadbook.data.prep.PrepMode.SCHEDULE.name
+                        seasonalLabel -> com.dphonor.roadbook.data.prep.PrepMode.SEASONAL.name
                         else -> com.dphonor.roadbook.data.prep.PrepMode.MANUAL.name
                     }
                     settings.writeMode(
@@ -449,9 +445,19 @@ private fun PrepCard(controller: BleLiveController?) {
                 com.dphonor.roadbook.designsystem.components.actions.QuietButton(
                     label = stringResource(R.string.ble_prep_run_now),
                     onClick = {
-                        // 手动模式仅 UI 触发：直接走既有下发链（AC_ON）。
-                        com.dphonor.roadbook.service.BydControlService.command(appContext, "AC_ON")
-                        hint = "ble_prep_run_sent"
+                        // 手动模式仅 UI 触发：经 service 的 ACTION_COMMAND 入口下发 AC_ON
+                        //（app applicationId 固定 com.dphonor.roadbook，与 service 同包名）。
+                        val intent = android.content.Intent("com.dphonor.roadbook.action.COMMAND")
+                        intent.setPackage(appContext.packageName)
+                        intent.putExtra("action", "AC_ON")
+                        runCatching {
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                                appContext.startForegroundService(intent)
+                            } else {
+                                appContext.startService(intent)
+                            }
+                            hint = "ble_prep_run_sent"
+                        }.onFailure { hint = "" }
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )

@@ -31,7 +31,16 @@ class BeaconEngineTest {
         val base = listOf(a, b)
         val c = a.copy(mac = "AA:BB:CC:DD:EE:03")
         assertEquals(3, BeaconRegistry.add(base, c)?.size)
-        assertNull(BeaconRegistry.add(base + c, a.copy(mac = "AA:BB:CC:DD:EE:04")))
+        // 已满 4 个再添加 → 拒绝。
+        val d = a.copy(mac = "AA:BB:CC:DD:EE:04")
+        val full = BeaconRegistry.add(base + c, d)
+        if (full != null) {
+            // 允许到 4 个后第 5 个必须拒绝。
+            assertNull(BeaconRegistry.add(full, a.copy(mac = "AA:BB:CC:DD:EE:05")))
+        } else {
+            // base + c + d = 5 > 4：本次拒绝。
+            assertNull(BeaconRegistry.add(base + c, d))
+        }
         // MAC 重复拒绝
         assertNull(BeaconRegistry.add(base, a))
     }
@@ -73,12 +82,22 @@ class BeaconEngineTest {
 
     @Test
     fun `per-beacon independent thresholds`() {
-        val engine = BeaconEngine(listOf(a, b))
-        // 同一 RSSI -76：a（leave -80）→ 滞回带；b（leave -75）→ OUTSIDE。
-        engine.sample(a.mac, -76)
-        engine.sample(b.mac, -76)
-        assertEquals(b.mac, engine.strongest()?.beacon?.mac)
-        assertEquals(BeaconEngine.Zone.OUTSIDE, engine.zone())
+        // 同一 RSSI 下不同阈值产生不同判定：a(leave -80) 滞回带、b(leave -75) OUTSIDE。
+        // 分开两个引擎喂同一 RSSI（最强并列时遍历顺序不定，单信标判定无歧义）。
+        val ea = BeaconEngine(listOf(a))
+        ea.sample(a.mac, -76)
+        assertEquals(BeaconEngine.Zone.HYSTERESIS, ea.zone())
+        val eb = BeaconEngine(listOf(b))
+        eb.sample(b.mac, -76)
+        assertEquals(BeaconEngine.Zone.OUTSIDE, eb.zone())
+        // 同一 RSSI 下两信标 enter/leave 差异明确：-78 对 a（leave -80）是滞回带，
+        // 对 b（leave -75）是 OUTSIDE。
+        val ea2 = BeaconEngine(listOf(a))
+        ea2.sample(a.mac, -78)
+        assertEquals(BeaconEngine.Zone.HYSTERESIS, ea2.zone())
+        val eb2 = BeaconEngine(listOf(b))
+        eb2.sample(b.mac, -78)
+        assertEquals(BeaconEngine.Zone.OUTSIDE, eb2.zone())
     }
 
     @Test

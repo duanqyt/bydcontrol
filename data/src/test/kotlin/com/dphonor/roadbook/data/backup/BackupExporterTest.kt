@@ -45,8 +45,8 @@ class BackupExporterTest {
         com.dphonor.roadbook.data.prep.PrepPrefs.PREFS_NAME to prep,
         com.dphonor.roadbook.data.charge.ChargePrefs.PREFS_NAME to charge,
         com.dphonor.roadbook.data.beacon.BeaconRegistry.PREFS_NAME to beacon,
-        com.dphonor.roadbook.widget.WidgetConfigPrefs.PREFS_NAME to widget,
-        "secret_prefs" to secret,
+        com.dphonor.roadbook.data.backup.BackupExporter.WIDGET_PREFS_FILE to widget,
+        "secret_prefs" to secret, // 非白名单文件
     )
 
     // ---- 导出白名单 ----
@@ -54,7 +54,7 @@ class BackupExporterTest {
     @Test
     fun `export keeps safe keys and drops sensitive keys`() {
         val (json, skipped) = BackupExporter.exportJson(snapshots(), now)
-        assertTrue(json.contains("\"AUTO_UNLOCK\":\"true\""))
+        assertTrue(json.contains("\"guard_auto_unlock\":\"true\""))
         assertTrue(json.contains("\"prep_schedule_min\":\"480\""))
         assertTrue(json.contains("\"byd_widget_config\""))
         assertFalse(json.contains("0123456789ABCDEF"))

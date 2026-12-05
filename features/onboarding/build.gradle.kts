@@ -33,6 +33,7 @@ android {
 dependencies {
     implementation(project(":core"))
     implementation(project(":designsystem"))
+    implementation(libs.androidx.activity.compose)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlin.test)

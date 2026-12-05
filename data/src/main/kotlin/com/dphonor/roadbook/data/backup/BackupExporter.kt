@@ -27,14 +27,21 @@ object BackupExporter {
 
     const val VERSION = 1
 
-    /** 允许备份的 prefs 文件名白名单。 */
+    /** 允许备份的 prefs 文件名白名单。
+     *  widget prefs 文件名常量无法直接引用（data 不依赖 widget，避免模块环），
+     *  按 WidgetConfigPrefs.PREFS_NAME = "byd_widget_config" 固定写入并注释对齐来源；
+     *  若 widget 侧改名，需同步本白名单（测试覆盖文件名常量）。
+     */
     val ALLOWED_PREF_FILES = setOf(
         com.dphonor.roadbook.data.automation.AutomationSettings.GUARD_PREFS, // "guard"
         com.dphonor.roadbook.data.prep.PrepPrefs.PREFS_NAME,                // "prep"
         com.dphonor.roadbook.data.beacon.BeaconRegistry.PREFS_NAME,         // "beacon"
         com.dphonor.roadbook.data.charge.ChargePrefs.PREFS_NAME,            // "charge"
-        com.dphonor.roadbook.widget.WidgetConfigPrefs.PREFS_NAME,           // "byd_widget_config"
+        WIDGET_PREFS_FILE,                                                  // "byd_widget_config"
     )
+
+    /** widget 配置 prefs 文件名（与 com.dphonor.roadbook.widget.WidgetConfigPrefs.PREFS_NAME 对齐）。 */
+    const val WIDGET_PREFS_FILE = "byd_widget_config"
 
     /**
      * 明文敏感键黑名单（恢复时命中即拒绝写入该键，导出时跳过并计数）。
