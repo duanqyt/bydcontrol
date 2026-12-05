@@ -63,29 +63,8 @@ import com.dphonor.roadbook.service.BydControlService
 
 private const val INITIAL_HEALTH_MASK = 0b1100
 
-/** 脱敏诊断：不含 DK/VIN/令牌，只保留可定位问题的状态与最近日志。 */
-private fun buildDiagnostics(
-    context: android.content.Context,
-    ble: BleLiveController?,
-): String {
-    val ui = ble?.ui?.value
-    val version = runCatching {
-        context.packageManager.getPackageInfo(context.packageName, 0).versionName
-    }.getOrNull() ?: "?"
-    val mac = ble?.boundMac?.value.orEmpty()
-    val maskedMac = if (mac.length >= 8) mac.take(5) + "…" + mac.takeLast(2) else mac
-    return buildString {
-        appendLine("BYD控车 诊断")
-        appendLine("版本: $version")
-        appendLine("钥匙: ${if (ui?.hasKey == true) "已授权 ${ui.keyMasked}" else "未授权"}")
-        appendLine("车机MAC: ${maskedMac.ifBlank { "未绑定" }}")
-        appendLine("模式: ${ui?.mode}")
-        appendLine("状态: ${ui?.connStateRaw} / auth=${ui?.authDetail.orEmpty()}")
-        appendLine("RSSI: ${ui?.rssi?.takeIf { it != Int.MIN_VALUE } ?: "--"}")
-        appendLine("最近日志:")
-        ui?.log?.take(10)?.forEach { appendLine("  ${it.at} ${it.text}") }
-    }
-}
+// ROADMAP E4：旧的 buildDiagnostics 文本导出已由 data/diag.DiagnosticExporter +
+// DiagPreviewScreen（预览 → 确认 → 剪贴板/SAF）替代，本文件不再拼装诊断文本。
 
 /**
  * B3 settings skeleton with local-only state.
@@ -108,7 +87,6 @@ fun SettingsScreen(
     val colors = RoadbookTheme.colors
     val focusManager = LocalFocusManager.current
     val context = LocalContext.current
-    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val prefs = context.getSharedPreferences("roadbook_ble", android.content.Context.MODE_PRIVATE)
     val uiPrefs = context.getSharedPreferences("ui", android.content.Context.MODE_PRIVATE)
 
@@ -247,9 +225,8 @@ fun SettingsScreen(
         ),
     )
 
-    // P1-29：诊断复制提示带字数插值；onClick 非 composable，改为组合期取完整模板后手动插值。
-    val diagCopiedTemplate = androidx.compose.ui.platform.LocalContext.current
-        .getString(R.string.settings_diag_copied)
+    // ROADMAP E4：诊断入口改为打开预览页，由 DiagPreviewScreen 展示清单并确认后导出。
+    var diagPreviewOpen by rememberSaveable { mutableStateOf(false) }
 
     // 高级：常驻扫描是真实状态行（随后台常驻启停，息屏自动稀疏采样），快速连接才是未接入。
     // 不再给「常驻扫描」灰显假开关——GAP 报告 P1-8：功能实际已在跑，灰显会误导用户以为没开。
@@ -271,9 +248,7 @@ fun SettingsScreen(
         SettingsEntry.Action(
             title = stringResource(R.string.settings_diagnostics_export),
             onClick = {
-                val text = buildDiagnostics(context, ble)
-                clipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
-                hint = diagCopiedTemplate.format(text.length)
+                diagPreviewOpen = true
                 focusManager.clearFocus()
             }
         )
@@ -310,6 +285,14 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.TopCenter
         ) {
+            if (diagPreviewOpen) {
+                // ROADMAP E4：诊断预览页全屏替换设置页列表（返回键回设置列表）。
+                DiagPreviewScreen(
+                    ble = ble,
+                    onBack = { diagPreviewOpen = false },
+                )
+                return@Box
+            }
             Column(
                 modifier = Modifier
                     .widthIn(max = RoadbookTheme.Size.contentMaxWidth)
