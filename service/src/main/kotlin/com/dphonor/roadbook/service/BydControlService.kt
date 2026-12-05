@@ -102,6 +102,12 @@ class BydControlService : Service() {
     /** 上次下发的采样模式：只在变化时调用控制器，避免重复触发扫描重启。 */
     private var lastSamplingMode: SamplingMode? = null
 
+    // ---- ROADMAP F3：WiFi/定时停采状态（SamplingSuppressor）----
+    /** 当前停采抑制状态（true = samplingEnabled 已关）。 */
+    private var samplingSuppressed = false
+    /** 最近一次停采状态切换时刻（防抖计时起点；0=从未切换）。 */
+    private var samplingSuppressSwitchAt = 0L
+
     /** 传感器（口袋/光照/运动）：官方 PocketSense + MotionTracker 的输入。 */
     private var sensorManager: SensorManager? = null
     private var sensorListener: SensorEventListener? = null
@@ -172,6 +178,9 @@ class BydControlService : Service() {
         // 看门狗：15min 检查守护存活，被回收时拉起。
         GuardWatchdogJobService.schedule(this)
 
+        // ROADMAP F3：WiFi/定时停采在服务创建时评估一次初始状态（进程重启不丢语义）。
+        applySamplingSuppress(System.currentTimeMillis(), evaluateSamplingSuppress())
+
         observeJob = scope.launch {
             controller.ui.collectLatest { ui -> notify(ui) }
         }
@@ -233,6 +242,11 @@ class BydControlService : Service() {
                     lastSamplingEvalAt = now
                     updateSampling(now, snapshot, ready)
                 }
+                // ROADMAP F3：WiFi/定时停采链每 tick 判定（带 5min 防抖）。
+                // 命中 → setSamplingEnabled(false)；退出 → 恢复 true。
+                // **绝不禁锁车**：samplingEnabled 只影响扫描采样，GuardEngine 判定链不动
+                // （停采期间 rssi=MIN_VALUE 进引擎，判定/复核/云兜底按既有时钟独立运作）。
+                applySamplingSuppress(now, evaluateSamplingSuppress())
                 val paused = samplingDecision.mode == SamplingMode.PAUSED
                 // 采样门控改为“样本新鲜度”：广播扫描在未连接时也会产出 RSSI，
                 // 只有超过 SAMPLE_FRESH_MS 没有新样本才当作断采（不能按连接态门控）。
@@ -402,6 +416,50 @@ class BydControlService : Service() {
     }
 
     /**
+     * ROADMAP F3：装配停采判定输入（SSID prefs / 定时窗 prefs / 当前 SSID / 分钟数）。
+     * 每 tick 一次（prefs 读取为内存缓存 SharedPreferences，读取代价小）。
+     */
+    private fun evaluateSamplingSuppress(): Boolean {
+        val now = System.currentTimeMillis()
+        val calendar = java.util.Calendar.getInstance().apply { timeInMillis = now }
+        val minuteOfDay = calendar.get(java.util.Calendar.HOUR_OF_DAY) * 60 +
+            calendar.get(java.util.Calendar.MINUTE)
+        return SamplingSuppressor.shouldSuppress(
+            SamplingSuppressor.Input(
+                wifiSsid = SamplingSuppressor.currentSsid(this),
+                minuteOfDay = minuteOfDay,
+                ssidsRaw = SamplingSuppressor.wifiSsids(this),
+                startMin = SamplingSuppressor.startMinute(this),
+                endMin = SamplingSuppressor.endMinute(this),
+            ),
+        )
+    }
+
+    /**
+     * ROADMAP F3：应用停采抑制（带 5min 防抖）。
+     * samplingEnabled 只影响扫描采样（SamplingPolicy 与本链共用同一 controller 开关，
+     * 两者任一要求停采即停采；恢复由各自状态机独立控制，互不抢写——本链只在
+     * 「自身状态变化」时下发，避免与 SamplingPolicy 的模式下发互相覆盖）。
+     */
+    private fun applySamplingSuppress(now: Long, suppressedNow: Boolean) {
+        val (target, switchAt) = SamplingSuppressor.debounced(
+            now = now,
+            suppressedNow = suppressedNow,
+            current = samplingSuppressed,
+            lastSwitchAt = samplingSuppressSwitchAt,
+        )
+        if (target == samplingSuppressed && switchAt == samplingSuppressSwitchAt) return
+        val changed = target != samplingSuppressed
+        samplingSuppressed = target
+        if (changed) {
+            samplingSuppressSwitchAt = switchAt
+            runCatching {
+                controller.setSamplingEnabled(!target)
+            }
+        }
+    }
+
+    /**
      * 采样策略：每 5s 评估一次，只在模式变化时下发控制器。
      *
      * 停采时同时清空本地 RSSI 保持缓存，恢复采样后不会把停采前的旧样本
@@ -423,6 +481,13 @@ class BydControlService : Service() {
             ),
         )
         samplingDecision = decision
+        // ROADMAP F3：WiFi/定时停采抑制激活时不覆盖停采（两者语义一致：都是停采）。
+        if (samplingSuppressed && decision.mode != SamplingMode.PAUSED) {
+            // 抑制期 SamplingPolicy 的 ACTIVE/SPARSE 不下发：保持 samplingEnabled=false，
+            // 只记录决策供状态行展示；退出抑制后下一轮评估自然恢复下发。
+            samplingDecision = decision
+            return
+        }
         if (decision.mode == lastSamplingMode) return
         lastSamplingMode = decision.mode
         when (decision.mode) {
