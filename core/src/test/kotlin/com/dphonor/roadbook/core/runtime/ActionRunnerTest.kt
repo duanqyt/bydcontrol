@@ -34,7 +34,9 @@ class ActionRunnerTest {
         private val _state = MutableStateFlow(initialState)
         override val state: StateFlow<BleState> = _state.asStateFlow()
 
-        val sent = mutableListOf<CommandRequest>()
+        // ROADMAP A2：idempotentRunner 路径用 runTest 虚拟时间调度，execute 从测试协程
+        // 之外（Default worker）调用，必须用并发安全容器。
+        val sent = java.util.Collections.synchronizedList(mutableListOf<CommandRequest>())
 
         override suspend fun connect(reason: ConnectReason): Result<Unit> {
             _state.value = BleState.Ready
@@ -294,5 +296,77 @@ class ActionRunnerTest {
         assertEquals("放行后两个动作都应完成", 2, cloud.sent.size)
         assertEquals("执行顺序为提交顺序，不交错", listOf(1, 2), cloud.order)
         assertEquals("全程同一时刻仅一个动作在途", 1, cloud.maxInFlight.get())
+    }
+
+    /** 可控时钟（ROADMAP A2 幂等 TTL 断言用）。 */
+    private class MutableClock(var now: Long = 1_000L) {
+        fun tick(ms: Long) { now += ms }
+    }
+
+    private fun idempotentRunner(
+        ble: BleCoordinator,
+        cloud: CloudRoute,
+        clock: MutableClock,
+        ttlMs: Long = ActionRunner.IDEMPOTENCY_TTL_MS,
+    ) = ActionRunner(ble, cloud, FakeVehicleRepository(), idempotencyTtlMs = ttlMs, idempotencyClock = { clock.now })
+
+    /**
+     * ROADMAP A2：同键 5s 内重复请求 → 直接返回上一次结果，不发第二帧。
+     */
+    @Test
+    fun `same idempotency key within ttl dedupes`() = runTest {
+        val clock = MutableClock()
+        val ble = FakeBle(BleState.Ready, confirmed("ble", Channel.BLE))
+        val cloud = FakeCloudRoute(confirmed("cloud", Channel.CLOUD))
+        val runner = idempotentRunner(ble, cloud, clock)
+        val key = "LEAVE_LOCK@${clock.now}"
+
+        val r1 = runner.execute(Unit, ActionId.LOCK, TriggerSource.AUTOMATION, false, false, false, idempotencyKey = key)
+        clock.tick(1_000)
+        val r2 = runner.execute(Unit, ActionId.LOCK, TriggerSource.AUTOMATION, false, false, false, idempotencyKey = key)
+
+        assertTrue(r1 is CommandResult.Confirmed)
+        assertTrue("同键重复应返回缓存结果", r2 === r1)
+        assertEquals("同键去重不得发第二帧", 1, ble.sent.size)
+    }
+
+    /**
+     * ROADMAP A2：不同键 → 各自放行，正常发帧。
+     */
+    @Test
+    fun `different idempotency keys both go through`() = runTest {
+        val clock = MutableClock()
+        val ble = FakeBle(BleState.Ready, confirmed("ble", Channel.BLE))
+        val cloud = FakeCloudRoute(confirmed("cloud", Channel.CLOUD))
+        val runner = idempotentRunner(ble, cloud, clock)
+
+        val k1 = "LEAVE_LOCK@${clock.now}"
+        val r1 = runner.execute(Unit, ActionId.LOCK, TriggerSource.AUTOMATION, false, false, false, idempotencyKey = k1)
+        clock.tick(6_000)
+        val k2 = "LOCK_RECHECK@${clock.now}"
+        val r2 = runner.execute(Unit, ActionId.LOCK, TriggerSource.AUTOMATION, false, false, false, idempotencyKey = k2)
+
+        assertTrue(r1 is CommandResult.Confirmed)
+        assertTrue(r2 is CommandResult.Confirmed)
+        assertEquals("异键应各自发帧", 2, ble.sent.size)
+    }
+
+    /**
+     * ROADMAP A2：同键超过 TTL（默认 5s）→ 缓存失效，重新放行发帧。
+     */
+    @Test
+    fun `idempotency key expires after ttl`() = runTest {
+        val clock = MutableClock()
+        val ble = FakeBle(BleState.Ready, confirmed("ble", Channel.BLE))
+        val cloud = FakeCloudRoute(confirmed("cloud", Channel.CLOUD))
+        val runner = idempotentRunner(ble, cloud, clock)
+        val key = "CLOUD_LOCK@${clock.now}"
+
+        runner.execute(Unit, ActionId.LOCK, TriggerSource.AUTOMATION, false, false, false, idempotencyKey = key)
+        clock.tick(ActionRunner.IDEMPOTENCY_TTL_MS + 1)
+        val r2 = runner.execute(Unit, ActionId.LOCK, TriggerSource.AUTOMATION, false, false, false, idempotencyKey = key)
+
+        assertEquals("TTL 过期后应重新放行发帧", 2, ble.sent.size)
+        assertTrue(r2 is CommandResult.Confirmed)
     }
 }
