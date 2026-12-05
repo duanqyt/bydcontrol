@@ -29,6 +29,7 @@ import com.dphonor.roadbook.core.runtime.presence.PresenceState
 import com.dphonor.roadbook.core.runtime.presence.RssiBus
 import com.dphonor.roadbook.protocol.real.Frame36RichParser
 import com.dphonor.roadbook.protocol.real.LegacyBleCoordinator
+import com.dphonor.roadbook.protocol.real.SubscribeIntervalMode
 import com.dphonor.roadbook.protocol.real.StatusSubscriber
 import com.dphonor.roadbook.data.automation.AutomationSettings
 import kotlinx.coroutines.CoroutineScope
@@ -148,6 +149,16 @@ class BleLiveController(
     val subscribed: StateFlow<Set<Int>> = statusSubscriber.subscribed
     /** 订阅操作日志。 */
     val subscribeLog: StateFlow<List<String>> = statusSubscriber.log
+    /** 当前订阅节拍模式（E5：前台实时/后台兜底/停采慢推）。 */
+    val intervalMode: StateFlow<SubscribeIntervalMode> = statusSubscriber.intervalMode
+
+    /**
+     * E5：暴露订阅节拍切换（由 BydControlService tick 按 SamplingPolicy/前台状态调用）。
+     * 只发订阅帧（合法 BLE 控制，只改车端推送节拍），不触发任何车控指令。
+     */
+    fun setIntervalMode(mode: SubscribeIntervalMode) {
+        statusSubscriber.setDynamicInterval(mode)
+    }
 
     private val _mode = MutableStateFlow(
         runCatching {

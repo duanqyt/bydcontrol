@@ -27,6 +27,7 @@ import com.dphonor.roadbook.core.runtime.SamplingPolicy
 import com.dphonor.roadbook.core.runtime.presence.PresenceState
 import com.dphonor.roadbook.core.runtime.presence.RssiBus
 import com.dphonor.roadbook.core.runtime.presence.SceneGuard
+import com.dphonor.roadbook.protocol.real.SubscribeIntervalMode
 import com.dphonor.roadbook.core.protocol.BleState
 import com.dphonor.roadbook.core.state.VehicleStateCache
 import com.dphonor.roadbook.data.automation.AutomationSettings
@@ -253,6 +254,8 @@ class BydControlService : Service() {
                 if (now - lastSamplingEvalAt >= SAMPLING_EVAL_MS) {
                     lastSamplingEvalAt = now
                     updateSampling(now, snapshot, ready)
+                    // E5 订阅节拍自适应：随采样模式/前台状态切换（模式变化才发订阅帧）。
+                    updateSubscribeInterval(now, ready)
                 }
                 // ROADMAP F3：WiFi/定时停采链每 tick 判定（带 5min 防抖）。
                 // 命中 → setSamplingEnabled(false)；退出 → 恢复 true。
@@ -523,6 +526,22 @@ class BydControlService : Service() {
         }
     }
 
+    /**
+     * E5 订阅节拍自适应（只发订阅帧，不触发车控）：
+     * - 停采场景（SamplingPolicy PAUSED）→ PAUSED（60s 慢推，不退订）；
+     * - 屏幕亮（前台活跃）→ ACTIVE（5s，官方「实时」节奏）；
+     * - 其余（息屏未直连/离场）→ BACKGROUND（30s 兜底）。
+     * 模式变化才发订阅帧：setIntervalMode 内部按模式去重，同模式重复调用是 no-op。
+     */
+    private fun updateSubscribeInterval(now: Long, ready: Boolean) {
+        val screenOn = getSystemService(PowerManager::class.java)?.isInteractive == true
+        val mode = when {
+            samplingDecision.mode == SamplingMode.PAUSED -> SubscribeIntervalMode.PAUSED
+            screenOn -> SubscribeIntervalMode.ACTIVE
+            else -> SubscribeIntervalMode.BACKGROUND
+        }
+        runCatching { controller.setIntervalMode(mode) }
+    }
     /**
      * 采样策略：每 5s 评估一次，只在模式变化时下发控制器。
      *
