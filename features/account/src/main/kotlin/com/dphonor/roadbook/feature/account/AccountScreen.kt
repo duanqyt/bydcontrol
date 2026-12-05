@@ -56,6 +56,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dphonor.roadbook.data.key.KeyLifecyclePrefs
+import com.dphonor.roadbook.data.key.LifecycleState
 import com.dphonor.roadbook.designsystem.components.actions.FilterChipRow
 import com.dphonor.roadbook.designsystem.components.actions.PrimaryButton
 import com.dphonor.roadbook.designsystem.components.actions.QuietButton
@@ -96,6 +98,7 @@ fun AccountScreen(
     var showScanSheet by rememberSaveable { mutableStateOf(false) }
     var showRemoveDialog by rememberSaveable { mutableStateOf(false) }
     var showDiStatus by rememberSaveable { mutableStateOf(false) }
+    var reauthorizeTick by rememberSaveable { mutableStateOf(0) }  // 重授权计数器：递增时重新出码
 
     val keyUi by keyProvisioner.ui.collectAsStateWithLifecycle()
     val logUi by commandLog.entries.collectAsStateWithLifecycle()
@@ -107,6 +110,14 @@ fun AccountScreen(
     LaunchedEffect(keyUi?.hasKey) {
         keyUi?.let { keyAuthorized = it.hasKey }
     }
+    // F5：重授权触发——撤销旧钥匙（revoke）后立即走扫码授权链（start）。
+    LaunchedEffect(reauthorizeTick) {
+        if (reauthorizeTick > 0) {
+            keyProvisioner.revoke()
+            keyAuthorized = false
+            keyProvisioner.start()  // start 内部走 provisioner.createQr（复用既有扫码授权链）
+        }
+    }
 
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     // F1：登录会话管理器（含冷启动回读）；restore 失败一律回到未登录态，不硬造成功假象。
@@ -115,14 +126,44 @@ fun AccountScreen(
     LaunchedEffect(diSessionManager) { diSession = diSessionManager.restore() }
     val diConfigured = diSession != null
 
+    // F5：生命周期状态（data/key/KeyLifecyclePrefs，本机估算口径）
+    val keyLifecycle = remember(appContext) { KeyLifecyclePrefs(appContext) }
+    var lifecycleTick by rememberSaveable { mutableStateOf(0) }  // 导入/授权后手动刷新
+    val lifecycleNow = remember(lifecycleTick, keyUi?.hasKey) { System.currentTimeMillis() }
+    val lifecycleSnapshot = remember(lifecycleNow, keyUi?.hasKey, lifecycleTick) {
+        keyLifecycle.snapshot(lifecycleNow)
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         AccountContent(
             keyAuthorized = keyAuthorized,
             keyMasked = keyUi?.keyMasked.orEmpty(),
             boundMac = keyUi?.boundMac.orEmpty(),
             logs = logUi,
+            lifecycleState = lifecycleSnapshot.state,
             onScanKey = { showScanSheet = true },
             onRemoveKey = { showRemoveDialog = true },
+            onRefreshKey = {
+                // 临期刷新：撤销旧钥匙 + 立即走扫码授权链（生成新 DK 替换旧的）
+                reauthorizeTick++
+            },
+            onExportKey = {
+                // 换机导出：明文 JSON 由 SecretStore 加密后上剪贴板
+                val bundlePlain = keyLifecycle.exportBundle(System.currentTimeMillis())
+                if (bundlePlain != null) {
+                    val cipher = runCatching {
+                        com.dphonor.roadbook.data.security.SecretStore.encrypt(appContext, bundlePlain)
+                    }.getOrNull()
+                    if (cipher != null) {
+                        val cm = appContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                            as? android.content.ClipboardManager
+                        cm?.setPrimaryClip(
+                            android.content.ClipData.newPlainText("byd_key_backup", cipher)
+                        )
+                    }
+                }
+                lifecycleTick++
+            },
             onOpenDiStatus = { showDiStatus = true }
         )
 
@@ -165,8 +206,11 @@ private fun AccountContent(
     keyMasked: String,
     boundMac: String,
     logs: List<CommandLogEntry>,
+    lifecycleState: LifecycleState = LifecycleState.UNKNOWN,
     onScanKey: () -> Unit,
     onRemoveKey: () -> Unit,
+    onRefreshKey: () -> Unit = {},
+    onExportKey: () -> Unit = {},
     onOpenDiStatus: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -199,8 +243,11 @@ private fun AccountContent(
                     keyAuthorized = keyAuthorized,
                     keyMasked = keyMasked,
                     boundMac = boundMac,
+                    lifecycleState = lifecycleState,
                     onScanKey = onScanKey,
-                    onRemoveKey = onRemoveKey
+                    onRemoveKey = onRemoveKey,
+                    onRefreshKey = onRefreshKey,
+                    onExportKey = onExportKey
                 )
                 DiChannelEntryCard(onOpen = onOpenDiStatus)
                 OperationLogCard(logs = logs)
@@ -243,8 +290,11 @@ private fun AccountKeyCard(
     keyAuthorized: Boolean,
     keyMasked: String,
     boundMac: String,
+    lifecycleState: LifecycleState = LifecycleState.UNKNOWN,
     onScanKey: () -> Unit,
-    onRemoveKey: () -> Unit
+    onRemoveKey: () -> Unit,
+    onRefreshKey: () -> Unit = {},
+    onExportKey: () -> Unit = {}
 ) {
     val roadbookColors = RoadbookTheme.colors
 
@@ -295,6 +345,37 @@ private fun AccountKeyCard(
             label = stringResource(R.string.account_key_vehicle_label),
             value = if (boundMac.isNotBlank()) boundMac else stringResource(R.string.account_key_vehicle_value)
         )
+        // F5 生命周期状态行：仅授权后显示（无钥匙时无生命周期可言）
+        if (keyAuthorized) {
+            val lifecycleLabelRes = when (lifecycleState) {
+                LifecycleState.NORMAL -> R.string.account_key_lifecycle_normal
+                LifecycleState.EXPIRING -> R.string.account_key_lifecycle_expiring
+                LifecycleState.EXPIRED -> R.string.account_key_lifecycle_expired
+                LifecycleState.UNKNOWN -> R.string.account_key_lifecycle_unknown
+            }
+            val lifecycleTone = when (lifecycleState) {
+                LifecycleState.NORMAL -> StatusTone.Success
+                LifecycleState.EXPIRING -> StatusTone.Warning
+                LifecycleState.EXPIRED -> StatusTone.Danger
+                LifecycleState.UNKNOWN -> StatusTone.Neutral
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.account_key_lifecycle_label),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = roadbookColors.textMuted,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(RoadbookTheme.Spacing.sm))
+                StatusPill(
+                    text = stringResource(lifecycleLabelRes),
+                    tone = lifecycleTone
+                )
+            }
+        }
         Text(
             text = stringResource(R.string.account_key_note),
             style = MaterialTheme.typography.bodySmall,
@@ -305,20 +386,54 @@ private fun AccountKeyCard(
             label = stringResource(R.string.account_key_scan),
             onClick = onScanKey
         )
-        // 移除授权：灰字次要样式；未授权时钥匙不存在，「移除」按钮直接隐藏而非置灰。
         if (keyAuthorized) {
-            TextButton(
-                onClick = onRemoveKey,
-                modifier = Modifier
-                    .align(Alignment.End)
-                    .heightIn(min = RoadbookTheme.Size.touchMin),
-                contentPadding = PaddingValues(horizontal = RoadbookTheme.Spacing.sm),
-                colors = ButtonDefaults.textButtonColors(contentColor = roadbookColors.textSecondary)
-            ) {
-                Text(
-                    text = stringResource(R.string.account_key_remove),
-                    style = MaterialTheme.typography.labelLarge
+            // F5 临期刷新入口：EXPIRING 或 EXPIRED 时可见（其他状态隐藏不提示）
+            if (lifecycleState == LifecycleState.EXPIRING || lifecycleState == LifecycleState.EXPIRED) {
+                PrimaryButton(
+                    label = stringResource(R.string.account_key_refresh),
+                    onClick = onRefreshKey
                 )
+            }
+            // 次要操作行：换机导出 / 重授权 / 移除授权（灰字，行内横排）
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    onClick = onExportKey,
+                    contentPadding = PaddingValues(horizontal = RoadbookTheme.Spacing.sm),
+                    colors = ButtonDefaults.textButtonColors(contentColor = roadbookColors.textSecondary)
+                ) {
+                    Text(
+                        text = stringResource(R.string.account_key_export),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+                TextButton(
+                    onClick = {
+                        // 重授权：撤销旧钥匙 → 立即走扫码授权链（reauthorizeTick 由外层 LaunchedEffect 接管）
+                        onRefreshKey()
+                    },
+                    contentPadding = PaddingValues(horizontal = RoadbookTheme.Spacing.sm),
+                    colors = ButtonDefaults.textButtonColors(contentColor = roadbookColors.textSecondary)
+                ) {
+                    Text(
+                        text = stringResource(R.string.account_key_reauthorize),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+                TextButton(
+                    onClick = onRemoveKey,
+                    modifier = Modifier.heightIn(min = RoadbookTheme.Size.touchMin),
+                    contentPadding = PaddingValues(horizontal = RoadbookTheme.Spacing.sm),
+                    colors = ButtonDefaults.textButtonColors(contentColor = roadbookColors.textSecondary)
+                ) {
+                    Text(
+                        text = stringResource(R.string.account_key_remove),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
             }
         }
     }

@@ -13,6 +13,16 @@
     <string name="account_key_scan">扫码授权钥匙</string>
     <string name="account_key_remove">移除授权</string>
 
+    <!-- F5 钥匙生命周期：状态行 / 临期刷新 / 换机导出 / 重授权 -->
+    <string name="account_key_lifecycle_label">授权状态</string>
+    <string name="account_key_lifecycle_normal">正常</string>
+    <string name="account_key_lifecycle_expiring">临期（请刷新）</string>
+    <string name="account_key_lifecycle_expired">已过期</string>
+    <string name="account_key_lifecycle_unknown">未知</string>
+    <string name="account_key_refresh">刷新钥匙授权</string>
+    <string name="account_key_export">导出换机备份</string>
+    <string name="account_key_reauthorize">重授权</string>
+
     <string name="account_remove_dialog_title">移除钥匙授权？</string>
     <string name="account_remove_dialog_message">将清除本机保存的车钥匙授权，不影响账号与车辆状态。</string>
     <string name="account_remove_confirm">确认移除</string>
