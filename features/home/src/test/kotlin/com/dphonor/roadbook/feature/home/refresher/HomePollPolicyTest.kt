@@ -53,4 +53,83 @@ class HomePollPolicyTest {
         // 未来时间戳（时钟回拨保护）：视为新鲜，跳过本轮
         assertTrue(HomePollPolicy.shouldSkipPoll(lastPushAt = now + 1L, now = now))
     }
+
+    // ---- 确认冲刺窗口（控制反馈提速 2026-12-05）----
+
+    @Test
+    fun sprintWindow_within10s_enters() {
+        val actionAt = 100_000L
+        // 动作后 0~9.9s 内都处于冲刺窗口
+        assertTrue(HomePollPolicy.inSprintWindow(lastActionAt = actionAt, now = actionAt))
+        assertTrue(HomePollPolicy.inSprintWindow(lastActionAt = actionAt, now = actionAt + 9_999L))
+        assertTrue(HomePollPolicy.inSprintWindow(lastActionAt = actionAt, now = actionAt + 1L))
+    }
+
+    @Test
+    fun sprintWindow_after10s_exits_fallsBackToLadder() {
+        val actionAt = 100_000L
+        // 恰好 10s 边界：窗口结束（< 10s 才算在窗内），自动回落阶梯
+        assertFalse(HomePollPolicy.inSprintWindow(lastActionAt = actionAt, now = actionAt + 10_000L))
+        assertFalse(HomePollPolicy.inSprintWindow(lastActionAt = actionAt, now = actionAt + 10_001L))
+        // 回落后按原阶梯：前 30s 快档 2s
+        assertEquals(
+            2_000L,
+            HomePollPolicy.nextIntervalMs(
+                sinceResumedMs = 5_000L,
+                lastActionAt = actionAt,
+                now = actionAt + 10_000L,
+            ),
+        )
+        // 回落后按原阶梯：30s 后慢档 15s
+        assertEquals(
+            15_000L,
+            HomePollPolicy.nextIntervalMs(
+                sinceResumedMs = 40_000L,
+                lastActionAt = actionAt,
+                now = actionAt + 10_000L,
+            ),
+        )
+    }
+
+    @Test
+    fun nextInterval_sprintPriorityOverLadder() {
+        val actionAt = 100_000L
+        // 冲刺窗口优先于阶梯（即使进前台已超 30s，动作后仍在冲刺）
+        assertEquals(
+            500L,
+            HomePollPolicy.nextIntervalMs(
+                sinceResumedMs = 60_000L,
+                lastActionAt = actionAt,
+                now = actionAt + 100L,
+            ),
+        )
+        // 从未动作（lastActionAt=0）：纯阶梯行为（向后兼容旧签名）
+        assertEquals(2_000L, HomePollPolicy.nextIntervalMs(sinceResumedMs = 0L))
+        assertEquals(15_000L, HomePollPolicy.nextIntervalMs(sinceResumedMs = 30_000L))
+    }
+
+    @Test
+    fun nextInterval_sprintBoundary_exactEdge() {
+        val actionAt = 100_000L
+        // 边界反例复核：窗口内最后 1ms 仍 500ms；第 10s 整即回落阶梯
+        assertEquals(
+            500L,
+            HomePollPolicy.nextIntervalMs(sinceResumedMs = 0L, lastActionAt = actionAt, now = actionAt + 9_999L),
+        )
+        assertEquals(
+            2_000L,
+            HomePollPolicy.nextIntervalMs(sinceResumedMs = 0L, lastActionAt = actionAt, now = actionAt + 10_000L),
+        )
+    }
+
+    @Test
+    fun shouldSkipPoll_pushFreshStillSkipsDuringSprint() {
+        val actionAt = 100_000L
+        val now = actionAt + 2_000L
+        // 冲刺期内推送新鲜（3s 前到过 0x36/0x32）：仍然跳过云端拉取，只读缓存
+        assertTrue(HomePollPolicy.inSprintWindow(lastActionAt = actionAt, now = now))
+        assertTrue(HomePollPolicy.shouldSkipPoll(lastPushAt = now - 3_000L, now = now))
+        // 冲刺期内推送已过期（15s 前到过）：不跳过，500ms 轮询照常打云端
+        assertFalse(HomePollPolicy.shouldSkipPoll(lastPushAt = now - 15_000L, now = now))
+    }
 }

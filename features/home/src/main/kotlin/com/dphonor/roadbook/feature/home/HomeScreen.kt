@@ -248,6 +248,11 @@ private fun HomeContent(
     var lockReviewing by remember { mutableStateOf(false) }
     // 二次确认目标：start=启动、flameout=熄火、windows=关车窗、trunk=开关后备箱、vent=透气
     var confirmAction by remember { mutableStateOf<String?>(null) }
+
+    // 确认冲刺窗口（控制反馈提速 2026-12-05）：最近一次控制动作（Sent/Confirmed 回执）
+    // 时刻；10s 内 HomePollPolicy 进入 CONFIRM_SPRINT（500ms 轮询），结束自动回落阶梯。
+    // 写入点在 runConfirmed / runCloud / perform 的动作回执处。
+    var lastActionAt by remember { mutableStateOf(0L) }
     // 滚动状态：驱动顶栏下缘的滚动边缘渐隐（skill §6、原型 .scroll-edge）
     val scrollState = rememberLazyListState()
     val appContext = LocalContext.current.applicationContext
@@ -321,6 +326,8 @@ private fun HomeContent(
             localNoticeTone = HomeNoticeTone.Warning
             return
         }
+        // BLE 动作已下发：进入确认冲刺窗口（500ms 轮询 ×10s + 推送帧直刷 UI）。
+        lastActionAt = System.currentTimeMillis()
         when (kind) {
             "start" -> controller.run(ActionId.ENGINE_START, "启动") { result ->
                 localNotice = when (result) {
@@ -408,7 +415,9 @@ private fun HomeContent(
     // 之后每 15s（稳定期；BLE 推送帧 <10s 内到过则跳过本轮云端拉取——推送数据比云端新，
     // 还省接口调用）。退后台自动停（repeatOnLifecycle），后台兜底由 BydControlService 负责。
     // 轮询全部静默：失败不弹横幅、不转圈，车况有新值就原地更新；显式反馈只留给下拉刷新。
-    // 动作后的 refreshNow() 仍会立即补拉，不受阶梯影响。
+    // 确认冲刺窗口（控制反馈提速）：控制动作 Sent/Confirmed 后 10s 内每 500ms 轮询一次，
+    // 覆盖「车端执行要 1-2s、固定补拉可能拉到旧状态」的窗口；冲刺期内推送新鲜仍跳过云端
+    // （推送帧已直进缓存，UI 随 updates 流重组），窗口结束自动回落阶梯。
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -416,8 +425,15 @@ private fun HomeContent(
             val resumedAt = System.currentTimeMillis()
             while (true) {
                 val sinceResumed = System.currentTimeMillis() - resumedAt
-                delay(HomePollPolicy.nextIntervalMs(sinceResumed))
-                // 推送新鲜跳过：0x36/0x32 推送帧 10s 内到过 → 不打云端（数据还比云端新）。
+                delay(
+                    HomePollPolicy.nextIntervalMs(
+                        sinceResumedMs = sinceResumed,
+                        lastActionAt = lastActionAt,
+                        now = System.currentTimeMillis(),
+                    )
+                )
+                // 推送新鲜跳过：0x36/0x32 推送帧 10s 内到过 → 不打云端（数据还比云端新）；
+                // 冲刺期同样生效——推送帧已直进缓存，本轮只读缓存。
                 if (HomePollPolicy.shouldSkipPoll(
                         lastPushAt = VehicleStateCache.lastPushAt,
                         now = System.currentTimeMillis(),
@@ -484,6 +500,8 @@ private fun HomeContent(
             return
         }
         ble?.log("发送：$label")
+        // 云端动作已发出：进入确认冲刺窗口（500ms 轮询 ×10s，云端模式反馈提速）。
+        lastActionAt = System.currentTimeMillis()
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val login = channel.login()
             if (login.isFailure) {
