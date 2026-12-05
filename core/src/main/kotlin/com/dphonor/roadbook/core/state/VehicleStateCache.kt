@@ -29,6 +29,20 @@ import kotlinx.coroutines.flow.update
 object VehicleStateCache {
     private fun now(): Long = System.currentTimeMillis()
 
+    /**
+     * 最近一次 BLE 订阅推送帧（0x36/0x32）到达的本机时间戳（ms，0=从未收到）。
+     * E5 轮询降频用：首页轮询前读该值，推送 <10s 内到过则跳过云端拉取
+     * （推送数据比云端新，省接口调用）。@Volatile：推送线程写 / 轮询协程读，跨线程可见。
+     */
+    @Volatile
+    var lastPushAt: Long = 0L
+        private set
+
+    /** 推送帧到达时间戳（仅订阅推送帧路径调用；时间由调用方取本机时钟）。 */
+    fun notePushAt(atMs: Long) {
+        if (atMs > lastPushAt) lastPushAt = atMs
+    }
+
     private fun <T> field(value: T?): Field<T> = Field(value, Source.LOCAL, now())
 
     private val _state = MutableStateFlow(initial())
@@ -315,7 +329,10 @@ object VehicleStateCache {
     fun refresh() = _state.update { it.copy(observedAt = now(), stale = false) }
 
     /** 仅限单元测试：恢复为全未知初始态（object 单例跨测试隔离用）。 */
-    fun resetForTest() = _state.update { initial() }
+    fun resetForTest() {
+        _state.update { initial() }
+        lastPushAt = 0L
+    }
 
     private fun initial(): VehicleSnapshot {
         return VehicleSnapshot(

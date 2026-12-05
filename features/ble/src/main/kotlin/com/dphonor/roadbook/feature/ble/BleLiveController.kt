@@ -24,11 +24,10 @@ import com.dphonor.roadbook.core.protocol.ConnectReason
 import com.dphonor.roadbook.core.runtime.GuardEngine
 import com.dphonor.roadbook.core.runtime.KeyValueStore
 import com.dphonor.roadbook.core.runtime.LockByteCalibration
-import com.dphonor.roadbook.core.runtime.gearNameFrom36
 import com.dphonor.roadbook.core.runtime.parse32
-import com.dphonor.roadbook.core.runtime.parse36
 import com.dphonor.roadbook.core.runtime.presence.PresenceState
 import com.dphonor.roadbook.core.runtime.presence.RssiBus
+import com.dphonor.roadbook.protocol.real.Frame36RichParser
 import com.dphonor.roadbook.protocol.real.LegacyBleCoordinator
 import com.dphonor.roadbook.protocol.real.StatusSubscriber
 import com.dphonor.roadbook.data.automation.AutomationSettings
@@ -258,11 +257,14 @@ class BleLiveController(
     /**
      * 状态订阅推送消费：
      * - 0x32：解析锁/车窗/电源/挡位原始字节，锁字节两点标定完成后写入缓存；
-     * - 0x36：解析电源/挡位并写入缓存；
+     * - 0x36：富车况位域（Frame36RichParser，qinl decode36 位域表）→ 电源/挡位/车门码写缓存；
      * - 0x23/0x28：依赖车机 so，本轮不解析，只保留原始帧日志。
      */
     private fun handleStatePush(frameType: Int, raw: ByteArray) {
         log("订阅推送 0x${frameType.toString(16)} ${raw.size}B 原始帧已记录（0x23/0x28 偏移待标定）")
+        // 推送新鲜度戳（E5 轮询降频用）：0x36/0x32 任一推送帧到达即更新，
+        // VehicleStatusRefresher.shouldSkipPoll 读该值决定是否跳过云端拉取。
+        VehicleStateCache.notePushAt(System.currentTimeMillis())
         when (frameType) {
             0x32 -> handleLockFrame(raw)
             0x36 -> handleConditionFrame(raw)
@@ -355,28 +357,40 @@ class BleLiveController(
             emptyMap()
         }
 
-    /** 0x36：startState 1=OFF / 2=ON，gearState 1..4=P/R/N/D；字段为 null 不写入。 */
+    /**
+     * 0x36 富车况位域解析（E5，qinl decode36 位域表）：
+     * - 电源 startState 1=OFF / 2=ON（与旧 parse36 语义一致，加 INIT/DISABLE 三档）；
+     * - 挡位 gearState 1..4=P/R/N/D，未知值不猜；
+     * - 车门码 doorCode 0=全关 / 1=尾门开 / 2=其他门开 → trunkOpen/anyDoorOpen 写缓存；
+     * - 泊车 tcp 辅助状态只记日志（真机抓包比对位域后再决定是否进缓存）；
+     * - 电量/续航/温度不在 0x36 帧内（0x3D so 位域，未标定 TODO），绝不猜测填充。
+     */
     private fun handleConditionFrame(raw: ByteArray) {
-        val frame = parse36(raw)
-        if (frame == null) {
+        val rich = Frame36RichParser.parse(raw)
+        if (rich == null) {
             log("0x36 解析失败：短帧 ${raw.size}B（位域表需≥13B）或帧类型不符，忽略")
             return
         }
-        val powerName = when (frame.startState) {
-            1 -> "OFF"
-            2 -> "ON"
+        val powerName = when (rich.powerState) {
+            Frame36RichParser.Power36.OFF -> "OFF"
+            Frame36RichParser.Power36.ON -> "ON"
             else -> null
         }
-        val gearName = frame.gearState?.let { gearNameFrom36(it) }
+        val gearName = rich.gearName
         if (powerName != null || gearName != null) {
             VehicleStateCache.applyVehicleStatus(
                 StatusFields(powerStateName = powerName, gearName = gearName)
             )
         }
+        if (rich.trunkOpen != null) {
+            VehicleStateCache.setTrunk(rich.trunkOpen == true)
+        }
         log(
-            "0x36 电源=${powerName ?: "未知"}(start=${frame.startState}, raw=${frame.powerRaw}) " +
-                "挡位=${gearName ?: "未知"}(raw=${frame.gearState}) " +
-                "钥匙位=${frame.keyPos} 车门=${frame.doorCode}"
+            "0x36 电源=${powerName ?: "未知"}(start=${rich.powerState?.name ?: "-"}) " +
+                "挡位=${gearName ?: "未知"} " +
+                "门码=${rich.doorCode}(尾门=${rich.trunkOpen ?: "未知"}) " +
+                "钥匙位=${rich.keyPosRaw} 提示码=${rich.hintCodeRaw} " +
+                "tcp[mode=${rich.tcpModeRaw} state=${rich.tcpStateRaw} 剩余=${rich.tcpRemainCm}cm]"
         )
     }
 
