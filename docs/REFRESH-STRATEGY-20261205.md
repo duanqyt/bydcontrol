@@ -112,3 +112,41 @@ evRangeKm/insideTempC 等槽位已存在）。
 
 安全边界：订阅 interval 变化只发订阅指令帧（合法 BLE 控制，只改车端推送节拍），
 不触发任何控车指令；所有解析对未知偏移/未知码值返回 null（不猜），绝不编造车况。
+
+## 七、控制反馈提速（2026-12-05，6 个独立 commit，前缀 feat(feedback)）
+
+### 时延构成表（旧 vs 新）
+
+| 阶段 | 旧路径（最坏 7~8s） | 新路径（BLE 预期 ≤5s / 云端 ≤3s） |
+|---|---|---|
+| 动作下发 → UI「已发出」 | 立即 | 立即（不变） |
+| 车端执行完成 → 车端结果到达手机 | BLE 推送帧 5s 节拍内（0.5~5s） | 同左（0.5~5s） |
+| 结果落缓存 → UI 渲染 | **等下一次轮询回调（2s/15s，最坏 +15s）** | **updates 版本流直刷（≈0s，帧落盘即重组）** |
+| 云端兜底补拉 | 固定 2s 补一次（可能两次都拉到旧状态） | 云端模式 500ms/1.5s/3s 三连（总有一次落在执行完成后）；BLE 保持立即+2s |
+| 尾门/关窗结果确认 | 固定 delay(3s) 后单次拉取 | 删固定等待：缓存流直刷 + 冲刺窗口 500ms 轮询兜底 |
+| 锁/解锁确认翻转 | 等 CloudLockReviewer（15s 窗口起） | 0x32 帧锁态与期望一致 → 立即翻「已确认」Success（不等云端）；10s 内未命中回落兜底 |
+| 轮询节奏（动作后 10s） | 阶梯 2s/15s | CONFIRM_SPRINT 500ms（推送新鲜仍跳过云端只读缓存） |
+
+### 预期端到端时延
+
+| 模式 | 旧（最坏） | 新（预期） | 关键改动 |
+|---|---|---|---|
+| BLE（车在身边，推送正常） | 最坏 7~8s（5s 推送节拍 + 轮询渲染错拍 + 复核链） | **≤5s**（推送帧到达即渲染；锁/解锁另有 0x32 期望命中即时翻转） | updates 流直刷（时延砍半的关键）+ 期望锁态流提前翻转 |
+| 云端（未连 BLE） | 车端执行 1-2s + 轮询错拍（最坏 7~8s） | **≤3s**（500ms/1.5s/3s 三连补拉总有一次命中 + Confirmed 回执即时文案） | 补拉三连覆盖执行窗口 |
+
+### 实现落点（feat(feedback) 文件索引）
+
+| 模块 | 文件 | 内容 |
+|---|---|---|
+| core | state/VehicleStateCache.kt | updates: StateFlow<Long> 版本号流（实际写入才 bump，StateFlow=replay 最新一版+合并防背压） |
+| features/home | HomeScreen.kt | 顶层 collect updates 驱动重组；lockExpectationFlow 消费（已发出→已确认）；refreshNow 云端三连补拉；windows/trunk 删 delay(3s) |
+| features/home | refresher/HomePollPolicy.kt | CONFIRM_SPRINT_WINDOW_MS=10s / CONFIRM_SPRINT_INTERVAL_MS=500ms，冲刺优先于阶梯 |
+| features/ble | BleLiveController.kt | lockExpectationFlow: StateFlow<LockExpectationState>（expectLock 写入 / 0x32 一致即消费清空） |
+
+### 验证（编译+单测，无真实控车）
+
+- `:core:test` 全绿（VehicleStateCacheUpdatesTest 9 用例：版本起点/单调/replay/空帧不 bump/突发合并/并发不重号/云端 patch/notePushAt 不触发 UI）
+- `:features:home:test` 全绿（HomePollPolicyTest 新增 5 用例：冲刺进入/退出边界/优先级/精确边界/推送新鲜跳过在冲刺期仍生效）
+- `:service:test`、`:app:assembleDebug` 全绿（见 ROADMAP E5 注记）
+
+真机待验证：BLE 推送帧 5s 节拍下的端到端体感、0x32 期望命中率（锁字节两点标定完成率）、云端三连补拉的风控观察。
