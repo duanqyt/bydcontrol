@@ -29,6 +29,20 @@ android {
         buildConfig = true
         compose = true
     }
+
+    // ROADMAP E5（任务板 T044）：release 构建开启代码收缩与资源收缩。
+    // 启动耗时/日耗电指标需真机 measure（Macrobenchmark + battery historian），
+    // 本机无法测量——E5 在 ROADMAP 标 partial。
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+        }
+    }
 }
 
 dependencies {
