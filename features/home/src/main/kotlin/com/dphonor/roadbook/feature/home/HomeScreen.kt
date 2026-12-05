@@ -94,8 +94,6 @@ import com.dphonor.roadbook.designsystem.components.actions.StatusTone
 import com.dphonor.roadbook.designsystem.components.actions.ValueTile
 import com.dphonor.roadbook.designsystem.components.control.RoundControl
 import com.dphonor.roadbook.designsystem.components.feedback.ErrorBanner
-import com.dphonor.roadbook.designsystem.components.feedback.ResultRibbon
-import com.dphonor.roadbook.designsystem.components.feedback.ResultRibbonTone
 import com.dphonor.roadbook.designsystem.components.feedback.Skeleton
 import com.dphonor.roadbook.designsystem.components.forms.SegmentedControl
 import com.dphonor.roadbook.designsystem.components.forms.SwitchRow
@@ -229,6 +227,8 @@ private fun HomeContent(
     onRefresh: () -> Unit = {},
 ) {
     var localNotice by remember { mutableStateOf<String?>(null) }
+    // U6（P1-13）：结果三态——与 localNotice 同步赋值，HomeRibbon 据此映射配色。
+    var localNoticeTone by remember { mutableStateOf(HomeNoticeTone.Info) }
     // 锁车/解锁指令已下发、但车况尚未确认：主操作卡下方常驻“等待车况确认”，
     // 不再用 ACK 直接改写“已锁/未锁”。
     var lockReviewing by remember { mutableStateOf(false) }
@@ -304,6 +304,7 @@ private fun HomeContent(
         val controller = ble
         if (controller == null) {
             localNotice = textNotConnected
+            localNoticeTone = HomeNoticeTone.Warning
             return
         }
         when (kind) {
@@ -313,6 +314,11 @@ private fun HomeContent(
                     is CommandResult.Failed -> textFailedTemplate.format(result.error.userMessage)
                     else -> null
                 }
+                localNoticeTone = when (result) {
+                    is CommandResult.Confirmed -> HomeNoticeTone.Success
+                    is CommandResult.Failed -> HomeNoticeTone.Error
+                    else -> HomeNoticeTone.Info
+                }
             }
             "flameout" -> controller.run(ActionId.ENGINE_STOP, "熄火") { result ->
                 localNotice = when (result) {
@@ -320,18 +326,28 @@ private fun HomeContent(
                     is CommandResult.Failed -> textFailedTemplate.format(result.error.userMessage)
                     else -> null
                 }
+                localNoticeTone = when (result) {
+                    // 熄火没有车况即时确认，措辞是「已下发」：Warning，不算成功。
+                    is CommandResult.Confirmed -> HomeNoticeTone.Warning
+                    is CommandResult.Failed -> HomeNoticeTone.Error
+                    else -> HomeNoticeTone.Info
+                }
             }
             "windows" -> controller.run(ActionId.WINDOWS_CLOSE, "关车窗") { result ->
                 when (result) {
                     is CommandResult.Confirmed, is CommandResult.Sent -> {
                         // 不乐观改写“车窗已关”；3s 后拉一次车况，让车端样本确认。
                         localNotice = textWindowsClosed
+                        localNoticeTone = HomeNoticeTone.Warning
                         scope.launch {
                             delay(3_000)
                             VehicleStatusRefresher.refresh(appContext, silent = true)
                         }
                     }
-                    is CommandResult.Failed -> localNotice = textFailedTemplate.format(result.error.userMessage)
+                    is CommandResult.Failed -> {
+                        localNotice = textFailedTemplate.format(result.error.userMessage)
+                        localNoticeTone = HomeNoticeTone.Error
+                    }
                     else -> Unit
                 }
             }
@@ -345,12 +361,16 @@ private fun HomeContent(
                         is CommandResult.Confirmed, is CommandResult.Sent -> {
                             // 尾门状态以车况回读为准，不用回执直接翻转。
                             localNotice = if (open) textTrunkCloseSent else textTrunkOpenSent
+                            localNoticeTone = HomeNoticeTone.Warning
                             scope.launch {
                                 delay(3_000)
                                 VehicleStatusRefresher.refresh(appContext, silent = true)
                             }
                         }
-                        is CommandResult.Failed -> localNotice = textFailedTemplate.format(result.error.userMessage)
+                        is CommandResult.Failed -> {
+                            localNotice = textFailedTemplate.format(result.error.userMessage)
+                            localNoticeTone = HomeNoticeTone.Error
+                        }
                         else -> Unit
                     }
                 }
@@ -432,6 +452,7 @@ private fun HomeContent(
         val channel = VehicleStatusRefresher.cloudChannel(appContext)
         if (channel == null) {
             localNotice = textNotAuthorized
+            localNoticeTone = HomeNoticeTone.Warning
             ble?.log("发送：$label", error = true)
             ble?.log("失败：未授权（无云端会话）", error = true)
             return
@@ -444,6 +465,7 @@ private fun HomeContent(
                 ble?.log("$label 失败：云端登录失败（$msg）", error = true)
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                     localNotice = textCloudLoginFailedTemplate.format(msg)
+                    localNoticeTone = HomeNoticeTone.Error
                 }
                 onDone?.invoke(
                     CommandResult.Failed("", Channel.CLOUD, AppError.CloudAuth, retryable = false),
@@ -468,14 +490,17 @@ private fun HomeContent(
                             if (wasTempAway) ble?.log("解锁成功：临时下车已取消")
                         }
                         localNotice = textActionConfirmedTemplate.format(label)
+                        localNoticeTone = HomeNoticeTone.Success
                         ble?.log("$label 已确认（云端）")
                     }
                     is CommandResult.Sent -> {
                         localNotice = textActionSentTemplate.format(label)
+                        localNoticeTone = HomeNoticeTone.Warning
                         ble?.log("$label 已发出（云端）")
                     }
                     is CommandResult.Failed -> {
                         localNotice = textFailedTemplate.format(result.error.userMessage)
+                        localNoticeTone = HomeNoticeTone.Error
                         ble?.log("$label 失败：${result.error.userMessage}", error = true)
                     }
                 }
@@ -510,11 +535,17 @@ private fun HomeContent(
                                     )
                                     lockReviewing = false
                                     localNotice = reviewResult.label
+                                    localNoticeTone = when {
+                                        reviewResult.confirmed -> HomeNoticeTone.Success
+                                        reviewResult.contradicted -> HomeNoticeTone.Error
+                                        else -> HomeNoticeTone.Warning
+                                    }
                                 }
                             }
                             is CommandResult.Failed -> {
                                 lockReviewing = false
                                 localNotice = textFailedTemplate.format(result.error.userMessage)
+                                localNoticeTone = HomeNoticeTone.Error
                             }
                         }
                     }
@@ -526,6 +557,7 @@ private fun HomeContent(
                         if (result is CommandResult.Confirmed) {
                             VehicleStateCache.setAc(!turnOff)
                             localNotice = if (turnOff) textAcOff else textAcOn
+                            localNoticeTone = HomeNoticeTone.Success
                         }
                     }
                 }
@@ -538,100 +570,128 @@ private fun HomeContent(
                 else -> Unit
             }
         } else {
-        val controller = ble
-        if (controller == null) {
-            localNotice = textNotConnected
-        } else {
-            when (id) {
-                ACTION_LOCK -> {
-                    val unlock = snapshot.locked.value == true
-                    val action = if (unlock) LockReview.Action.UNLOCK else LockReview.Action.LOCK
-                    val actionAt = System.currentTimeMillis()
-                    controller.run(
-                        if (unlock) ActionId.UNLOCK else ActionId.LOCK,
-                        if (unlock) "解锁" else "锁车",
-                    ) { result ->
-                        when (result) {
-                            is CommandResult.Confirmed, is CommandResult.Sent -> {
-                                // 回执不等于车门已锁：等动作后的新鲜车况复核再改状态。
-                                lockReviewing = true
-                                scope.launch {
-                                    val reviewResult = CloudLockReviewer.review(
-                                        context = appContext,
-                                        action = action,
-                                        actionAt = actionAt,
-                                        feedback = actionFeedback,
-                                    )
-                                    lockReviewing = false
-                                    localNotice = reviewResult.label
+                    val controller = ble
+                    if (controller == null) {
+                        localNotice = textNotConnected
+                        localNoticeTone = HomeNoticeTone.Warning
+                    } else {
+                        when (id) {
+                            ACTION_LOCK -> {
+                                val unlock = snapshot.locked.value == true
+                                val action = if (unlock) LockReview.Action.UNLOCK else LockReview.Action.LOCK
+                                val actionAt = System.currentTimeMillis()
+                                controller.run(
+                                    if (unlock) ActionId.UNLOCK else ActionId.LOCK,
+                                    if (unlock) "解锁" else "锁车",
+                                ) { result ->
+                                    when (result) {
+                                        is CommandResult.Confirmed, is CommandResult.Sent -> {
+                                            // 回执不等于车门已锁：等动作后的新鲜车况复核再改状态。
+                                            lockReviewing = true
+                                            scope.launch {
+                                                val reviewResult = CloudLockReviewer.review(
+                                                    context = appContext,
+                                                    action = action,
+                                                    actionAt = actionAt,
+                                                    feedback = actionFeedback,
+                                                )
+                                                lockReviewing = false
+                                                localNotice = reviewResult.label
+                                                localNoticeTone = when {
+                                                    reviewResult.confirmed -> HomeNoticeTone.Success
+                                                    reviewResult.contradicted -> HomeNoticeTone.Error
+                                                    else -> HomeNoticeTone.Warning
+                                                }
+                                            }
+                                        }
+                                        is CommandResult.Failed -> {
+                                            lockReviewing = false
+                                            localNotice = textFailedTemplate.format(result.error.userMessage)
+                                            localNoticeTone = HomeNoticeTone.Error
+                                            // 解锁云端兜底（P0-1）：BLE 解锁失败 → 云端 OPENDOOR。
+                                            if (unlock) tryUnlockCloudFallback(actionAt)
+                                        }
+                                    }
                                 }
                             }
-                            is CommandResult.Failed -> {
-                                lockReviewing = false
-                                localNotice = textFailedTemplate.format(result.error.userMessage)
-                                // 解锁云端兜底（P0-1）：BLE 解锁失败 → 云端 OPENDOOR。
-                                if (unlock) tryUnlockCloudFallback(actionAt)
+                            ACTION_TRUNK -> requestConfirm("trunk")
+                            ACTION_AC -> {
+                                val turnOff = snapshot.ac.value?.on == true
+                                controller.run(
+                                    if (turnOff) ActionId.AC_OFF else ActionId.AC_ON,
+                                    if (turnOff) "关空调" else "开空调",
+                                ) { result ->
+                                    when (result) {
+                                        is CommandResult.Confirmed -> {
+                                            VehicleStateCache.setAc(!turnOff)
+                                            localNotice = if (turnOff) textAcOff else textAcOn
+                                            localNoticeTone = HomeNoticeTone.Success
+                                        }
+                                        is CommandResult.Failed -> {
+                                            localNotice = textFailedTemplate.format(result.error.userMessage)
+                                            localNoticeTone = HomeNoticeTone.Error
+                                        }
+                                        else -> Unit
+                                    }
+                                }
                             }
-                        }
-                    }
-                }
-                ACTION_TRUNK -> requestConfirm("trunk")
-                ACTION_AC -> {
-                    val turnOff = snapshot.ac.value?.on == true
-                    controller.run(
-                        if (turnOff) ActionId.AC_OFF else ActionId.AC_ON,
-                        if (turnOff) "关空调" else "开空调",
-                    ) { result ->
-                        when (result) {
-                            is CommandResult.Confirmed -> {
-                                VehicleStateCache.setAc(!turnOff)
-                                localNotice = if (turnOff) textAcOff else textAcOn
-                            }
-                            is CommandResult.Failed ->
-                                localNotice = textFailedTemplate.format(result.error.userMessage)
-                            else -> Unit
-                        }
-                    }
-                }
-                ACTION_FLASH -> controller.run(ActionId.FLASH, "闪灯") { result ->
-                    localNotice = if (result is CommandResult.Failed) {
-                        textFailedTemplate.format(result.error.userMessage)
-                    } else {
-                        textFlashSent
-                    }
-                }
-                ACTION_WINDOWS -> requestConfirm("windows")
-                ACTION_FIND -> controller.run(ActionId.FIND, "寻车") { result ->
-                    localNotice = if (result is CommandResult.Failed) {
-                        textFailedTemplate.format(result.error.userMessage)
-                    } else {
-                        textFindSent
-                    }
-                }
-                ACTION_START -> requestConfirm("start")
-                ACTION_FLAMEOUT -> requestConfirm("flameout")
-                ACTION_VENT -> {
-                    // 透气（qinl VehicleScreen.kt:528-532 语义）：BleMode.REAL 才是「BLE 直连态」。
-                    // BLE 通道不支持降窗（WINDOWS_VENT 无 BleAction 映射），真实下发会被
-                    // coordinator 以 Unsupported 拒绝，此时按 qinl 口径提示切云端；
-                    // DEMO（车控未启用）不走下发，只引导授权。
-                    val realBle = controller.mode.value == com.dphonor.roadbook.feature.ble.BleMode.REAL
-                    if (realBle) {
-                        controller.run(ActionId.WINDOWS_VENT, "透气") { result ->
-                            localNotice = when {
-                                result is CommandResult.Failed && result.error == AppError.Unsupported ->
-                                    textVentCloudHint
-                                result is CommandResult.Failed ->
+                            ACTION_FLASH -> controller.run(ActionId.FLASH, "闪灯") { result ->
+                                localNotice = if (result is CommandResult.Failed) {
                                     textFailedTemplate.format(result.error.userMessage)
-                                else -> textVentDispatched
+                                } else {
+                                    textFlashSent
+                                }
+                                // 闪灯无车况确认回读，「已下发」按 Warning；失败按 Error。
+                                localNoticeTone = if (result is CommandResult.Failed) {
+                                    HomeNoticeTone.Error
+                                } else {
+                                    HomeNoticeTone.Warning
+                                }
+                            }
+                            ACTION_WINDOWS -> requestConfirm("windows")
+                            ACTION_FIND -> controller.run(ActionId.FIND, "寻车") { result ->
+                                localNotice = if (result is CommandResult.Failed) {
+                                    textFailedTemplate.format(result.error.userMessage)
+                                } else {
+                                    textFindSent
+                                }
+                                localNoticeTone = if (result is CommandResult.Failed) {
+                                    HomeNoticeTone.Error
+                                } else {
+                                    HomeNoticeTone.Warning
+                                }
+                            }
+                            ACTION_START -> requestConfirm("start")
+                            ACTION_FLAMEOUT -> requestConfirm("flameout")
+                            ACTION_VENT -> {
+                                // 透气（qinl VehicleScreen.kt:528-532 语义）：BleMode.REAL 才是「BLE 直连态」。
+                                // BLE 通道不支持降窗（WINDOWS_VENT 无 BleAction 映射），真实下发会被
+                                // coordinator 以 Unsupported 拒绝，此时按 qinl 口径提示切云端；
+                                // DEMO（车控未启用）不走下发，只引导授权。
+                                val realBle = controller.mode.value == com.dphonor.roadbook.feature.ble.BleMode.REAL
+                                if (realBle) {
+                                    controller.run(ActionId.WINDOWS_VENT, "透气") { result ->
+                                        localNotice = when {
+                                            result is CommandResult.Failed && result.error == AppError.Unsupported ->
+                                                textVentCloudHint
+                                            result is CommandResult.Failed ->
+                                                textFailedTemplate.format(result.error.userMessage)
+                                            else -> textVentDispatched
+                                        }
+                                        localNoticeTone = when {
+                                            result is CommandResult.Failed && result.error == AppError.Unsupported ->
+                                                HomeNoticeTone.Info
+                                            result is CommandResult.Failed -> HomeNoticeTone.Error
+                                            else -> HomeNoticeTone.Warning
+                                        }
+                                    }
+                                } else {
+                                    localNotice = textVentNotEnabledHint
+                                    localNoticeTone = HomeNoticeTone.Info
+                                }
                             }
                         }
-                    } else {
-                        localNotice = textVentNotEnabledHint
                     }
-                }
-            }
-        }
         }
         refreshNow()
     }
@@ -719,9 +779,9 @@ private fun HomeContent(
             verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)
         ) {
             item(key = "notice") {
-                ResultRibbon(
+                HomeRibbon(
                     text = localNotice.orEmpty(),
-                    tone = ResultRibbonTone.Info,
+                    tone = localNoticeTone,
                     visible = localNotice != null
                 )
             }
