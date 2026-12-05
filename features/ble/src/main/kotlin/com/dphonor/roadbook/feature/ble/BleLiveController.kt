@@ -140,6 +140,15 @@ class BleLiveController(
     /** 关窗 Confirmed 后的期望窗态，供 10s 内到达的 0x32 帧学习「全关」车窗字节。 */
     private var windowExpectation: WindowExpectation? = null
 
+    /**
+     * 控制反馈提速（2026-12-05）：锁动作期望锁态流（期望态 + 下发时刻）。
+     * 0x32 推送帧到达且锁态与期望一致时，HomeScreen 读该流立即把「已发出」
+     * 翻「已确认」（Success，文案复用 textActionConfirmedTemplate），不等云端。
+     * StateFlow + null 清空语义：StateFlow 需要非空值，用包装 data class 表达「无期望」。
+     */
+    private val _lockExpectationFlow = MutableStateFlow(LockExpectationState.NONE)
+    val lockExpectationFlow: StateFlow<LockExpectationState> = _lockExpectationFlow.asStateFlow()
+
     /** 状态订阅协调器（P0-3）：认证后订阅 0x28/0x32/0x36，接收推送状态帧。 */
     private val statusSubscriber = StatusSubscriber(
         coordinator,
@@ -297,10 +306,12 @@ class BleLiveController(
             val age = now - expected.atMs
             if (age > LOCK_LEARN_WINDOW_MS) {
                 lockExpectation = null
+                _lockExpectationFlow.value = LockExpectationState.NONE
                 log("0x32 锁字节学习超时（>${LOCK_LEARN_WINDOW_MS / 1000}s），本次不学习")
             } else if (rawLock != null) {
                 if (lockCalibration.learn(rawLock, expected.locked)) {
                     lockExpectation = null
+                    _lockExpectationFlow.value = LockExpectationState.NONE
                     log("0x32 锁字节学习：${hexByte(rawLock)} → ${lockName(expected.locked)}")
                 } else {
                     log("0x32 锁字节学习被拒：${hexByte(rawLock)}（255/越界或与已标定点冲突）")
@@ -310,6 +321,14 @@ class BleLiveController(
         val mapped = rawLock?.let(lockCalibration::map)
         if (mapped != null) {
             VehicleStateCache.applyVehicleStatus(StatusFields(locked = mapped))
+        }
+        // 控制反馈提速（2026-12-05）：0x32 帧锁态与期望一致 → 立即消费期望
+        // （期望流清空 + 帧时刻随流事件通知 UI），首页把「已发出」翻「已确认」，
+        // 不等云端复核。不一致时不消费（车端未执行/数据未到），等下一帧或超时。
+        val expNow = _lockExpectationFlow.value
+        if (expNow.confirmedAtMs > 0L && mapped != null && mapped == expNow.locked) {
+            _lockExpectationFlow.value = LockExpectationState.NONE
+            log("0x32 锁态与期望一致（${lockName(mapped)}）：动作即时确认（不等云端）")
         }
         val lockText = when (mapped) {
             true -> "已上锁"
@@ -407,7 +426,10 @@ class BleLiveController(
 
     /** LOCK/UNLOCK Confirmed 后开启 10s 学习窗口；0x32 到达时用该锁字节标定对应锁态。 */
     private fun expectLock(locked: Boolean) {
-        lockExpectation = LockExpectation(locked, System.currentTimeMillis())
+        val atMs = System.currentTimeMillis()
+        lockExpectation = LockExpectation(locked, atMs)
+        // 控制反馈提速：期望锁态流同步更新，HomeScreen 据此把「已发出」翻「已确认」。
+        _lockExpectationFlow.value = LockExpectationState(locked = locked, confirmedAtMs = atMs)
         log("锁字节学习窗口开启：期望=${lockName(locked)}，${LOCK_LEARN_WINDOW_MS / 1000}s 内等待 0x32")
     }
 
@@ -791,8 +813,23 @@ class BleLiveController(
     private data class WithRaw(val withState: WithState, val raw: String)
     private data class WithDetail(val withRaw: WithRaw, val detail: String)
 
-    /** 锁动作 Confirmed 后的期望锁态 + 确认时刻。 */
+    /** 锁动作 Confirmed 后的期望锁态 + 确认时刻（内部控制与学习窗共用）。 */
     private data class LockExpectation(val locked: Boolean, val atMs: Long)
+
+    /**
+     * 期望锁态流值（控制反馈提速）：StateFlow 不能为 null，用本包装表达
+     * 「无期望（NONE）/ 有期望」两态。期望本体独立公开（UI 只需锁态 + 时刻），
+     * 内部 [LockExpectation] 保持 private 不外泄。
+     */
+    data class LockExpectationState(
+        val locked: Boolean,
+        val confirmedAtMs: Long,
+    ) {
+        companion object {
+            /** 无待确认动作（StateFlow 需要非空值，locked=false + 时刻 0 表示 NONE）。 */
+            val NONE = LockExpectationState(locked = false, confirmedAtMs = 0L)
+        }
+    }
 
     /** 关窗 Confirmed 后的期望窗态 + 确认时刻（学习窗内首个 0x32 车窗字节做全关标定）。 */
     private data class WindowExpectation(val closed: Boolean, val atMs: Long)
