@@ -564,6 +564,12 @@ private fun WaveTuneCard(controller: BleLiveController?) {
     var smoothText by remember { mutableStateOf("0.2") }
     var hint by remember { mutableStateOf("") }
     var hintError by remember { mutableStateOf(false) }
+    // ROADMAP U3：提示文案全部资源化。stringResource 在组合期解析，把 4 条提示一次取好，
+    // saveThresholds / 重置按钮（重组上下文外）只读保存好的值。
+    val invalidText = stringResource(R.string.ble_tune_threshold_invalid)
+    val savedTemplate = stringResource(R.string.ble_tune_threshold_saved)
+    val hysteresisText = stringResource(R.string.ble_tune_threshold_invalid_hysteresis)
+    val smoothResetText = stringResource(R.string.ble_tune_smooth_reset)
 
     LaunchedEffect(automation) {
         automation?.let {
@@ -576,15 +582,15 @@ private fun WaveTuneCard(controller: BleLiveController?) {
         val enter = enterText.toIntOrNull()
         val leave = leaveText.toIntOrNull()
         if (enter == null || leave == null) {
-            hint = "阈值无效：请输入 -100 ~ -40 的整数"
+            hint = invalidText
             hintError = true
             return
         }
         if (settings.setThresholds(appContext, enter, leave)) {
-            hint = "阈值已保存：进入 $enter dBm / 离开 $leave dBm"
+            hint = savedTemplate.format(enter, leave)
             hintError = false
         } else {
-            hint = "阈值无效：进入阈值需高于离开阈值至少 4dB（范围 -100 ~ -40）"
+            hint = hysteresisText
             hintError = true
         }
     }
@@ -618,7 +624,7 @@ private fun WaveTuneCard(controller: BleLiveController?) {
                     singleLine = true,
                     modifier = Modifier.width(96.dp)
                 )
-                Text(text = "dBm", style = MaterialTheme.typography.bodySmall, color = colors.textMuted)
+                Text(text = stringResource(R.string.ble_unit_dbm), style = MaterialTheme.typography.bodySmall, color = colors.textMuted)
             }
             Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.sm))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)) {
@@ -637,7 +643,7 @@ private fun WaveTuneCard(controller: BleLiveController?) {
                     singleLine = true,
                     modifier = Modifier.width(96.dp)
                 )
-                Text(text = "dBm", style = MaterialTheme.typography.bodySmall, color = colors.textMuted)
+                Text(text = stringResource(R.string.ble_unit_dbm), style = MaterialTheme.typography.bodySmall, color = colors.textMuted)
             }
             Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.md))
             Text(
@@ -662,7 +668,11 @@ private fun WaveTuneCard(controller: BleLiveController?) {
                 )
                 com.dphonor.roadbook.designsystem.components.actions.QuietButton(
                     label = stringResource(R.string.ble_tune_reset),
-                    onClick = { smoothText = "0.2"; hint = "平滑度已重置为 0.2"; hintError = false },
+                    onClick = {
+                        smoothText = "0.2"
+                        hint = smoothResetText
+                        hintError = false
+                    },
                     modifier = Modifier.width(88.dp)
                 )
             }

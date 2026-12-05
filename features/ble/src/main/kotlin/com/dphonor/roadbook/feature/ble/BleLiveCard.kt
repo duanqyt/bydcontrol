@@ -1018,7 +1018,11 @@ private fun ScanVehicleSheet(
         }
         candidates.forEach { candidate ->
             QuietButton(
-                label = if (candidate.isByd) "BYD · ${candidate.name}" else candidate.name,
+                label = if (candidate.isByd) {
+                    stringResource(R.string.ble_scan_candidate_byd, candidate.name)
+                } else {
+                    candidate.name
+                },
                 onClick = { onPick(candidate.mac) },
                 modifier = Modifier.fillMaxWidth()
             )

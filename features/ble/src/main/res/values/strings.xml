@@ -142,4 +142,12 @@
     <string name="ble_scan_empty">没有扫到设备</string>
     <string name="ble_scan_rescan">重新扫描</string>
     <string name="ble_scan_running">扫描中…</string>
+
+    <!-- ROADMAP U3：Kotlin 硬编码用户可见文案资源化 -->
+    <string name="ble_tune_threshold_invalid">阈值无效：请输入 -100 ~ -40 的整数</string>
+    <string name="ble_tune_threshold_saved">阈值已保存：进入 %1$d dBm / 离开 %2$d dBm</string>
+    <string name="ble_tune_threshold_invalid_hysteresis">阈值无效：进入阈值需高于离开阈值至少 4dB（范围 -100 ~ -40）</string>
+    <string name="ble_tune_smooth_reset">平滑度已重置为 0.2</string>
+    <string name="ble_unit_dbm">dBm</string>
+    <string name="ble_scan_candidate_byd">BYD · %1$s</string>
 </resources>
