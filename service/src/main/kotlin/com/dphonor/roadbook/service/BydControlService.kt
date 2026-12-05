@@ -132,6 +132,15 @@ class BydControlService : Service() {
     /** 守护持久化（开关/策略），与看门狗同源。 */
     private lateinit var guardStore: KeyValueStore
 
+    /** ROADMAP F6：多信标引擎（注册表空 → 空转，不参与判定/抑制）。 */
+    private val beaconEngine = BeaconEngine()
+
+    /** ROADMAP F11：充电阈值提醒最近发送时刻（当日去重）。 */
+    private var chargeNotifyLastAt = 0L
+
+    /** ROADMAP F4：备车调度器（数据层决策 + Worker 轮询，服务侧只保留 lastActionAt 供诊断）。 */
+    private val prepScheduler = PrepScheduler
+
     /** 最近一次 tick 判定（阶段 3 执行 / 阶段 4 自检消费）。 */
     @Volatile
     var lastTick: GuardEngine.Tick? = null
@@ -180,6 +189,9 @@ class BydControlService : Service() {
 
         // ROADMAP F3：WiFi/定时停采在服务创建时评估一次初始状态（进程重启不丢语义）。
         applySamplingSuppress(System.currentTimeMillis(), evaluateSamplingSuppress())
+
+        // ROADMAP F4：备车每日检查任务（JobScheduler 幂等调度；手动模式 Worker 内自跳过）。
+        runCatching { PrepWorker.schedule(this) }
 
         observeJob = scope.launch {
             controller.ui.collectLatest { ui -> notify(ui) }
@@ -315,6 +327,11 @@ class BydControlService : Service() {
                 // 停采期间不派发任何链：否则 GuardEngine 的“失联 5min 云兜底”会把
                 // 主动停采误当成失联证据而发动作。
                 if (!paused) dispatchDecision(tick, snapshot, now, rssi)
+                // ROADMAP F6：多信标 RSSI 分发 + 抑制增强（任一信标近场 → 停采）。
+                // 只影响采样，绝不禁锁车（与 WiFi/定时停采同一语义）。
+                applyBeaconDispatch()
+                // ROADMAP F11：充电阈值提醒（只通知不发指令）。
+                maybeNotifyChargeThreshold(snapshot, now)
             }
         }
     }
@@ -373,6 +390,53 @@ class BydControlService : Service() {
         GuardEngine.Decision.LOCK_FLAMEOUT -> GuardActionGate.Chain.LOCK_FLAMEOUT
     }
 
+    /**
+     * ROADMAP F6：多信标接线。
+     *  - RSSI 分发：BeaconEngine 按注册表匹配 MAC（未注册直接忽略）；
+     *  - 抑制增强：任一注册信标近场 → 强制停采（samplingEnabled=false），
+     *    与 WiFi/定时停采共用「只停采样，绝不禁锁车」语义；注册表为空时完全空转。
+     */
+    private fun applyBeaconDispatch() {
+        runCatching {
+            val now = System.currentTimeMillis()
+            val mac = controller.boundMac.value
+            val rssi = controller.ui.value.rssi
+            if (mac.isNotBlank() && rssi != Int.MIN_VALUE) {
+                beaconEngine.sample(mac, rssi)
+            }
+            val near = beaconEngine.anyNear()
+            if (near != samplingSuppressed) {
+                // BeaconEngine 的近场抑制与 SamplingSuppressor 同一开关；状态变化时下发。
+                samplingSuppressed = near
+                samplingSuppressSwitchAt = now
+                controller.setSamplingEnabled(!near)
+            }
+        }
+    }
+
+    /**
+     * ROADMAP F11：充电阈值提醒（只通知，不下发指令）。
+     * 判定走 data 层 ChargePrefs.shouldNotify（开关默认关、当日去重、只在充电中）。
+     */
+    private fun maybeNotifyChargeThreshold(
+        snapshot: com.dphonor.roadbook.core.model.VehicleSnapshot,
+        now: Long,
+    ) {
+        runCatching {
+            val should = com.dphonor.roadbook.data.charge.ChargePrefs.shouldNotify(
+                enabled = com.dphonor.roadbook.data.charge.ChargePrefs.notifyEnabled(this),
+                thresholdPercent = com.dphonor.roadbook.data.charge.ChargePrefs.thresholdPercent(this),
+                batteryPercent = snapshot.batteryPercent.value,
+                charging = snapshot.charging.value,
+                lastNotifiedAt = chargeNotifyLastAt,
+                nowAt = now,
+            )
+            if (should) {
+                chargeNotifyLastAt = now
+                ChargeNotification.notifyThresholdReached(this, now)
+            }
+        }
+    }
     /** 链所需开关（总开关 + 链专属开关）。 */
     private fun switchEnabled(chain: GuardActionGate.Chain, sw: GuardEngine.Switches): Boolean = when (chain) {
         GuardActionGate.Chain.APPROACH_UNLOCK -> sw.autoUnlock
