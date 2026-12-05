@@ -53,6 +53,8 @@ class GuardActionExecutor(
     private val verifyPollMs: Long = 400L,
     /** retryable 失败的重试间隔（审计 P1：BLE/云控单次抖动不应让本周期动作丢失）。 */
     private val retryDelayMs: Long = 2_000L,
+    /** ROADMAP A2：幂等时钟（单测注入；默认系统时钟）。 */
+    private val idempotencyClock: () -> Long = System::currentTimeMillis,
 ) {
 
     /** 发帧抽象：BLE 直连或云端兜底。 */
@@ -66,6 +68,12 @@ class GuardActionExecutor(
 
     /** 单步复核结果（链级汇总用）。 */
     private enum class StepStatus { CONFIRMED, PENDING, FAILED }
+
+    /** ROADMAP A2：幂等缓存条目（发送结果 + 记录时刻）。 */
+    private data class CachedSend(val result: CommandResult, val recordedAt: Long)
+
+    /** ROADMAP A2：幂等键 → 缓存；访问限于执行协程（scope.launch 单协程链内）。 */
+    private val sendWithRetryCache = LinkedHashMap<String, CachedSend>()
 
     private data class Step(val status: StepStatus, val detail: String) {
         val confirmed: Boolean get() = status == StepStatus.CONFIRMED
@@ -91,7 +99,7 @@ class GuardActionExecutor(
      *
      * @param chain    目标链
      * @param snapshot 当前车况
-     * @param now      当前时刻（ms）
+     * @param now      当前时刻（ms）；同时作为 ROADMAP A2 幂等键的时间分量
      * @param lastRssi 最近实测 RSSI
      * @param charging 手机是否充电
      * @param tempPaused 是否临时暂停
@@ -110,6 +118,11 @@ class GuardActionExecutor(
         cloudFallback: Boolean,
         outsidePresence: Boolean = false,
     ) {
+        // ROADMAP A2：链级幂等键 = chain+actionAt 毫秒值。执行链内部（sendAndVerify →
+        // sendWithRetry）在每次真实下发前先查缓存：同键 5s 内重复请求直接复用上一次结果，
+        // 防超时重发/重复回调造成指令风暴；手动路径（BleLiveController lockChain）已自带
+        // chainId 幂等，本键只覆盖引擎/执行链侧（LOCK_RECHECK / CLOUD_LOCK / UNLOCK 链）。
+        val idempotencyKey = "${chain.name}@$now"
         // 1) 完整拦截链。
         val verdict = GuardActionGate.check(
             chain = chain,
@@ -147,9 +160,9 @@ class GuardActionExecutor(
                 judged = lastRssi,
             )
             when (chain) {
-                GuardActionGate.Chain.LOCK_CLOSE_WINDOWS -> executeLockThenCloseWindows(id)
-                GuardActionGate.Chain.LOCK_FLAMEOUT -> executeLockThenFlameout(id, outsidePresence)
-                else -> executeSingle(id, chain, cloudFallback)
+                GuardActionGate.Chain.LOCK_CLOSE_WINDOWS -> executeLockThenCloseWindows(id, idempotencyKey)
+                GuardActionGate.Chain.LOCK_FLAMEOUT -> executeLockThenFlameout(id, idempotencyKey, outsidePresence)
+                else -> executeSingle(id, chain, cloudFallback, idempotencyKey)
             }
         }
     }
@@ -159,9 +172,10 @@ class GuardActionExecutor(
         id: String,
         chain: GuardActionGate.Chain,
         cloudFallback: Boolean,
+        idempotencyKey: String,
     ) {
         val action = actionOf(chain)
-        val verified = sendAndVerify(action, cloudFallback)
+        val verified = sendAndVerify(action, cloudFallback, idempotencyKey)
         pushEventIfConfirmed(chain, verified)
         feedback.finish(
             id = id,
@@ -176,8 +190,8 @@ class GuardActionExecutor(
      * 锁车 + 关窗串行链：
      * LOCK → 等动作后新鲜车况复核锁车 → 未确认/矛盾立即停 → WINDOWS_CLOSE → 复核全关。
      */
-    private suspend fun executeLockThenCloseWindows(id: String) {
-        val lock = sendAndVerify(ActionId.LOCK, cloudFallback = false)
+    private suspend fun executeLockThenCloseWindows(id: String, idempotencyKey: String) {
+        val lock = sendAndVerify(ActionId.LOCK, cloudFallback = false, idempotencyKey = idempotencyKey)
         if (!lock.step.confirmed) {
             feedback.finish(
                 id = id,
@@ -192,7 +206,12 @@ class GuardActionExecutor(
         }
         pushEventIfConfirmed(GuardActionGate.Chain.LOCK_CLOSE_WINDOWS, lock)
 
-        val windows = sendAndVerify(ActionId.WINDOWS_CLOSE, cloudFallback = false)
+        val windows = sendAndVerify(
+            ActionId.WINDOWS_CLOSE,
+            cloudFallback = false,
+            // 伴随动作共用链级幂等键 + 动作名后缀：同链关窗 5s 内重复也去重。
+            idempotencyKey = "$idempotencyKey#${ActionId.WINDOWS_CLOSE.name}",
+        )
         val ok = windows.step.confirmed
         feedback.finish(
             id = id,
@@ -215,8 +234,12 @@ class GuardActionExecutor(
      * LOCK → 复核锁车 → 未确认立即停 → 动作后新鲜车况 + lockConfirmed=true + outsidePresence
      * 重新过 IgnitionGate → 不放行停 → ENGINE_STOP → 复核已下电。
      */
-    private suspend fun executeLockThenFlameout(id: String, outsidePresence: Boolean) {
-        val lock = sendAndVerify(ActionId.LOCK, cloudFallback = false)
+    private suspend fun executeLockThenFlameout(
+        id: String,
+        idempotencyKey: String,
+        outsidePresence: Boolean,
+    ) {
+        val lock = sendAndVerify(ActionId.LOCK, cloudFallback = false, idempotencyKey = idempotencyKey)
         if (!lock.step.confirmed) {
             feedback.finish(
                 id = id,
@@ -269,7 +292,11 @@ class GuardActionExecutor(
             return
         }
 
-        val powerOff = sendAndVerify(ActionId.ENGINE_STOP, cloudFallback = false)
+        val powerOff = sendAndVerify(
+            ActionId.ENGINE_STOP,
+            cloudFallback = false,
+            idempotencyKey = "$idempotencyKey#${ActionId.ENGINE_STOP.name}",
+        )
         val ok = powerOff.step.confirmed
         feedback.finish(
             id = id,
@@ -288,8 +315,12 @@ class GuardActionExecutor(
     }
 
     /** 发送一个动作，并只用车况复核该动作的结果。 */
-    private suspend fun sendAndVerify(action: ActionId, cloudFallback: Boolean): VerifiedStep {
-        val result = sendWithRetry(action, cloudFallback)
+    private suspend fun sendAndVerify(
+        action: ActionId,
+        cloudFallback: Boolean,
+        idempotencyKey: String,
+    ): VerifiedStep {
+        val result = sendWithRetry(action, cloudFallback, idempotencyKey)
         val sentAt = System.currentTimeMillis()
         if (result is CommandResult.Failed) {
             return VerifiedStep(
@@ -339,13 +370,34 @@ class GuardActionExecutor(
      * 不做多次重试：真实锁失败时由引擎的 LOCK_RECHECK 链（5s 粒度 ×3 次）兜底，
      * 本层重试只覆盖「单次抖动」。
      *
+     * ROADMAP A2（执行链幂等键）：[idempotencyKey] = chain+actionAt 毫秒值（伴随动作
+     * 带动作名后缀）。同键 5s 内的重复请求（超时重发/重复回调/重试撞车）直接复用
+     * 第一次的发送结果——重试封顶一次 + 同键去重，双重防重复指令风暴。
      * 不可重试失败（车端拒绝、认证失效、PIN 锁定等）直接返回，不重试。
      */
-    private suspend fun sendWithRetry(action: ActionId, cloudFallback: Boolean): CommandResult {
+    private suspend fun sendWithRetry(
+        action: ActionId,
+        cloudFallback: Boolean,
+        idempotencyKey: String,
+    ): CommandResult {
+        sendWithRetryCache[idempotencyKey]?.let { cached ->
+            if (idempotencyClock() - cached.recordedAt < IDEMPOTENCY_DEDUPE_MS) {
+                return cached.result
+            }
+            sendWithRetryCache.remove(idempotencyKey)
+        }
         val first = if (cloudFallback) sender.sendCloud(action) else sender.sendBle(action)
-        if (first !is CommandResult.Failed || !first.retryable) return first
-        delay(retryDelayMs)
-        return if (cloudFallback) sender.sendCloud(action) else sender.sendBle(action)
+        val result = if (first !is CommandResult.Failed || !first.retryable) {
+            first
+        } else {
+            delay(retryDelayMs)
+            if (cloudFallback) sender.sendCloud(action) else sender.sendBle(action)
+        }
+        sendWithRetryCache[idempotencyKey] = CachedSend(result, idempotencyClock())
+        while (sendWithRetryCache.size > IDEMPOTENCY_CACHE_MAX) {
+            sendWithRetryCache.remove(sendWithRetryCache.keys.firstOrNull() ?: break)
+        }
+        return result
     }
 
     /**
@@ -434,6 +486,11 @@ class GuardActionExecutor(
 
     /** 供注入用的 BLE 请求构造（保留与 BleLiveController 一致的口径）。 */
     companion object {
+        /** ROADMAP A2：同键去重窗口（ms）——5s 内重复请求复用上一次发送结果。 */
+        const val IDEMPOTENCY_DEDUPE_MS = 5_000L
+        /** ROADMAP A2：幂等缓存容量上限。 */
+        const val IDEMPOTENCY_CACHE_MAX = 32
+
         fun request(action: ActionId, now: Long) = CommandRequest(
             action = action,
             policy = ChannelPolicy.BLE_ONLY,
