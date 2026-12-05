@@ -2,6 +2,73 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <application>
+        <!-- ROADMAP F7：四种独立尺寸档位 receiver + 配置页 -->
+        <activity
+            android:name=".WidgetConfigActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name=".WidgetActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.dphonor.roadbook.widget.SLOT_CLICK" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".BydWidget1x1Provider"
+            android:exported="true"
+            android:label="@string/widget_title_1x1">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/byd_widget_info_1x1" />
+        </receiver>
+
+        <receiver
+            android:name=".BydWidget4x1Provider"
+            android:exported="true"
+            android:label="@string/widget_title_4x1">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/byd_widget_info_4x1" />
+        </receiver>
+
+        <receiver
+            android:name=".BydWidget4x2Provider"
+            android:exported="true"
+            android:label="@string/widget_title_4x2">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/byd_widget_info_4x2" />
+        </receiver>
+
+        <receiver
+            android:name=".BydWidget4x3Provider"
+            android:exported="true"
+            android:label="@string/widget_title_4x3">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/byd_widget_info_4x3" />
+        </receiver>
+
+        <!-- 兼容旧版：升级前桌面上的既有实例继续由本 receiver 渲染（RESIZABLE 档）。 -->
         <receiver
             android:name=".BydWidgetProvider"
             android:exported="true"

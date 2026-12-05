@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_title">BYD 控车</string>
+    <string name="widget_title_1x1">BYD 控车 · 锁车单键</string>
+    <string name="widget_title_4x1">BYD 控车 · 4 键</string>
+    <string name="widget_title_4x2">BYD 控车 · 6 键</string>
+    <string name="widget_title_4x3">BYD 控车 · 8 键</string>
     <string name="widget_status_idle">打开 App 连接车辆</string>
     <string name="widget_status_locked">已上锁</string>
     <string name="widget_status_unlocked">已解锁</string>
@@ -13,7 +17,17 @@
     <string name="widget_unlock">解锁</string>
     <string name="widget_lock">锁车</string>
     <string name="widget_trunk">后备箱</string>
+    <string name="widget_trunk_close">关后备箱</string>
     <string name="widget_ac">空调</string>
+    <string name="widget_ac_on">开空调</string>
+    <string name="widget_ac_off">关空调</string>
     <string name="widget_flash">闪灯</string>
     <string name="widget_find">寻车</string>
+    <string name="widget_unsupported">不支持</string>
+    <string name="widget_status_sent_trunk_close">已发出：关后备箱</string>
+    <string name="widget_status_sent_ac_off">已发出：关空调</string>
+    <string name="widget_status_sent_unknown">已发出</string>
+    <string name="widget_config_title">桌面组件设置</string>
+    <string name="widget_config_save">保存</string>
+    <string name="widget_config_cancel">取消</string>
 </resources>

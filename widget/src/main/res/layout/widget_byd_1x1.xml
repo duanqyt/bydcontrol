@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 1×1 锁车单键（ROADMAP F7）。 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="6dp"
+    android:background="@drawable/widget_glass_bg">
+
+    <Button
+        android:id="@+id/widget_slot_1"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="@drawable/widget_btn_bg"
+        android:text="@string/widget_lock"
+        android:textColor="@color/widget_color_button_text"
+        android:textSize="15sp" />
+
+    <TextView
+        android:id="@+id/widget_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:text="@string/widget_status_idle"
+        android:textColor="@color/widget_color_status_text"
+        android:textSize="10sp" />
+</LinearLayout>
