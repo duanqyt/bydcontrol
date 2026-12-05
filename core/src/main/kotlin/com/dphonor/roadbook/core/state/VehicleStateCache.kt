@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 车辆状态缓存（由 DemoGarage 改名而来，写入点统一属接线冲刺阶段 1）。
@@ -37,6 +38,31 @@ object VehicleStateCache {
     @Volatile
     var lastPushAt: Long = 0L
         private set
+
+    // ---- 缓存变更流（控制反馈提速，2026-12-05）----
+    // 版本号单调递增：首次 applyVehicleStatus 写缓存 → 1，之后每次实际写入 +1。
+    // StateFlow<Long> 方案（任务允许的两种形态之一）：首页 UI
+    // collectAsStateWithLifecycle 订阅后，推送帧（0x36/0x32）到达 →
+    // applyVehicleStatus 实际落盘 → 版本号更新 → UI 立即重组，
+    // 不再等下一轮轮询回调才渲染（控制反馈从最坏 7~8s 砍半的关键路径）。
+    private val _version = AtomicLong(0L)
+    private val _updates = MutableStateFlow(0L)
+
+    /**
+     * 缓存每次实际写入（业务字段有变化）后的版本号流。
+     *
+     * 契约：
+     * - 版本号从 1 开始单调递增；空帧（无任何非 null 字段）不 bump。
+     * - StateFlow 语义 = 任务要求的「首次订阅 replay 最新一版」：新订阅者
+     *   立即收到当前版本号；连续写入自动合并（等价 DROP_OLDEST 防背压），
+     *   value 写入永不挂起。
+     */
+    val updates: StateFlow<Long> = _updates.asStateFlow()
+
+    /** 版本号递增；写入线程/协程可安全并发（AtomicLong 保证不重号）。 */
+    private fun bumpVersionAndEmit() {
+        _updates.value = _version.incrementAndGet()
+    }
 
     /** 推送帧到达时间戳（仅订阅推送帧路径调用；时间由调用方取本机时钟）。 */
     fun notePushAt(atMs: Long) {
@@ -109,6 +135,7 @@ object VehicleStateCache {
     fun applyVehicleStatus(status: VehicleStatusFields) {
         val at = now()
         val src = status.source
+        var wroteAny = false
         _state.update { cur ->
             var s = cur
             // 空帧保护：只有真正写入了至少一个非 null 字段，才刷新时间/新鲜度。
@@ -206,6 +233,7 @@ object VehicleStateCache {
             status.speedKph?.let { s = s.copy(speedKph = Field(it, src, at)); wrote = true }
 
             if (!wrote) return@update cur
+            wroteAny = true
             // BLE 帧到达即样本时间；云端若无服务端样本时间则保持 0（未知），
             // 绝不能用本机时间冒充车端样本时间，否则安全门会把旧数据当新鲜。
             val sample = status.sampleAt?.takeIf { it > 0 }
@@ -217,6 +245,9 @@ object VehicleStateCache {
                 stale = false,
             )
         }
+        // 缓存实际有写入才 bump 版本并通知订阅者（UI 直接跟着重组，不等轮询）；
+        // 空帧不 bump，UI 不做无效重组。
+        if (wroteAny) bumpVersionAndEmit()
     }
 
     /**
@@ -332,6 +363,8 @@ object VehicleStateCache {
     fun resetForTest() {
         _state.update { initial() }
         lastPushAt = 0L
+        _version.set(0L)
+        _updates.value = 0L
     }
 
     private fun initial(): VehicleSnapshot {
