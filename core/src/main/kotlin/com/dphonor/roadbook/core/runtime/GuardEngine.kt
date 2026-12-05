@@ -356,6 +356,10 @@ class GuardEngine(
     /**
      * 一次 500ms 判定 tick（纯逻辑，可重入、无副作用发帧）。
      *
+     * ROADMAP E1（审计「延后」清单）：原 700+ 行单体拆为七阶段私有方法，
+     * [tick] 只保留编排骨架 + 每阶段一行调用；成员状态（lastLockAt/nearSince 等）
+     * 仍为类字段，阶段方法只移动代码位置，判定语义逐行保持。
+     *
      * @param now      当前时刻（ms）
      * @param rssi     原始 RSSI（dBm）；Int.MIN_VALUE=本 tick 无样本
      * @param snapshot 车况快照（可 null=无车况）
@@ -369,13 +373,45 @@ class GuardEngine(
         // ROADMAP A4（审计 #10）：tick 一次性刷新开关与阈值缓存，后续判定全部读内存
         // 快照，不再每 tick 反复读 store（原实现每 tick 读 switches 2 次 + 阈值 2 次）。
         val sw = refreshSwitchesCache()
-        // ROADMAP A4：阈值快照同 tick 一次读入（原实现每 tick 分两次读 ENTER/LEAVE）。
         refreshThresholdsCache()
-        // 临时下车（开关或 TEMP_AWAY 窗口）：只压制锁车族动作，解锁照常判定。
-        // 等价 SceneGuard.Input.tempPark；但云兜底/锁车复核不经过 SceneGuard，
-        // 这里一并挡住，避免停采 5min 后被误判为失联而发云端补锁。
-        val lockSuppressed = sw.tempPark || env.tempAwayActive
+        // E1 七阶段编排：feedSensors → purifyRssi → fuseAndEvaluate → applyGrace
+        //  → gateMotion → decideAction → finalizeTick（顺序即 qinl 调用图，不可调换）。
+        val pocketOffset = feedSensors(now, env)
+        val judged = purifyRssi(now, rssi, env, pocketOffset)
+        val fused = fuseAndEvaluate(now, rssi, judged, snapshot, env, pocketOffset)
+        val leavingGraceActive = applyGrace(now, judged)
+        val motion = gateMotion(snapshot)
+        val stage = Stage(judged, pocketOffset, fused, leavingGraceActive, motion)
+        val outcome = decideAction(now, stage, snapshot, env, sw)
+        return finalizeTick(now, stage, outcome)
+    }
 
+    /** E1 决策阶段输入（judged/pocketOffset/融合产物/宽限/运动门一体传递，tick 内部私有）。 */
+    private data class Stage(
+        val judged: Int,
+        val pocketOffset: Int,
+        val fused: FusedEvidence,
+        val leavingGraceActive: Boolean,
+        val motion: MotionGate.Check,
+    )
+
+    /** E1 阶段 2 产物：车况证据 + 在场判定 + 融合 + HMM 观测（tick 内部私有）。 */
+    private data class FusedEvidence(
+        val ev: SnapshotEvidence?,
+        val presence: PresenceState.Result,
+        val fusion: PresenceFusion.Result,
+        val hmm: PresenceHmm.Result,
+    )
+
+    /** E1 决策输出（decision/judgment/blockReason 为本 tick 决策与判定文案）。 */
+    private data class Outcome(
+        val decision: Decision,
+        val judgment: String,
+        val blockReason: String,
+    )
+
+    /** E1 阶段 0：阈值同源 + 传感器喂入（运动/口袋状态机）+ 口袋翻转净化窗重建。 */
+    private fun feedSensors(now: Long, env: Env): Int {
         // 0) 阈值同源：读 A4 阈值快照（tick 首部已刷新），
         //    校验后同步给在场判定与净化链；缺失/非法回退官方默认 -70/-80。
         val (enterDb, leaveDb) = loadThresholds()
@@ -394,11 +430,13 @@ class GuardEngine(
             lastPocket = pocketNow
             rssiFilter.reset()
         }
-        val pocketOffset = if (pocketNow) pocketSense.offsetDb else 0
+        return if (pocketNow) pocketSense.offsetDb else 0
+    }
 
-        // 1) RSSI 净化：原始值喂净化链，judged 取净化值；总线按 raw/judged 双线记录。
-        //    短时断采（口袋遮挡/广播稀疏）保留净化窗，超过 30s 才复位，避免掏出后瞬跳。
-        val judged = when {
+    /** E1 阶段 1：RSSI 净化（原始值 → judged；总线 raw/judged 双线记录）。 */
+    private fun purifyRssi(now: Long, rssi: Int, env: Env, pocketOffset: Int): Int {
+        // 短时断采（口袋遮挡/广播稀疏）保留净化窗，超过 30s 才复位，避免掏出后瞬跳。
+        return when {
             rssi == Int.MIN_VALUE -> {
                 if (lastSampleAt == 0L || now - lastSampleAt > SAMPLE_GAP_RESET_MS) {
                     rssiFilter.reset()
@@ -422,8 +460,17 @@ class GuardEngine(
                 j
             }
         }
+    }
 
-        // 2) 融合 + 在场判定（照 qinl 调用图：PresenceFusion → PresenceState）。
+    /** E1 阶段 2：融合 + 在场判定（PresenceFusion → PresenceState）+ HMM 四态观测。 */
+    private fun fuseAndEvaluate(
+        now: Long,
+        rssi: Int,
+        judged: Int,
+        snapshot: VehicleSnapshot?,
+        env: Env,
+        pocketOffset: Int,
+    ): FusedEvidence {
         val ev = snapshot?.let { SnapshotEvidence.of(it) }
         val obs = PresenceFusion.Observation(
             rssi = if (judged == Int.MIN_VALUE) -999 else judged,
@@ -464,7 +511,6 @@ class GuardEngine(
                 fusionConfidence = fusion.confidence,
             ),
         )
-
         // ROADMAP A1：HMM 四态观测（IN_CAR/NEAR/LEAVING/OUTSIDE 前向滤波）。
         // 并行于 PresenceState 评估之后运行：输出只挂到 Tick.hmmZone/hmmConfidence，
         // 判定决策链完全不动（观测阶段，真机标定后再切决策）。车速证据取自车况
@@ -477,25 +523,39 @@ class GuardEngine(
                 speedKmh = if (ev?.speedKnown == true && ev.speedKmh >= 0) ev.speedKmh else null,
             ),
         )
+        return FusedEvidence(ev, presence, fusion, hmmResult)
+    }
 
-        // 3) 车内停留宽限：judged≥-60 持续时 LEAVING 延长 120s（qinl 实测语义）。
+    /** E1 阶段 3：车内停留宽限（judged≥-60 持续时 LEAVING 延长 120s，qinl 实测语义）。 */
+    private fun applyGrace(now: Long, judged: Int): Boolean {
         val inCarRssiOk = judged != Int.MIN_VALUE && judged >= SceneGuard.IN_CAR_RSSI_DB
         if (inCarRssiOk) {
             leavingGraceUntil = now + IN_CAR_GRACE_MS
         }
-        val leavingGraceActive = now < leavingGraceUntil
+        return now < leavingGraceUntil
+    }
 
-        // 4) 运动门（只读车况原始字段，判定自动动作是否放行）。
-        val motion = MotionGate.check(snapshot)
+    /** E1 阶段 4：运动门（只读车况原始字段，判定自动动作是否放行）。 */
+    private fun gateMotion(snapshot: VehicleSnapshot?): MotionGate.Check = MotionGate.check(snapshot)
 
-        // 5) 决策（默认 NONE；所有自动化开关 OFF 时输出恒为 NONE 或 PAUSED）。
-        val decision: Decision
-        var sceneDecision: GuardDecision? = null
-        var judgment = presence.reason
+    /** E1 阶段 5：暂停层 + 滞回保持 + 决策分支（照 qinl when 链逐条）。 */
+    private fun decideAction(
+        now: Long,
+        stage: Stage,
+        snapshot: VehicleSnapshot?,
+        env: Env,
+        sw: Switches,
+    ): Outcome {
+        val judged = stage.judged
+        // 临时下车（开关或 TEMP_AWAY 窗口）：只压制锁车族动作，解锁照常判定。
+        // 等价 SceneGuard.Input.tempPark；但云兜底/锁车复核不经过 SceneGuard，
+        // 这里一并挡住，避免停采 5min 后被误判为失联而发云端补锁。
+        val lockSuppressed = sw.tempPark || env.tempAwayActive
+        var judgment = stage.fused.presence.reason
         var blockReason = ""
 
         // 暂停层：临时暂停 / 洗车暂停 / 充电暂停（暂停优先于一切自动动作）。
-        decision = if (env.tempPaused) {
+        val decision = if (env.tempPaused) {
             judgment = "守护已临时暂停"
             blockReason = SceneGuard.BlockReason.TEMP_PAUSED.label
             Decision.PAUSED
@@ -514,7 +574,7 @@ class GuardEngine(
             // 滞回永远攒不满（靠近罚站/离车不锁的共同根因，审计 P0-2）。
             // 只有出现反方向的真实判定（有样本且不满足条件）才清零。
             val nearNow = judged != Int.MIN_VALUE &&
-                judged >= PresenceState.enterDb - pocketOffset
+                judged >= PresenceState.enterDb - stage.pocketOffset
             // 官方 farConfirm：判定值持续低于离开阈值 5s 才锁车（不再绑在 zone 上，
             // LEAVING latch 过期后 zone 变 UNKNOWN 会重置计时）。
             val leaveNow = judged != Int.MIN_VALUE &&
@@ -554,8 +614,8 @@ class GuardEngine(
                 lastRssi = judged,
                 connected = env.connected,
                 near = nearNow,
-                leavingGraceActive = leavingGraceActive,
-                powerValid = ev?.poweredKnown == true,
+                leavingGraceActive = stage.leavingGraceActive,
+                powerValid = stage.fused.ev?.poweredKnown == true,
                 vehicleFresh = isFresh(snapshot, now),
                 relaxed = true,
                 windowBlockEnabled = false,
@@ -566,8 +626,8 @@ class GuardEngine(
             )
 
             // 已确认离场（车外/离开中）：锁车复核只在这个状态下补发。
-            val away = presence.zone == PresenceState.Zone.OUTSIDE ||
-                presence.zone == PresenceState.Zone.LEAVING
+            val away = stage.fused.presence.zone == PresenceState.Zone.OUTSIDE ||
+                stage.fused.presence.zone == PresenceState.Zone.LEAVING
             // 服务重启静默期：暂停层（PAUSED）仍优先返回，其余自动动作一律 NONE。
             val d = if (now < env.quietUntil) {
                 judgment = "服务重启静默期"
@@ -607,12 +667,12 @@ class GuardEngine(
                 // 3min 布防补锁：被门/尾箱/引擎盖拦下后，场景恢复且仍在离场时补发一次。
                 // 仍完整经过 MotionGate + SceneGuard（lockChainDecision 内部），不绕过拦截链。
                 rearmActive && leaveHoldOk && sw.autoLock -> {
-                    if (!motion.allow) {
-                        blockReason = motion.reason
-                        judgment = "运动门拦截：${motion.detail}"
+                    if (!stage.motion.allow) {
+                        blockReason = stage.motion.reason
+                        judgment = "运动门拦截：${stage.motion.detail}"
                         Decision.NONE
                     } else {
-                        val lock = lockChainDecision(sw, snapshot, now, sgInput, motion)
+                        val lock = lockChainDecision(sw, snapshot, now, sgInput, stage.motion)
                         if (lock.isLockFamily()) {
                             // 补锁成功：清空布防；后续重复锁车由 20s 冷却与复核链兜底。
                             clearLockRearm()
@@ -629,13 +689,13 @@ class GuardEngine(
 
                 // 离开锁车（含锁车后熄火 / 锁车自动关窗的伴随决策）。
                 leaveHoldOk && sw.autoLock && !lockRearmExpired -> {
-                    if (!motion.allow) {
+                    if (!stage.motion.allow) {
                         // 运动门拦截：行车/非 P/未知 → 不动作（拦截链由阶段 3 记录原因）。
-                        blockReason = motion.reason
-                        judgment = "运动门拦截：${motion.detail}"
+                        blockReason = stage.motion.reason
+                        judgment = "运动门拦截：${stage.motion.detail}"
                         Decision.NONE
                     } else {
-                        val lock = lockChainDecision(sw, snapshot, now, sgInput, motion)
+                        val lock = lockChainDecision(sw, snapshot, now, sgInput, stage.motion)
                         if (lock == Decision.NONE) {
                             val pd = pendingSceneDecision
                             if (pd != null && !pd.allow && pd.reason.isLockRearmBlock()) {
@@ -655,19 +715,25 @@ class GuardEngine(
                 // 其余无动作。
                 else -> {
                     blockReason = ""
-                    judgment = presence.reason
+                    judgment = stage.fused.presence.reason
                     Decision.NONE
                 }
             }
-            if (blockReason.isEmpty()) {
-                val pd = pendingSceneDecision
-                blockReason = if (pd != null && !pd.allow) pd.reason.label else ""
-            }
-            judgment = judgment.ifEmpty { presence.reason }
-            sceneDecision = pendingSceneDecision
             d
         }
+        if (blockReason.isEmpty()) {
+            val pd = pendingSceneDecision
+            blockReason = if (pd != null && !pd.allow) pd.reason.label else ""
+        }
+        judgment = judgment.ifEmpty { stage.fused.presence.reason }
+        return Outcome(decision, judgment, blockReason)
+    }
 
+    /** E1 阶段 6：冷却计时/锁车 latch/计数器落账 + Tick 装配。 */
+    private fun finalizeTick(now: Long, stage: Stage, outcome: Outcome): Tick {
+        val decision = outcome.decision
+        val judgment = outcome.judgment
+        val blockReason = outcome.blockReason
         lastDecision = decision
         // 官方冷却计时：只统计引擎实际输出的自动动作（NONE/PAUSED 不占冷却）。
         when (decision) {
@@ -685,25 +751,25 @@ class GuardEngine(
         if (decision.isLockFamily()) {
             lockConfirmed = true
         }
-        if (judged != Int.MIN_VALUE) sampleCount++
-        lastTickZone = presence.zone.name
-        lastTickFusion = fusion.zone.name
+        if (stage.judged != Int.MIN_VALUE) sampleCount++
+        lastTickZone = stage.fused.presence.zone.name
+        lastTickFusion = stage.fused.fusion.zone.name
         lastTickBlockReason = blockReason
         lastTickAt = now
         RssiBus.setJudgment(judgment)
         return Tick(
             at = now,
             decision = decision,
-            zone = presence.zone,
-            fusionZone = fusion.zone,
-            fusionConfidence = fusion.confidence,
-            motion = motion,
-            sceneDecision = sceneDecision,
+            zone = stage.fused.presence.zone,
+            fusionZone = stage.fused.fusion.zone,
+            fusionConfidence = stage.fused.fusion.confidence,
+            motion = stage.motion,
+            sceneDecision = pendingSceneDecision,
             judgment = judgment,
             blockReason = blockReason,
             // ROADMAP A1：HMM 观测输出（只记录，不参与决策）。
-            hmmZone = hmmResult.zone,
-            hmmConfidence = hmmResult.confidence,
+            hmmZone = stage.fused.hmm.zone,
+            hmmConfidence = stage.fused.hmm.confidence,
         )
     }
 
