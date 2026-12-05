@@ -131,6 +131,11 @@ private const val UNLOCK_FALLBACK_POLL_MS = 2_000L
 /** 自动链解锁云兜底：单次观察回看窗口（必须 ≥ wrapper 的 10s 失败样本窗）。 */
 private const val FALLBACK_LOOKBACK_MS = 20_000L
 
+/** 云端模式补拉三连（控制反馈提速 2026-12-05）：500ms / 1.5s / 3s 三次静默补拉。 */
+internal const val CLOUD_REPULL_1_MS = 500L
+internal const val CLOUD_REPULL_2_MS = 1_500L
+internal const val CLOUD_REPULL_3_MS = 3_000L
+
 internal const val CHANNEL_BLE = "蓝牙"
 internal const val CHANNEL_CLOUD = "云端"
 
@@ -266,21 +271,42 @@ private fun HomeContent(
     val appContext = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
 
+    // 通道切换：蓝牙 / 云端 双段。云端模式控制走 CloudControlChannel（T027）。
+    // 声明前置：refreshNow（本地函数，定义在下方）按通道快照选补拉节奏，
+    // Kotlin 本地闭包不允许前向引用，状态必须先于其消费函数声明。
+    val selectedChannelState = remember { mutableStateOf(CHANNEL_BLE) }
+    var selectedChannel by selectedChannelState
+
     val confirmRequired = remember {
         appContext.getSharedPreferences("ui", android.content.Context.MODE_PRIVATE)
             .getBoolean("confirm_actions", true)
     }
 
     /**
-     * 控制动作后的即时车况刷新（静默）：
-     * 先立刻拉一次，再在 2s 后补一次，覆盖「指令刚下发、车端样本稍后到」的窗口。
+     * 控制动作后的即时车况刷新（静默），按通道分模式补拉（控制反馈提速 2026-12-05）：
+     * - 云端模式：500ms / 1.5s / 3s 三次补拉——覆盖「车端执行要 1-2s」窗口，
+     *   三连里总有一次落在车端执行完成之后（旧固定 2s 补两次都可能拉到旧状态）。
+     *   通道以 selectedChannelState.value 快照判定：refreshNow 由动作回调触发时
+     *   通道不可能同时被切换（动作在确认弹窗/点击中），快照足够且无竞态。
+     * - BLE 模式：保持现状（立即 + 2s 补一次）——BLE 有 5s 推送帧 + updates 流直刷 UI，
+     *   更快且省云端调用。
      * 静默口径：不弹错误横幅、不驱动下拉动画，车况有新值就原地更新。
      */
     fun refreshNow() {
+        val cloudMode = selectedChannelState.value == CHANNEL_CLOUD
         scope.launch {
             VehicleStatusRefresher.refresh(appContext, silent = true)
-            delay(2_000)
-            VehicleStatusRefresher.refresh(appContext, silent = true)
+            if (cloudMode) {
+                delay(CLOUD_REPULL_1_MS)
+                VehicleStatusRefresher.refresh(appContext, silent = true)
+                delay(CLOUD_REPULL_2_MS - CLOUD_REPULL_1_MS)
+                VehicleStatusRefresher.refresh(appContext, silent = true)
+                delay(CLOUD_REPULL_3_MS - CLOUD_REPULL_2_MS)
+                VehicleStatusRefresher.refresh(appContext, silent = true)
+            } else {
+                delay(2_000)
+                VehicleStatusRefresher.refresh(appContext, silent = true)
+            }
         }
     }
 
@@ -519,8 +545,7 @@ private fun HomeContent(
     val automation: BleAutomation by ble?.automation?.collectAsState()
         ?: remember { mutableStateOf(BleAutomation()) }
 
-    // 通道切换：蓝牙 / 云端 双段。云端模式控制走 CloudControlChannel（T027）。
-    var selectedChannel by remember { mutableStateOf(CHANNEL_BLE) }
+    // （通道状态已前置到 refreshNow 之前，见上方注释。）
 
     // 预先在组合期解析文案，避免在非 @Composable 回调里调 stringResource
 
