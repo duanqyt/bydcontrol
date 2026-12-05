@@ -251,7 +251,7 @@ private fun HomeContent(
 
     // 确认冲刺窗口（控制反馈提速 2026-12-05）：最近一次控制动作（Sent/Confirmed 回执）
     // 时刻；10s 内 HomePollPolicy 进入 CONFIRM_SPRINT（500ms 轮询），结束自动回落阶梯。
-    // 写入点在 runConfirmed / runCloud / perform 的动作回执处。
+    // 写入点：runConfirmed（BLE 全动作）与 runCloud（云端全动作）下发时刻。
     var lastActionAt by remember { mutableStateOf(0L) }
     // 滚动状态：驱动顶栏下缘的滚动边缘渐隐（skill §6、原型 .scroll-edge）
     val scrollState = rememberLazyListState()

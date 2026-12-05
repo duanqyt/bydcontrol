@@ -30,6 +30,10 @@ object HomePollPolicy {
     /**
      * 现在是否处于确认冲刺窗口内。
      *
+     * 边界口径（整数毫秒数学不等式）：窗口内 ⇔ lastActionAt > 0 且
+     * 0 ≤ now - lastActionAt < CONFIRM_SPRINT_WINDOW_MS；
+     * 恰好 now = lastActionAt + 10_000 时不在窗内（边界反例已在单测复核）。
+     *
      * @param lastActionAt 最近一次控制动作（Sent/Confirmed 回执）时刻；0=从未动作
      * @param now 当前时刻（毫秒）
      */
