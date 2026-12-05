@@ -22,6 +22,10 @@
     <string name="account_key_refresh">刷新钥匙授权</string>
     <string name="account_key_export">导出换机备份</string>
     <string name="account_key_reauthorize">重授权</string>
+    <string name="account_key_revoked">已移除本机车钥匙</string>
+    <string name="account_real_scan_success_key_written">钥匙已写入本机</string>
+    <string name="account_real_scan_waiting_confirm">请用比亚迪官方 App 扫码并在手机上确认</string>
+    <string name="account_real_scan_retry_hint">二维码已过期，请重新出码</string>
 
     <string name="account_remove_dialog_title">移除钥匙授权？</string>
     <string name="account_remove_dialog_message">将清除本机保存的车钥匙授权，不影响账号与车辆状态。</string>

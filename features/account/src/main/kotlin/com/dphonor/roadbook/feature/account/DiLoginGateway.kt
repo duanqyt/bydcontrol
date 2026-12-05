@@ -1,6 +1,7 @@
 package com.dphonor.roadbook.feature.account
 
 import com.dphonor.bydguard.di.BydCloudClient
+import com.dphonor.roadbook.feature.account.strings.DiLoginStrings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -22,7 +23,7 @@ class DiLoginGateway(
         val id = identifier.trim()
         val pwd = password
         if (id.isBlank() || pwd.isBlank()) {
-            throw DiLoginError(DiLoginError.Kind.CREDENTIAL, "请输入账号和密码")
+            throw DiLoginError(DiLoginError.Kind.CREDENTIAL, DiLoginStrings.EMPTY_CREDENTIAL)
         }
         val client = clientFactory()
         val result = runCatching { client.login(id, pwd) }
@@ -34,7 +35,7 @@ class DiLoginGateway(
             // 协议规定登录成功必须下发 signKey；缺失即服务端行为变化。
             throw DiLoginError(
                 DiLoginError.Kind.CREDENTIAL,
-                "登录响应缺少会话签名，服务端协议可能已变更",
+                DiLoginStrings.MISSING_SIGN_KEY,
             )
         }
         DiSession(
@@ -57,20 +58,20 @@ class DiLoginGateway(
         val message = e.message.orEmpty()
         return when {
             message.contains("captcha", ignoreCase = true) ||
-                message.contains("验证码") ||
-                message.contains("图形验证") ->
+                message.contains(DiLoginStrings.CAPTCHA_KEYWORD) ||
+                message.contains(DiLoginStrings.CAPTCHA_GRAPHIC_KEYWORD) ->
                 DiLoginError(
                     DiLoginError.Kind.CAPTCHA,
-                    "该账号需要验证码/图形验证，当前版本暂不支持，请稍后再试",
+                    DiLoginStrings.ERR_CAPTCHA,
                 )
             isNetworkError(message) ->
                 DiLoginError(
                     DiLoginError.Kind.NETWORK,
-                    "网络不可达或登录服务超时，请检查网络后重试",
+                    DiLoginStrings.ERR_NETWORK,
                 )
             else -> DiLoginError(
                 DiLoginError.Kind.CREDENTIAL,
-                "登录被拒绝：账号或密码错误，或服务端限流，请稍后再试",
+                DiLoginStrings.ERR_CREDENTIAL,
             )
         }
     }

@@ -925,6 +925,20 @@ private fun RealScanSheet(
     val textRetry = stringResource(R.string.account_real_scan_retry)
     val textValueTemplate = stringResource(R.string.account_key_value_template)
     val textBoundMacTemplate = stringResource(R.string.account_key_bound_mac_template)
+    // F5 状态机 message 现存枚举名（QrMessageRes），UI 层 stringResource 解析为中文
+    val messageKeyWritten = stringResource(R.string.account_real_scan_success_key_written)
+    val messagePreparing = stringResource(R.string.account_real_scan_preparing)
+    val messageWaitingConfirm = stringResource(R.string.account_real_scan_waiting_confirm)
+    val messageQrExpired = stringResource(R.string.account_real_scan_retry_hint)
+    val messageRevoked = stringResource(R.string.account_key_revoked)
+    val messageMap = mapOf(
+        QrMessageRes.KEY_WRITTEN.name to messageKeyWritten,
+        QrMessageRes.PREPARING.name to messagePreparing,
+        QrMessageRes.WAIT_CONFIRM.name to messageWaitingConfirm,
+        QrMessageRes.QR_EXPIRED.name to messageQrExpired,
+        QrMessageRes.REVOKED.name to messageRevoked,
+    )
+    fun resolveMessage(raw: String): String = messageMap[raw] ?: raw
 
     LaunchedEffect(Unit) { controller.start() }
 
@@ -956,7 +970,7 @@ private fun RealScanSheet(
                 ) {
                     CircularProgressIndicator(modifier = Modifier.size(22.dp))
                     Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.sm))
-                    Text(text = ui.message.ifBlank { textPreparing })
+                    Text(text = resolveMessage(ui.message).ifBlank { textPreparing })
                 }
             }
 
@@ -980,7 +994,7 @@ private fun RealScanSheet(
                     CircularProgressIndicator(modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.sm))
                     Text(
-                        text = ui.message.ifBlank { textWaiting },
+                        text = resolveMessage(ui.message).ifBlank { textWaiting },
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textMuted
                     )
@@ -1009,7 +1023,7 @@ private fun RealScanSheet(
 
             QrStage.ERROR -> {
                 Text(
-                    text = ui.message.ifBlank { textFailed },
+                    text = resolveMessage(ui.message).ifBlank { textFailed },
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.danger
                 )

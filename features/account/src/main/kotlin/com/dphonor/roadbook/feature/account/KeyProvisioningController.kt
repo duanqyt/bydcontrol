@@ -1,8 +1,8 @@
 package com.dphonor.roadbook.feature.account
 
 import android.content.Context
-import com.dphonor.roadbook.data.key.KeyLifecyclePrefs
 import com.dphonor.roadbook.core.protocol.KeyState
+import com.dphonor.roadbook.data.key.KeyLifecyclePrefs
 import com.dphonor.roadbook.protocol.real.LegacyKeyProvisioner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,6 +15,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class QrStage { IDLE, PREPARING, WAITING, SUCCESS, ERROR }
+
+/** 扫码授权阶段文案资源 id（F5 状态机只存资源 id，UI 层 stringResource 解析）。 */
+enum class QrMessageRes(val resId: Int) {
+    KEY_WRITTEN(R.string.account_real_scan_success_key_written),
+    PREPARING(R.string.account_real_scan_preparing),
+    WAIT_CONFIRM(R.string.account_real_scan_waiting_confirm),
+    QR_EXPIRED(R.string.account_real_scan_retry_hint),
+    REVOKED(R.string.account_key_revoked),
+}
 
 data class KeyProvisioningUi(
     val stage: QrStage = QrStage.IDLE,
@@ -73,7 +82,7 @@ class KeyProvisioningController(context: Context) {
                         )
                         it.copy(
                             stage = QrStage.SUCCESS,
-                            message = "钥匙已写入本机",
+                            message = QrMessageRes.KEY_WRITTEN.name,
                             hasKey = true,
                             keyMasked = provisioner.keyMasked,
                             keyNo = provisioner.keyNumber,
@@ -93,7 +102,7 @@ class KeyProvisioningController(context: Context) {
         if (_ui.value.busy) return
         job?.cancel()
         _ui.update {
-            it.copy(stage = QrStage.PREPARING, payload = null, message = "正在准备加密通道…")
+            it.copy(stage = QrStage.PREPARING, payload = null, message = QrMessageRes.PREPARING.name)
         }
         job = scope.launch {
             runCatching { provisioner.createQr() }
@@ -102,7 +111,7 @@ class KeyProvisioningController(context: Context) {
                         it.copy(
                             stage = QrStage.WAITING,
                             payload = session.payload,
-                            message = "请用比亚迪官方 App 扫码并在手机上确认",
+                            message = QrMessageRes.WAIT_CONFIRM.name,
                         )
                     }
                 }
@@ -110,7 +119,7 @@ class KeyProvisioningController(context: Context) {
                     _ui.update {
                         it.copy(
                             stage = QrStage.ERROR,
-                            message = error.message ?: "扫码授权失败",
+                            message = error.message ?: QrMessageRes.REVOKED.name,
                         )
                     }
                 }
@@ -127,7 +136,7 @@ class KeyProvisioningController(context: Context) {
         if (_ui.value.stage != QrStage.WAITING) return
         job?.cancel()
         _ui.update {
-            it.copy(stage = QrStage.ERROR, message = "二维码已过期，请重新出码")
+            it.copy(stage = QrStage.ERROR, message = QrMessageRes.QR_EXPIRED.name)
         }
     }
 
@@ -145,7 +154,7 @@ class KeyProvisioningController(context: Context) {
                 KeyProvisioningUi(
                     stage = QrStage.IDLE,
                     hasKey = false,
-                    message = "已移除本机车钥匙",
+                    message = QrMessageRes.REVOKED.name,
                 )
             }
         }
