@@ -45,8 +45,7 @@ fun ErrorBanner(
     code: String? = null,
     onRetry: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
-    retryLabel: String = stringResource(R.string.ds_common_retry),
-    glass: Boolean = true
+    retryLabel: String = stringResource(R.string.ds_common_retry)
 ) {
     val errorColor = MaterialTheme.colorScheme.error
 

@@ -31,8 +31,7 @@ fun AppBar(
     title: String,
     onSettings: () -> Unit,
     back: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
-    glass: Boolean = true
+    modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
     val roadbookColors = RoadbookTheme.colors

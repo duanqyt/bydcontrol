@@ -35,8 +35,7 @@ fun ValueTile(
     stale: Boolean = false,
     /** 异常态：标签着 warning 色（车门未关等），不只靠文字表达。 */
     warn: Boolean = false,
-    modifier: Modifier = Modifier,
-    glass: Boolean = true
+    modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
     val roadbookColors = RoadbookTheme.colors

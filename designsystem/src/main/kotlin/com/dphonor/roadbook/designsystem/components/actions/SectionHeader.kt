@@ -34,8 +34,7 @@ fun SectionHeader(
     title: String,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
-    glass: Boolean = true
+    modifier: Modifier = Modifier
 ) {
     val roadbookColors = RoadbookTheme.colors
     Row(

@@ -42,8 +42,7 @@ enum class StatusTone {
 fun StatusPill(
     text: String,
     tone: StatusTone,
-    modifier: Modifier = Modifier,
-    glass: Boolean = true
+    modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
     val roadbookColors = RoadbookTheme.colors

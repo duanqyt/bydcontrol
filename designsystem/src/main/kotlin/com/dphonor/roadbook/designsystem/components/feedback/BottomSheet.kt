@@ -47,7 +47,6 @@ fun BottomSheet(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     closeLabel: String = stringResource(R.string.ds_common_close),
-    glass: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = RoadbookTheme.colors

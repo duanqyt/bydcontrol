@@ -32,8 +32,7 @@ import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 fun QuickActionGrid(
     items: List<QuickAction>,
     onAction: (QuickAction) -> Unit,
-    modifier: Modifier = Modifier,
-    glass: Boolean = true
+    modifier: Modifier = Modifier
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -50,7 +49,6 @@ fun QuickActionGrid(
                     QuickActionTile(
                         action = action,
                         onAction = onAction,
-                        glass = glass,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
@@ -68,8 +66,7 @@ fun QuickActionGrid(
 private fun QuickActionTile(
     action: QuickAction,
     onAction: (QuickAction) -> Unit,
-    modifier: Modifier = Modifier,
-    glass: Boolean = true
+    modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
     val roadbookColors = RoadbookTheme.colors

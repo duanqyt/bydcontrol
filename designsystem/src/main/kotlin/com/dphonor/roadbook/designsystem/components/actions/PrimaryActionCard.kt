@@ -45,8 +45,7 @@ fun PrimaryActionCard(
     enabled: Boolean = true,
     loading: Boolean = false,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    glass: Boolean = true
+    modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
     val roadbookColors = RoadbookTheme.colors

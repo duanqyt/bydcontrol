@@ -59,8 +59,7 @@ fun ResultRibbon(
     text: String,
     tone: ResultRibbonTone = ResultRibbonTone.Info,
     visible: Boolean = true,
-    modifier: Modifier = Modifier,
-    glass: Boolean = true
+    modifier: Modifier = Modifier
 ) {
     val palette = ribbonPalette(tone)
 
