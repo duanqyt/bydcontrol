@@ -5,6 +5,7 @@
 
 package com.dphonor.roadbook.feature.home
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.foundation.background
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -94,6 +96,7 @@ import com.dphonor.roadbook.designsystem.components.control.RoundControl
 import com.dphonor.roadbook.designsystem.components.feedback.ErrorBanner
 import com.dphonor.roadbook.designsystem.components.feedback.ResultRibbon
 import com.dphonor.roadbook.designsystem.components.feedback.ResultRibbonTone
+import com.dphonor.roadbook.designsystem.components.feedback.Skeleton
 import com.dphonor.roadbook.designsystem.components.forms.SegmentedControl
 import com.dphonor.roadbook.designsystem.components.forms.SwitchRow
 import com.dphonor.roadbook.designsystem.components.typography.NumberText
@@ -635,6 +638,15 @@ private fun HomeContent(
 
     // 时间只用于安全卡结论与自动化暂停判断；随组合刷新即可。
     val nowMs = System.currentTimeMillis()
+
+    // U5（P1-12）：车况首帧未到（缓存为空且从未刷新）时整页骨架占位，
+    // 避免用户看到满屏 "--" 空值卡阵。首帧到达后 Crossfade 平滑切真实内容。
+    val statusReady = snapshot.name.value?.isNotBlank() == true || snapshot.observedAt > 0L
+    if (!statusReady) {
+        HomeSkeleton(modifier = Modifier.fillMaxSize())
+        return
+    }
+
     val primaryActionStatus = when {
         bleUi.busyAction != null -> stringResource(R.string.home_action_status_busy)
         lockReviewing -> stringResource(R.string.home_action_status_reviewing)
@@ -815,6 +827,123 @@ private fun HomeContent(
                     Text(stringResource(R.string.home_action_cancel))
                 }
             },
+        )
+    }
+}
+
+/**
+ * U5（P1-12）首屏骨架：车况缓存首帧未到时的占位。
+ *
+ * 三块结构对齐真实首屏（控制塔卡 + 车况卡 + 行驶能量卡）；
+ * Skeleton 用「外层 Box 撑宽 + 内部 fillMaxSize」模式（同 TripsScreen 修复后的写法），
+ * 避免 width<=0 时 Dp.Unspecified 导致的固有高度塌陷。
+ */
+@Composable
+private fun HomeSkeleton(modifier: Modifier = Modifier) {
+    val colors = RoadbookTheme.colors
+    Column(
+        modifier = modifier
+            .widthIn(max = RoadbookTheme.Size.contentMaxWidth)
+            .fillMaxWidth()
+            .padding(horizontal = RoadbookTheme.Spacing.lg)
+            .padding(top = RoadbookTheme.Spacing.sm),
+        verticalArrangement = Arrangement.spacedBy(RoadbookTheme.Spacing.md)
+    ) {
+        // Hero（控制塔卡）：标题行 + 主操作行 + 2×3 快捷网格
+        SkeletonCard(height = 190.dp) {
+            Skeleton(width = 92.dp, height = 14.dp)
+            Spacer(modifier = Modifier.height(10.dp))
+            SkeletonBox(height = 52.dp)
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                repeat(3) {
+                    SkeletonBox(modifier = Modifier.weight(1f), height = 48.dp)
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                repeat(3) {
+                    SkeletonBox(modifier = Modifier.weight(1f), height = 48.dp)
+                }
+            }
+        }
+        // 车况卡：标题 + 四态一行 + 脚注
+        SkeletonCard(height = 108.dp) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Skeleton(width = 72.dp, height = 14.dp)
+                Spacer(modifier = Modifier.weight(1f))
+                Skeleton(width = 48.dp, height = 18.dp)
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                repeat(4) {
+                    SkeletonBox(modifier = Modifier.weight(1f), height = 32.dp)
+                }
+            }
+        }
+        // 行驶能量卡：标题 + 速度/挡位 + 电量/续航 + 电量条
+        SkeletonCard(height = 150.dp) {
+            Skeleton(width = 108.dp, height = 12.dp)
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SkeletonBox(modifier = Modifier.weight(1f), height = 40.dp)
+                SkeletonBox(modifier = Modifier.weight(1f), height = 40.dp)
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SkeletonBox(modifier = Modifier.weight(1f), height = 36.dp)
+                SkeletonBox(modifier = Modifier.weight(1f), height = 36.dp)
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            SkeletonBox(height = 5.dp)
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        // 底部留白占位，预载「空调条/详情卡」即将出现的位置感
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(colors.line.copy(alpha = 0.0f))
+        )
+    }
+}
+
+/** 骨架卡容器：surface 圆角底 + 内容列。 */
+@Composable
+private fun SkeletonCard(
+    height: Dp,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(height),
+        shape = RoundedCornerShape(RoadbookTheme.Radius.card),
+        color = RoadbookTheme.colors.surface,
+        border = BorderStroke(1.dp, RoadbookTheme.colors.line),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(RoadbookTheme.CardSpacing.compact),
+            verticalArrangement = Arrangement.spacedBy(0.dp)
+        ) {
+            content()
+        }
+    }
+}
+
+/** U5 骨架块：外层 Box 撑宽定高，Skeleton 内部 fillMaxSize（复用 designsystem 组件）。 */
+@Composable
+private fun SkeletonBox(
+    modifier: Modifier = Modifier,
+    height: Dp,
+) {
+    Box(modifier = modifier.fillMaxWidth().height(height)) {
+        Skeleton(
+            modifier = Modifier.fillMaxSize(),
+            width = 0.dp,
+            height = 0.dp,
         )
     }
 }
