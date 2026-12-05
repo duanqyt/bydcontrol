@@ -149,6 +149,15 @@ class BydControlService : Service() {
             sender = ServiceSender(controller, this),
             snapshotProvider = { VehicleStateCache.state.value },
             refreshSnapshot = { refreshCloudVehicle(System.currentTimeMillis()) },
+            // ROADMAP F2：锁车链终态 FAILED → guard_alert 高优告警；成功/解锁 → 撤销已有告警。
+            // 只通知不发指令：告警链不触发任何补锁/重发动作，不绕过防误触确认。
+            onLockChainFinished = { ok, detail ->
+                if (ok) {
+                    GuardNotification.cancelIfActive(this)
+                } else {
+                    GuardNotification.notifyLockFailed(this, System.currentTimeMillis(), detail)
+                }
+            },
         )
         try {
             startForeground(NOTIF_ID, buildNotification("正在准备车控通道…"))

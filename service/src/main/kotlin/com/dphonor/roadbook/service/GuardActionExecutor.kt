@@ -55,6 +55,12 @@ class GuardActionExecutor(
     private val retryDelayMs: Long = 2_000L,
     /** ROADMAP A2：幂等时钟（单测注入；默认系统时钟）。 */
     private val idempotencyClock: () -> Long = System::currentTimeMillis,
+    /**
+     * ROADMAP F2：锁车链终态回调（ok=链级成功，detail=最终 detail）。
+     * 服务注入告警通知（FAILED → guard_alert 高优通知；成功 → 撤销已有告警）。
+     * 回调在执行协程内同步调用，只通知不发指令。
+     */
+    private val onLockChainFinished: ((ok: Boolean, detail: String) -> Unit)? = null,
 ) {
 
     /** 发帧抽象：BLE 直连或云端兜底。 */
@@ -177,6 +183,7 @@ class GuardActionExecutor(
         val action = actionOf(chain)
         val verified = sendAndVerify(action, cloudFallback, idempotencyKey)
         pushEventIfConfirmed(chain, verified)
+        val lockFamily = chain != GuardActionGate.Chain.APPROACH_UNLOCK
         feedback.finish(
             id = id,
             ok = verified.step.confirmed,
@@ -184,6 +191,8 @@ class GuardActionExecutor(
             verifiedLock = action == ActionId.LOCK && verified.step.confirmed,
             verifiedPowerOff = action == ActionId.ENGINE_STOP && verified.step.confirmed,
         )
+        // ROADMAP F2：锁车族链终态回调（告警通知在服务层接线；只通知不发指令）。
+        if (lockFamily) onLockChainFinished?.invoke(verified.step.confirmed, verified.step.label())
     }
 
     /**
@@ -193,15 +202,18 @@ class GuardActionExecutor(
     private suspend fun executeLockThenCloseWindows(id: String, idempotencyKey: String) {
         val lock = sendAndVerify(ActionId.LOCK, cloudFallback = false, idempotencyKey = idempotencyKey)
         if (!lock.step.confirmed) {
+            val detail = Step(
+                lock.step.status,
+                "锁车未确认，已停止关窗：${lock.step.detail}",
+            ).label()
             feedback.finish(
                 id = id,
                 ok = false,
-                detail = Step(
-                    lock.step.status,
-                    "锁车未确认，已停止关窗：${lock.step.detail}",
-                ).label(),
+                detail = detail,
                 verifiedLock = false,
             )
+            // ROADMAP F2：锁车未确认（关窗链的锁车步）也触发告警回调。
+            onLockChainFinished?.invoke(false, detail)
             return
         }
         pushEventIfConfirmed(GuardActionGate.Chain.LOCK_CLOSE_WINDOWS, lock)
@@ -213,20 +225,23 @@ class GuardActionExecutor(
             idempotencyKey = "$idempotencyKey#${ActionId.WINDOWS_CLOSE.name}",
         )
         val ok = windows.step.confirmed
+        val detail = when (windows.step.status) {
+            StepStatus.CONFIRMED ->
+                "已确认：锁车已确认，关窗已确认（${windows.step.detail}）"
+            StepStatus.PENDING ->
+                "待确认：锁车已确认，关窗待确认（${windows.step.detail}）"
+            StepStatus.FAILED ->
+                "失败：锁车已确认，关窗未成功（${windows.step.detail}）"
+        }
         feedback.finish(
             id = id,
             ok = ok,
-            detail = when (windows.step.status) {
-                StepStatus.CONFIRMED ->
-                    "已确认：锁车已确认，关窗已确认（${windows.step.detail}）"
-                StepStatus.PENDING ->
-                    "待确认：锁车已确认，关窗待确认（${windows.step.detail}）"
-                StepStatus.FAILED ->
-                    "失败：锁车已确认，关窗未成功（${windows.step.detail}）"
-            },
+            detail = detail,
             verifiedLock = true,
             verifiedPowerOff = false,
         )
+        // ROADMAP F2：锁车已确认时撤销已有告警（关窗失败不告警锁车）。
+        onLockChainFinished?.invoke(true, detail)
     }
 
     /**
@@ -241,15 +256,18 @@ class GuardActionExecutor(
     ) {
         val lock = sendAndVerify(ActionId.LOCK, cloudFallback = false, idempotencyKey = idempotencyKey)
         if (!lock.step.confirmed) {
+            val detail = Step(
+                lock.step.status,
+                "锁车未确认，已停止熄火：${lock.step.detail}",
+            ).label()
             feedback.finish(
                 id = id,
                 ok = false,
-                detail = Step(
-                    lock.step.status,
-                    "锁车未确认，已停止熄火：${lock.step.detail}",
-                ).label(),
+                detail = detail,
                 verifiedLock = false,
             )
+            // ROADMAP F2：锁车未确认（关窗/熄火链的锁车步）也触发告警回调。
+            onLockChainFinished?.invoke(false, detail)
             return
         }
         pushEventIfConfirmed(GuardActionGate.Chain.LOCK_FLAMEOUT, lock)
@@ -257,12 +275,15 @@ class GuardActionExecutor(
         // 熄火前置必须在“锁车后的新鲜车况”上重新判定：锁车成功不等于可以熄火。
         val lockSnapshot = lock.snapshot
         if (lockSnapshot == null) {
+            val detail = "失败：锁车已确认，但无动作后车况，已停止熄火"
             feedback.finish(
                 id = id,
                 ok = false,
-                detail = "失败：锁车已确认，但无动作后车况，已停止熄火",
+                detail = detail,
                 verifiedLock = true,
             )
+            // ROADMAP F2：锁车已确认即撤销告警（熄火失败不告警锁车）。
+            onLockChainFinished?.invoke(true, detail)
             return
         }
         val ignition = IgnitionGate.evaluate(
@@ -273,22 +294,27 @@ class GuardActionExecutor(
         )
         if (ignition.skip) {
             // 车况已经证明下电/熄火：不重复发 0x09，但这是已确认的成功结果。
+            val detail = "已确认：锁车已确认；${ignition.reason}"
             feedback.finish(
                 id = id,
                 ok = true,
-                detail = "已确认：锁车已确认；${ignition.reason}",
+                detail = detail,
                 verifiedLock = true,
                 verifiedPowerOff = true,
             )
+            onLockChainFinished?.invoke(true, detail)
             return
         }
         if (!ignition.allowSend) {
+            val detail = "拦截：锁车已确认，熄火前置未通过：${ignition.reason}"
             feedback.finish(
                 id = id,
                 ok = false,
-                detail = "拦截：锁车已确认，熄火前置未通过：${ignition.reason}",
+                detail = detail,
                 verifiedLock = true,
             )
+            // ROADMAP F2：锁车已确认即撤销告警（熄火被拦不告警锁车）。
+            onLockChainFinished?.invoke(true, detail)
             return
         }
 
@@ -298,20 +324,23 @@ class GuardActionExecutor(
             idempotencyKey = "$idempotencyKey#${ActionId.ENGINE_STOP.name}",
         )
         val ok = powerOff.step.confirmed
+        val detail = when (powerOff.step.status) {
+            StepStatus.CONFIRMED ->
+                "已确认：锁车已确认，熄火已确认（${powerOff.step.detail}）"
+            StepStatus.PENDING ->
+                "待确认：锁车已确认，熄火待确认（${powerOff.step.detail}）"
+            StepStatus.FAILED ->
+                "失败：锁车已确认，熄火未成功（${powerOff.step.detail}）"
+        }
         feedback.finish(
             id = id,
             ok = ok,
-            detail = when (powerOff.step.status) {
-                StepStatus.CONFIRMED ->
-                    "已确认：锁车已确认，熄火已确认（${powerOff.step.detail}）"
-                StepStatus.PENDING ->
-                    "待确认：锁车已确认，熄火待确认（${powerOff.step.detail}）"
-                StepStatus.FAILED ->
-                    "失败：锁车已确认，熄火未成功（${powerOff.step.detail}）"
-            },
+            detail = detail,
             verifiedLock = true,
             verifiedPowerOff = ok,
         )
+        // ROADMAP F2：锁车已确认即撤销告警（熄火结果不影响锁车告警状态）。
+        onLockChainFinished?.invoke(true, detail)
     }
 
     /** 发送一个动作，并只用车况复核该动作的结果。 */
