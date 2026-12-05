@@ -6,6 +6,7 @@ import com.dphonor.roadbook.core.runtime.presence.MotionGate
 import com.dphonor.roadbook.core.runtime.presence.MotionTracker
 import com.dphonor.roadbook.core.runtime.presence.PocketSense
 import com.dphonor.roadbook.core.runtime.presence.PresenceFusion
+import com.dphonor.roadbook.core.runtime.presence.PresenceHmm
 import com.dphonor.roadbook.core.runtime.presence.PresenceState
 import com.dphonor.roadbook.core.runtime.presence.ProximityRssiFilter
 import com.dphonor.roadbook.core.runtime.presence.RssiBus
@@ -49,6 +50,8 @@ class GuardEngine(
     private val motionTracker: MotionTracker = MotionTracker(),
     private val pocketSense: PocketSense = PocketSense(),
     private val sceneGuard: SceneGuard = SceneGuard(),
+    /** ROADMAP A1：HMM 四态观测模型（只挂 Tick 观测字段，不动判定决策链）。 */
+    private val presenceHmm: PresenceHmm = PresenceHmm(),
 ) {
 
     /** RSSI 净化链（原始值 → 判定用 judged；500ms 一拍，由 [tick] 喂入）。 */
@@ -177,6 +180,13 @@ class GuardEngine(
         val judgment: String,
         /** 拦截原因（有拦截时非空）。 */
         val blockReason: String,
+        /**
+         * ROADMAP A1：HMM 四态观测输出（观测阶段）。
+         * 判定决策仍由 [zone]（PresenceState）驱动；本字段只供诊断/真机标定回放。
+         */
+        val hmmZone: PresenceHmm.Zone,
+        /** ROADMAP A1：HMM argmax 状态置信度（0~1）。 */
+        val hmmConfidence: Float,
     )
 
     // ---- qinl 阈值/冷却（照抄，语料 guard.csv 实测还原）----
@@ -455,6 +465,19 @@ class GuardEngine(
             ),
         )
 
+        // ROADMAP A1：HMM 四态观测（IN_CAR/NEAR/LEAVING/OUTSIDE 前向滤波）。
+        // 并行于 PresenceState 评估之后运行：输出只挂到 Tick.hmmZone/hmmConfidence，
+        // 判定决策链完全不动（观测阶段，真机标定后再切决策）。车速证据取自车况
+        // speedKph（已知才传），运动证据与在场判定同源（MotionTracker）。
+        val hmmResult = presenceHmm.observe(
+            PresenceHmm.Observation(
+                judged = judged,
+                walking = motionTracker.isWalking(now),
+                departure = motionTracker.isDepartureActive(now),
+                speedKmh = if (ev?.speedKnown == true && ev.speedKmh >= 0) ev.speedKmh else null,
+            ),
+        )
+
         // 3) 车内停留宽限：judged≥-60 持续时 LEAVING 延长 120s（qinl 实测语义）。
         val inCarRssiOk = judged != Int.MIN_VALUE && judged >= SceneGuard.IN_CAR_RSSI_DB
         if (inCarRssiOk) {
@@ -678,6 +701,9 @@ class GuardEngine(
             sceneDecision = sceneDecision,
             judgment = judgment,
             blockReason = blockReason,
+            // ROADMAP A1：HMM 观测输出（只记录，不参与决策）。
+            hmmZone = hmmResult.zone,
+            hmmConfidence = hmmResult.confidence,
         )
     }
 
@@ -882,6 +908,7 @@ class GuardEngine(
         motionTracker.reset()
         pocketSense.stop()
         rssiFilter.reset()
+        presenceHmm.reset()
         leavingGraceUntil = 0L
         nearSince = 0L
         leaveSince = 0L
