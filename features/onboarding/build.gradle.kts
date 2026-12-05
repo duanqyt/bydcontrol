@@ -21,6 +21,10 @@ android {
         jvmTarget = "17"
     }
 
+    testOptions {
+        unitTests.all { it.jvmArgs("-Dfile.encoding=UTF-8", "-Dsun.jnu.encoding=UTF-8") }
+    }
+
     buildFeatures {
         compose = true
     }
@@ -29,6 +33,9 @@ android {
 dependencies {
     implementation(project(":core"))
     implementation(project(":designsystem"))
+
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlin.test)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
