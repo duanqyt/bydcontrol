@@ -150,4 +150,57 @@
     <string name="ble_tune_smooth_reset">平滑度已重置为 0.2</string>
     <string name="ble_unit_dbm">dBm</string>
     <string name="ble_scan_candidate_byd">BYD · %1$s</string>
+
+    <!-- ROADMAP F4：备车卡 -->
+    <string name="ble_prep_title">备车</string>
+    <string name="ble_prep_hint">手动模式仅按钮触发；计划/季节模式自动执行需要车辆 P 挡或静止熄火、车况新鲜，行车中一律不放行。</string>
+    <string name="ble_prep_mode_manual">手动</string>
+    <string name="ble_prep_mode_schedule">计划</string>
+    <string name="ble_prep_mode_seasonal">季节</string>
+    <string name="ble_prep_schedule_time">计划时刻</string>
+    <string name="ble_prep_season_window">季节窗口</string>
+    <string name="ble_prep_season_threshold">温度阈值（低于触发）</string>
+    <string name="ble_prep_ac_on">自动预热空调</string>
+    <string name="ble_prep_ac_temp">目标温度</string>
+    <string name="ble_prep_ac_minutes">预热时长</string>
+    <string name="ble_prep_run_now">立即备车（手动）</string>
+    <string name="ble_prep_saved">备车配置已保存</string>
+    <string name="ble_prep_run_sent">备车指令已下发（AC_ON）</string>
+    <string name="ble_prep_unit_c">℃</string>
+    <string name="ble_prep_unit_min">分钟</string>
+    <string name="ble_prep_time_format">%1$02d:%2$02d</string>
+
+    <!-- ROADMAP F6：信标管理 -->
+    <string name="ble_beacon_title">信标管理</string>
+    <string name="ble_beacon_hint">最多 4 个信标；每信标独立进入/离开阈值。任一信标近场即停采（绝不禁锁车）。车内外判定用最强信号信标。</string>
+    <string name="ble_beacon_mac_hint">信标 MAC（AA:BB:CC:DD:EE:FF）</string>
+    <string name="ble_beacon_name_hint">名称（可选）</string>
+    <string name="ble_beacon_enter">进入阈值</string>
+    <string name="ble_beacon_leave">离开阈值</string>
+    <string name="ble_beacon_add">添加信标</string>
+    <string name="ble_beacon_delete">删除</string>
+    <string name="ble_beacon_empty">还没有注册信标</string>
+    <string name="ble_beacon_saved">信标已保存（%1$d 个）</string>
+    <string name="ble_beacon_invalid">信标配置无效：MAC 必填，进入阈值需高于离开阈值至少 4dB（-100 ~ -40）</string>
+    <string name="ble_beacon_full">最多 4 个信标，请先删除一个再添加</string>
+    <string name="ble_beacon_enabled">参与判定</string>
+
+    <!-- ROADMAP F11：充电设置卡 -->
+    <string name="ble_charge_title">充电设置</string>
+    <string name="ble_charge_hint">电量到阈值时提醒（只通知，不下发指令）。云端充电启停接口未验证，运行时开关默认关。</string>
+    <string name="ble_charge_notify">电量阈值提醒</string>
+    <string name="ble_charge_threshold">提醒阈值</string>
+    <string name="ble_charge_unit_percent">%</string>
+    <string name="ble_charge_saved">充电提醒已保存（阈值 %1$d%%）</string>
+
+    <!-- ROADMAP F11：备份/恢复卡 -->
+    <string name="ble_backup_title">备份 / 恢复</string>
+    <string name="ble_backup_hint">导出自动化开关、阈值、备车、信标、充电提醒与组件配置（白名单）。DK / token / session / VIN 绝不导出。</string>
+    <string name="ble_backup_export_clip">复制备份到剪贴板</string>
+    <string name="ble_backup_export_saf">保存备份文件（SAF）</string>
+    <string name="ble_backup_import_clip">从剪贴板恢复</string>
+    <string name="ble_backup_import_saf">从文件恢复（SAF）</string>
+    <string name="ble_backup_done_export">备份已导出（跳过 %1$d 个敏感键）</string>
+    <string name="ble_backup_done_restore">恢复完成：写入 %1$d 项，拒绝 %2$d 项</string>
+    <string name="ble_backup_failed">操作失败：%1$s</string>
 </resources>

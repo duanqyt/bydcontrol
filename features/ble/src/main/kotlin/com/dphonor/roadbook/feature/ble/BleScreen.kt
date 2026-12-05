@@ -179,7 +179,12 @@ fun BleScreen(controller: BleLiveController? = null, onLockConfirmed: ((Long) ->
                     )
 
                     BleScene.Suppress -> SuppressionScene()
-                    BleScene.Beacon -> BeaconScene()
+                    BleScene.Beacon -> BeaconManageCard()
+                    BleScene.Prep -> PrepCard(
+                        controller = controller,
+                    )
+                    BleScene.Charge -> ChargeCard()
+                    BleScene.Backup -> BackupCard()
                     BleScene.Pause -> PauseScene(
                         pauseWifi = pauseWifi,
                         onPauseWifiChange = { pauseWifi = it },
@@ -246,6 +251,586 @@ private fun BeaconScene() {
                 style = MaterialTheme.typography.bodyMedium,
                 color = RoadbookTheme.colors.textMuted
             )
+        }
+    }
+}
+
+// ================= ROADMAP F4：备车卡 =================
+
+/** 备车设置卡：模式（手动/计划/季节）+ 时刻/季节阈值/空调参数 + 手动立即备车。 */
+@Composable
+private fun PrepCard(controller: BleLiveController?) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val appContext = context.applicationContext
+    val colors = RoadbookTheme.colors
+    val settings = com.dphonor.roadbook.data.prep.PrepPrefs
+
+    var mode by remember {
+        mutableStateOf(settings.mode(appContext).name)
+    }
+    var scheduleHour by remember { mutableStateOf(8) }
+    var scheduleMinute by remember { mutableStateOf(0) }
+    var seasonStart by remember { mutableStateOf(settings.seasonStartMinute(appContext)) }
+    var seasonEnd by remember { mutableStateOf(settings.seasonEndMinute(appContext)) }
+    var seasonThreshold by remember { mutableStateOf(settings.seasonThreshold(appContext)) }
+    var acOn by remember { mutableStateOf(settings.acOn(appContext)) }
+    var acTemp by remember { mutableStateOf(settings.acTempC(appContext)) }
+    var acMinutes by remember { mutableStateOf(settings.acMinutes(appContext)) }
+    var hint by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        val s = settings.snapshot(appContext)
+        mode = s.mode.name
+        scheduleHour = s.scheduleMin / 60
+        scheduleMinute = s.scheduleMin % 60
+        seasonStart = s.seasonStartMin
+        seasonEnd = s.seasonEndMin
+        seasonThreshold = s.seasonThresholdC
+        acOn = s.acOn
+        acTemp = s.acTempC
+        acMinutes = s.acMinutes
+    }
+
+    fun persistSchedule() {
+        val min = (scheduleHour * 60 + scheduleMinute)
+            .coerceIn(0, com.dphonor.roadbook.data.prep.PrepPrefs.MINUTES_PER_DAY - 1)
+        settings.writeScheduleMinute(appContext, min)
+    }
+
+    BleSettingsGroup {
+        Column(modifier = Modifier.padding(RoadbookTheme.Spacing.lg)) {
+            Text(
+                text = stringResource(R.string.ble_prep_title),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.sm))
+            Text(
+                text = stringResource(R.string.ble_prep_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textMuted,
+            )
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.md))
+
+            com.dphonor.roadbook.designsystem.components.forms.SegmentedControl(
+                options = listOf(
+                    stringResource(R.string.ble_prep_mode_manual),
+                    stringResource(R.string.ble_prep_mode_schedule),
+                    stringResource(R.string.ble_prep_mode_seasonal),
+                ),
+                selected = when (mode) {
+                    com.dphonor.roadbook.data.prep.PrepMode.SCHEDULE.name ->
+                        stringResource(R.string.ble_prep_mode_schedule)
+                    com.dphonor.roadbook.data.prep.PrepMode.SEASONAL.name ->
+                        stringResource(R.string.ble_prep_mode_seasonal)
+                    else -> stringResource(R.string.ble_prep_mode_manual)
+                },
+                onSelect = { label ->
+                    mode = when (label) {
+                        stringResource(R.string.ble_prep_mode_schedule) ->
+                            com.dphonor.roadbook.data.prep.PrepMode.SCHEDULE.name
+                        stringResource(R.string.ble_prep_mode_seasonal) ->
+                            com.dphonor.roadbook.data.prep.PrepMode.SEASONAL.name
+                        else -> com.dphonor.roadbook.data.prep.PrepMode.MANUAL.name
+                    }
+                    settings.writeMode(
+                        appContext,
+                        com.dphonor.roadbook.data.prep.PrepMode.valueOf(mode),
+                    )
+                },
+            )
+
+            if (mode == com.dphonor.roadbook.data.prep.PrepMode.SCHEDULE.name) {
+                Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.md))
+                Text(
+                    text = stringResource(R.string.ble_prep_schedule_time),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.link,
+                )
+                Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.sm))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = scheduleHour.toString(),
+                        onValueChange = {
+                            scheduleHour = (it.filter(Char::isDigit).take(2).toIntOrNull() ?: 0)
+                                .coerceIn(0, 23)
+                            persistSchedule()
+                        },
+                        textStyle = MaterialTheme.typography.bodyLarge,
+                        singleLine = true,
+                        modifier = Modifier.width(72.dp),
+                    )
+                    Text(text = ":", modifier = Modifier.padding(horizontal = 4.dp))
+                    OutlinedTextField(
+                        value = scheduleMinute.toString(),
+                        onValueChange = {
+                            scheduleMinute = (it.filter(Char::isDigit).take(2).toIntOrNull() ?: 0)
+                                .coerceIn(0, 59)
+                            persistSchedule()
+                        },
+                        textStyle = MaterialTheme.typography.bodyLarge,
+                        singleLine = true,
+                        modifier = Modifier.width(72.dp),
+                    )
+                }
+            }
+
+            if (mode == com.dphonor.roadbook.data.prep.PrepMode.SEASONAL.name) {
+                Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.md))
+                Text(
+                    text = stringResource(R.string.ble_prep_season_threshold),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.link,
+                )
+                Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.sm))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = stringResource(R.string.ble_prep_season_window) + " " +
+                            stringResource(
+                                R.string.ble_prep_time_format,
+                                seasonStart / 60,
+                                seasonStart % 60,
+                            ) + " ~ " + stringResource(
+                                R.string.ble_prep_time_format,
+                                seasonEnd / 60,
+                                seasonEnd % 60,
+                            ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.sm))
+                com.dphonor.roadbook.designsystem.components.forms.SliderRow(
+                    title = stringResource(R.string.ble_prep_season_threshold),
+                    value = seasonThreshold.toFloat(),
+                    range = -20f..20f,
+                    unit = stringResource(R.string.ble_prep_unit_c),
+                    onChange = {
+                        seasonThreshold = it.toInt()
+                        settings.writeSeasonThreshold(appContext, seasonThreshold)
+                    },
+                )
+            }
+
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.md))
+            com.dphonor.roadbook.designsystem.components.forms.SwitchRow(
+                title = stringResource(R.string.ble_prep_ac_on),
+                subtitle = stringResource(R.string.ble_prep_hint),
+                checked = acOn,
+                onCheckedChange = {
+                    acOn = it
+                    settings.writeAcOn(appContext, it)
+                },
+            )
+            GroupDivider()
+            com.dphonor.roadbook.designsystem.components.forms.SliderRow(
+                title = stringResource(R.string.ble_prep_ac_temp),
+                value = acTemp.toFloat(),
+                range = 17f..33f,
+                unit = stringResource(R.string.ble_prep_unit_c),
+                onChange = {
+                    acTemp = it.toInt()
+                    settings.writeAcTempC(appContext, acTemp)
+                },
+            )
+            GroupDivider()
+            com.dphonor.roadbook.designsystem.components.forms.SliderRow(
+                title = stringResource(R.string.ble_prep_ac_minutes),
+                value = acMinutes.toFloat(),
+                range = 10f..30f,
+                unit = stringResource(R.string.ble_prep_unit_min),
+                onChange = {
+                    acMinutes = it.toInt()
+                    settings.writeAcMinutes(appContext, acMinutes)
+                },
+            )
+            GroupDivider()
+
+            Box(modifier = Modifier.fillMaxWidth().padding(RoadbookTheme.Spacing.lg)) {
+                com.dphonor.roadbook.designsystem.components.actions.QuietButton(
+                    label = stringResource(R.string.ble_prep_run_now),
+                    onClick = {
+                        // 手动模式仅 UI 触发：直接走既有下发链（AC_ON）。
+                        com.dphonor.roadbook.service.BydControlService.command(appContext, "AC_ON")
+                        hint = "ble_prep_run_sent"
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            if (hint.isNotBlank()) {
+                Text(
+                    text = stringResource(
+                        if (hint == "ble_prep_run_sent") R.string.ble_prep_run_sent
+                        else R.string.ble_prep_saved,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.success,
+                )
+            }
+        }
+    }
+}
+
+// ================= ROADMAP F6：信标管理卡 =================
+
+/** 信标管理卡：添加/删除/阈值调整（最多 4 个），保存走 BeaconRegistry。 */
+@Composable
+private fun BeaconManageCard() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val appContext = context.applicationContext
+    val colors = RoadbookTheme.colors
+    val registry = com.dphonor.roadbook.data.beacon.BeaconRegistry
+
+    var beacons by remember { mutableStateOf(registry.load(appContext)) }
+    var macText by remember { mutableStateOf("") }
+    var nameText by remember { mutableStateOf("") }
+    var enterText by remember { mutableStateOf("-70") }
+    var leaveText by remember { mutableStateOf("-80") }
+    var hint by remember { mutableStateOf("") }
+    var hintError by remember { mutableStateOf(false) }
+
+    fun persist(next: List<com.dphonor.roadbook.data.beacon.BeaconRegistry.Beacon>) {
+        if (registry.save(appContext, next)) {
+            beacons = next
+            hint = ""
+            hintError = false
+        } else {
+            hint = appContext.getString(R.string.ble_beacon_invalid)
+            hintError = true
+        }
+    }
+
+    BleSettingsGroup {
+        Column(modifier = Modifier.padding(RoadbookTheme.Spacing.lg)) {
+            Text(
+                text = stringResource(R.string.ble_beacon_title),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.sm))
+            Text(
+                text = stringResource(R.string.ble_beacon_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textMuted,
+            )
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.md))
+
+            if (beacons.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.ble_beacon_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textMuted,
+                )
+            } else {
+                beacons.forEach { beacon ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (beacon.name.isBlank()) beacon.normalizedMac else beacon.name,
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            Text(
+                                text = beacon.normalizedMac + " · " +
+                                    stringResource(R.string.ble_tune_enter) + " " + beacon.enterDb +
+                                    " / " + stringResource(R.string.ble_tune_leave) + " " + beacon.leaveDb,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textMuted,
+                            )
+                        }
+                        com.dphonor.roadbook.designsystem.components.actions.QuietButton(
+                            label = stringResource(R.string.ble_beacon_delete),
+                            onClick = { persist(registry.remove(beacons, beacon.mac)) },
+                            modifier = Modifier.width(88.dp),
+                            danger = true,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.sm))
+                }
+            }
+
+            if (beacons.size < com.dphonor.roadbook.data.beacon.BeaconRegistry.MAX_BEACONS) {
+                Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.md))
+                OutlinedTextField(
+                    value = macText,
+                    onValueChange = { macText = it.uppercase().take(17) },
+                    label = { Text(stringResource(R.string.ble_beacon_mac_hint)) },
+                    textStyle = MaterialTheme.typography.bodyLarge,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.sm))
+                OutlinedTextField(
+                    value = nameText,
+                    onValueChange = { nameText = it.take(24) },
+                    label = { Text(stringResource(R.string.ble_beacon_name_hint)) },
+                    textStyle = MaterialTheme.typography.bodyLarge,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.sm))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = stringResource(R.string.ble_beacon_enter),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = enterText,
+                        onValueChange = { enterText = it.filter { c -> c.isDigit() || c == '-' }.take(4) },
+                        textStyle = MaterialTheme.typography.bodyLarge,
+                        singleLine = true,
+                        modifier = Modifier.width(96.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.ble_unit_dbm),
+                        color = colors.textMuted,
+                        modifier = Modifier.padding(start = RoadbookTheme.Spacing.sm),
+                    )
+                }
+                Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.sm))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = stringResource(R.string.ble_beacon_leave),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = leaveText,
+                        onValueChange = { leaveText = it.filter { c -> c.isDigit() || c == '-' }.take(4) },
+                        textStyle = MaterialTheme.typography.bodyLarge,
+                        singleLine = true,
+                        modifier = Modifier.width(96.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.ble_unit_dbm),
+                        color = colors.textMuted,
+                        modifier = Modifier.padding(start = RoadbookTheme.Spacing.sm),
+                    )
+                }
+                Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.md))
+                com.dphonor.roadbook.designsystem.components.actions.QuietButton(
+                    label = stringResource(R.string.ble_beacon_add),
+                    onClick = {
+                        val enter = enterText.toIntOrNull()
+                        val leave = leaveText.toIntOrNull()
+                        val next = registry.add(
+                            beacons,
+                            com.dphonor.roadbook.data.beacon.BeaconRegistry.Beacon(
+                                mac = macText,
+                                name = nameText,
+                                enterDb = enter ?: -70,
+                                leaveDb = leave ?: -80,
+                                enabled = true,
+                            ),
+                        )
+                        if (next == null) {
+                            hint = appContext.getString(
+                                if (beacons.size >= com.dphonor.roadbook.data.beacon.BeaconRegistry.MAX_BEACONS) {
+                                    R.string.ble_beacon_full
+                                } else {
+                                    R.string.ble_beacon_invalid
+                                },
+                            )
+                            hintError = true
+                        } else {
+                            persist(next)
+                            hint = appContext.getString(R.string.ble_beacon_saved, next.size)
+                            hintError = false
+                            macText = ""
+                            nameText = ""
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            if (hint.isNotBlank()) {
+                Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.sm))
+                Text(
+                    text = hint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (hintError) colors.danger else colors.success,
+                )
+            }
+        }
+    }
+}
+
+// ================= ROADMAP F11：充电设置卡 =================
+
+/** 充电设置卡：电量阈值提醒（只通知不发指令）。云端启停开关默认关，仅提示。 */
+@Composable
+private fun ChargeCard() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val appContext = context.applicationContext
+    val colors = RoadbookTheme.colors
+    val settings = com.dphonor.roadbook.data.charge.ChargePrefs
+
+    var notifyOn by remember { mutableStateOf(settings.notifyEnabled(appContext)) }
+    var threshold by remember { mutableStateOf(settings.thresholdPercent(appContext)) }
+    var hint by remember { mutableStateOf("") }
+
+    BleSettingsGroup {
+        Column(modifier = Modifier.padding(RoadbookTheme.Spacing.lg)) {
+            Text(
+                text = stringResource(R.string.ble_charge_title),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.sm))
+            Text(
+                text = stringResource(R.string.ble_charge_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textMuted,
+            )
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.md))
+            com.dphonor.roadbook.designsystem.components.forms.SwitchRow(
+                title = stringResource(R.string.ble_charge_notify),
+                subtitle = stringResource(R.string.ble_charge_hint),
+                checked = notifyOn,
+                onCheckedChange = {
+                    notifyOn = it
+                    settings.writeNotifyEnabled(appContext, it)
+                    hint = ""
+                },
+            )
+            GroupDivider()
+            com.dphonor.roadbook.designsystem.components.forms.SliderRow(
+                title = stringResource(R.string.ble_charge_threshold),
+                value = threshold.toFloat(),
+                range = 10f..100f,
+                unit = stringResource(R.string.ble_charge_unit_percent),
+                onChange = {
+                    threshold = it.toInt()
+                    settings.writeThresholdPercent(appContext, threshold)
+                    hint = appContext.getString(R.string.ble_charge_saved, threshold)
+                },
+            )
+            if (hint.isNotBlank()) {
+                Text(
+                    text = hint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.success,
+                )
+            }
+        }
+    }
+}
+
+// ================= ROADMAP F11：备份/恢复卡 =================
+
+/** 备份/恢复卡：JSON 剪贴板/SAF 双路（白名单导出，敏感字段绝不入包）。 */
+@Composable
+private fun BackupCard() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val colors = RoadbookTheme.colors
+    var message by remember { mutableStateOf("") }
+    var pendingExportJson by remember { mutableStateOf("") }
+
+    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+        as? android.content.ClipboardManager
+
+    val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri: android.net.Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val ok = runCatching {
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(pendingExportJson.toByteArray(Charsets.UTF_8))
+            } ?: error("无法打开目标文件")
+        }
+        message = ok.fold(
+            onSuccess = {
+                context.getString(R.string.ble_backup_done_export, pendingExportJson.length)
+            },
+            onFailure = { context.getString(R.string.ble_backup_failed, it.message ?: "SAF") },
+        )
+    }
+
+    val importLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri: android.net.Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val text = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                input.readBytes().toString(Charsets.UTF_8)
+            } ?: error("无法打开文件")
+        }
+        text.fold(
+            onSuccess = { json ->
+                val (count, rejected) = com.dphonor.roadbook.data.backup.BackupExporter.restore(context, json)
+                message = context.getString(R.string.ble_backup_done_restore, count, rejected.size)
+            },
+            onFailure = {
+                message = context.getString(R.string.ble_backup_failed, it.message ?: "SAF")
+            },
+        )
+    }
+
+    BleSettingsGroup {
+        Column(modifier = Modifier.padding(RoadbookTheme.Spacing.lg)) {
+            Text(
+                text = stringResource(R.string.ble_backup_title),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.sm))
+            Text(
+                text = stringResource(R.string.ble_backup_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textMuted,
+            )
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.md))
+
+            com.dphonor.roadbook.designsystem.components.actions.QuietButton(
+                label = stringResource(R.string.ble_backup_export_clip),
+                onClick = {
+                    val (json, skipped) = com.dphonor.roadbook.data.backup.BackupExporter.export(context)
+                    clipboard?.setPrimaryClip(
+                        android.content.ClipData.newPlainText("byd_backup", json),
+                    )
+                    message = context.getString(R.string.ble_backup_done_export, skipped.size)
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.sm))
+            com.dphonor.roadbook.designsystem.components.actions.QuietButton(
+                label = stringResource(R.string.ble_backup_export_saf),
+                onClick = {
+                    val (json, skipped) = com.dphonor.roadbook.data.backup.BackupExporter.export(context)
+                    pendingExportJson = json
+                    message = context.getString(R.string.ble_backup_done_export, skipped.size)
+                    exportLauncher.launch("byd-backup-${System.currentTimeMillis()}.json")
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.sm))
+            com.dphonor.roadbook.designsystem.components.actions.QuietButton(
+                label = stringResource(R.string.ble_backup_import_clip),
+                onClick = {
+                    val clip = clipboard?.primaryClip?.getItemAt(0)?.text?.toString()
+                    if (clip.isNullOrBlank()) {
+                        message = context.getString(R.string.ble_backup_failed, "剪贴板为空")
+                    } else {
+                        val (count, rejected) =
+                            com.dphonor.roadbook.data.backup.BackupExporter.restore(context, clip)
+                        message = context.getString(R.string.ble_backup_done_restore, count, rejected.size)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.sm))
+            com.dphonor.roadbook.designsystem.components.actions.QuietButton(
+                label = stringResource(R.string.ble_backup_import_saf),
+                onClick = {
+                    importLauncher.launch(arrayOf("application/json", "text/plain"))
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            if (message.isNotBlank()) {
+                Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.sm))
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.text,
+                )
+            }
         }
     }
 }
@@ -470,6 +1055,22 @@ private enum class BleScene(
         labelRes = R.string.ble_scene_leave,
         descriptionRes = R.string.ble_scene_leave_description
     ),
+    Prep(
+        labelRes = R.string.ble_prep_title,
+        descriptionRes = R.string.ble_prep_hint
+    ),
+    Beacon(
+        labelRes = R.string.ble_tab_beacon,
+        descriptionRes = R.string.ble_scene_beacon_description
+    ),
+    Charge(
+        labelRes = R.string.ble_charge_title,
+        descriptionRes = R.string.ble_charge_hint
+    ),
+    Backup(
+        labelRes = R.string.ble_backup_title,
+        descriptionRes = R.string.ble_backup_hint
+    ),
     Suppress(
         labelRes = R.string.ble_tab_suppress,
         descriptionRes = R.string.ble_scene_suppress_description
@@ -478,15 +1079,12 @@ private enum class BleScene(
         labelRes = R.string.ble_scene_pause,
         descriptionRes = R.string.ble_scene_pause_description
     ),
-    Beacon(
-        labelRes = R.string.ble_tab_beacon,
-        descriptionRes = R.string.ble_scene_beacon_description
-    ),
 }
 
 /**
- * 功能页签（对齐官方版六页签）：阈值 / 走近 / 离开 / 抑制 / 临停 / 信标。
- * 6 个横向胶囊，选中品牌色；每个至少 48dp 高，保证可点。
+ * 功能页签（对齐官方版六页签 + ROADMAP F4/F11 新卡）：
+ * 阈值 / 走近 / 离开 / 备车 / 信标 / 充电 / 备份 / 抑制 / 临停。
+ * 9 个横向胶囊，每行 3 个；每个至少 48dp 高，保证可点。
  */
 @Composable
 private fun FeatureTabs(
@@ -506,6 +1104,10 @@ private fun FeatureTabs(
                         onClick = { onSelect(scene) },
                         modifier = Modifier.weight(1f)
                     )
+                }
+                // 最后一行不足 3 个时补空占位，保持每行等宽。
+                repeat(3 - rowScenes.size) {
+                    Spacer(modifier = Modifier.weight(1f))
                 }
             }
         }
