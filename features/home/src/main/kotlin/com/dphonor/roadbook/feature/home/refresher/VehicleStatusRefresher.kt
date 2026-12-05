@@ -68,19 +68,40 @@ object VehicleStatusRefresher {
      * 取云端控车通道（进程内单例）：Home 页「云端」模式控制按钮共用，
      * 与 refresh() 的 fetchSnapshot 同一通道实现（CloudControlChannel）。
      * 未授权返回 null（调用方提示去扫码）。
+     *
+     * ROADMAP S4（审计 #14）：缓存键带 vin + session hash——换车/重新扫码后
+     * vin 或 session 变化时强制重建通道，避免旧通道继续用失效会话/旧车 VIN。
      */
     fun cloudChannel(context: Context): CloudControlChannel? {
         val appCtx = context.applicationContext
         val prefs: SharedPreferences = appCtx.getSharedPreferences(GUARD_PREFS, Context.MODE_PRIVATE)
         val vin = prefs.getString(VIN_KEY, "").orEmpty()
+        // session 只取 hash 做缓存键（会话 JSON 可能含 token，不落日志/不比较原文）。
         val session = prefs.getString(SESSION_KEY, "").orEmpty()
         if (session.isBlank() || vin.isBlank()) return null
-        return cloudChannelSingleton ?: CloudControlChannel(prefs, vin, appContext = appCtx)
-            .also { cloudChannelSingleton = it }
+        val sessionHash = session.hashCode()
+        val cached = cloudChannelSingleton
+        if (cached != null && vin == cachedVin && sessionHash == cachedSessionHash) {
+            return cached
+        }
+        // vin 或 session 变化：重建通道并更新缓存键。
+        val channel = CloudControlChannel(prefs, vin, appContext = appCtx)
+        cloudChannelSingleton = channel
+        cachedVin = vin
+        cachedSessionHash = sessionHash
+        return channel
     }
 
     @Volatile
     private var cloudChannelSingleton: CloudControlChannel? = null
+
+    /** 缓存键：通道对应的 vin（S4）。 */
+    @Volatile
+    private var cachedVin: String? = null
+
+    /** 缓存键：通道对应 session 的 hashCode（S4，原文不落内存日志）。 */
+    @Volatile
+    private var cachedSessionHash: Int = 0
 
     /**
      * 拉取一次真实车况。
