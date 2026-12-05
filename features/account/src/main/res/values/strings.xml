@@ -19,18 +19,35 @@
     <string name="account_dialog_cancel">取消</string>
 
     <string name="account_qr_description">车钥匙授权二维码</string>
+
+    <!-- F1 Di 官方账号登录流：入口卡与登录/登出弹层 -->
     <string name="account_di_entry_title">实验通道 · Di 官方账号</string>
     <string name="account_di_entry_pill">实验</string>
-    <string name="account_di_entry_note">官方账号云通道（协议已实现）。登录接入尚未完成，当前仅可查看通道配置状态。</string>
+    <string name="account_di_entry_note">官方账号云通道（协议已实现）。在此页登录后云控走官方账号通道。</string>
     <string name="account_di_entry_action">查看通道状态</string>
-    <string name="account_di_status_title">Di 通道状态（只读）</string>
-    <string name="account_di_status_intro">此页仅展示本地配置，不发任何网络请求；登录接入将在后续版本开放。</string>
+    <string name="account_di_status_title">Di 官方账号通道</string>
+    <string name="account_di_status_intro">登录后云控优先走官方账号通道；会话加密保存在本机，密码不落盘。</string>
     <string name="account_di_status_config">账号配置</string>
     <string name="account_di_status_configured">已配置（可在本机读取到账号）</string>
-    <string name="account_di_status_missing">未配置（需登录 UI，尚未接入）</string>
-    <string name="account_di_status_login">登录接入</string>
-    <string name="account_di_status_login_value">未接入</string>
+    <string name="account_di_status_missing">未配置（请先登录官方账号）</string>
+    <string name="account_di_status_login">登录态</string>
+    <string name="account_di_status_logged_in">已登录</string>
+    <string name="account_di_status_logged_out">未登录</string>
     <string name="account_di_status_note">通道实现：DiCloudChannel（协议层完整），路由：CloudRoute 优先官方账号通道。</string>
+    <string name="account_di_login_identifier_label">账号（手机号 / 邮箱）</string>
+    <string name="account_di_login_password_label">密码</string>
+    <string name="account_di_login_show">显示</string>
+    <string name="account_di_login_hide">隐藏</string>
+    <string name="account_di_login_action">登录</string>
+    <string name="account_di_login_err_empty">请输入账号和密码</string>
+    <string name="account_di_login_err_network">网络不可达或登录服务超时（通道不可达），请检查网络后重试</string>
+    <string name="account_di_login_err_credential">登录被拒绝：账号或密码错误，或服务端限流，请稍后再试</string>
+    <string name="account_di_login_err_captcha">该账号需要验证码/图形验证，当前版本暂不支持此路径</string>
+    <string name="account_di_login_err_session">登录响应缺少会话签名，服务端协议可能已变更</string>
+    <string name="account_di_login_err_unknown">登录失败，请稍后再试</string>
+    <string name="account_di_logged_in_account_label">登录账号</string>
+    <string name="account_di_logged_in_session_label">服务时间</string>
+    <string name="account_di_logout_action">登出</string>
     <string name="account_close">关闭</string>
 
     <string name="account_log_section">操作日志</string>

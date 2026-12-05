@@ -30,6 +30,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,6 +39,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,6 +50,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,6 +74,7 @@ import com.dphonor.roadbook.core.log.LogOutcome
 import com.dphonor.roadbook.core.log.LogPhase
 import com.dphonor.roadbook.protocol.real.DiCloudChannel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -104,11 +109,11 @@ fun AccountScreen(
     }
 
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
-    val diConfigured = remember(appContext) {
-        val prefs = appContext.getSharedPreferences("guard", android.content.Context.MODE_PRIVATE)
-        prefs.getString(DiCloudChannel.KEY_IDENTIFIER, "").orEmpty().isNotBlank() &&
-            prefs.getString(DiCloudChannel.KEY_PASSWORD, "").orEmpty().isNotBlank()
-    }
+    // F1：登录会话管理器（含冷启动回读）；restore 失败一律回到未登录态，不硬造成功假象。
+    val diSessionManager = remember(appContext) { DiSessionManager(appContext) }
+    var diSession by remember { mutableStateOf<DiSession?>(null) }
+    LaunchedEffect(diSessionManager) { diSession = diSessionManager.restore() }
+    val diConfigured = diSession != null
 
     Box(modifier = Modifier.fillMaxSize()) {
         AccountContent(
@@ -133,7 +138,10 @@ fun AccountScreen(
 
         if (showDiStatus) {
             DiChannelStatusSheet(
+                session = diSession,
                 configured = diConfigured,
+                sessionManager = diSessionManager,
+                onSessionChanged = { diSession = it },
                 onClose = { showDiStatus = false }
             )
         }
@@ -938,10 +946,10 @@ private fun ScanStep(number: Int, text: String) {
 }
 
 /**
- * Di 官方账号通道实验入口（GAP P1-10）。
+ * Di 官方账号通道入口（GAP P1-10 + ROADMAP F1）。
  *
- * DiCloudChannel 协议实现完整但无登录 UI——今晚不接真实登录，仅提供只读状态页入口：
- * 点击展示通道是否已配置（prefs di_identifier/di_password 是否可读），不触发网络请求。
+ * DiCloudChannel 协议实现完整；F1 起状态页承接完整登录流：
+ * 登录 → session 加密落盘（密码不落盘）→ 已登录态展示 + 登出。
  */
 @Composable
 private fun DiChannelEntryCard(onOpen: () -> Unit) {
@@ -974,49 +982,187 @@ private fun DiChannelEntryCard(onOpen: () -> Unit) {
     }
 }
 
-/** Di 通道只读状态页：仅展示本地配置可用性，不发任何网络请求（P1-10 实验占位）。 */
+/**
+ * Di 通道状态页（ROADMAP F1 完整登录流）。
+ *
+ * 未登录：账号/密码表单 → 登录（真实网络请求，Dispatchers.IO）→
+ *   成功 session 加密落盘并显示已登录态；失败按 NETWORK/CREDENTIAL/CAPTCHA 展示可解释错误。
+ * 已登录：账号 + 服务时间 + 登出按钮。
+ * 冷启动回读由 [DiSessionManager.restore] 完成，解密失败按未登录处理。
+ */
 @Composable
 private fun DiChannelStatusSheet(
+    session: DiSession?,
     configured: Boolean,
+    sessionManager: DiSessionManager,
+    onSessionChanged: (DiSession?) -> Unit,
     onClose: () -> Unit,
 ) {
     val roadbookColors = RoadbookTheme.colors
+    val scope = rememberCoroutineScope()
+    var identifier by rememberSaveable { mutableStateOf("") }
+    var password by rememberSaveable { mutableStateOf("") }
+    var passwordVisible by rememberSaveable { mutableStateOf(false) }
+    var busy by rememberSaveable { mutableStateOf(false) }
+    var errorText by rememberSaveable { mutableStateOf("") }
+    // 组合期一次性解析错误文案；协程回调里直接用（@Composable 调用限制在 lambda 内不生效）。
+    val textErrEmpty = stringResource(R.string.account_di_login_err_empty)
+    val textErrNetwork = stringResource(R.string.account_di_login_err_network)
+    val textErrCredential = stringResource(R.string.account_di_login_err_credential)
+    val textErrCaptcha = stringResource(R.string.account_di_login_err_captcha)
+    val textErrUnknown = stringResource(R.string.account_di_login_err_unknown)
 
     BottomSheet(
         title = stringResource(R.string.account_di_status_title),
         onClose = onClose,
         closeLabel = stringResource(R.string.account_close)
     ) {
-        Text(
-            text = stringResource(R.string.account_di_status_intro),
-            style = MaterialTheme.typography.bodyMedium,
-            color = roadbookColors.textSecondary
-        )
-        Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.md))
-        KeyValueRow(
-            label = stringResource(R.string.account_di_status_config),
-            value = if (configured) {
-                stringResource(R.string.account_di_status_configured)
-            } else {
-                stringResource(R.string.account_di_status_missing)
+        if (session == null) {
+            // ---- 未登录：登录表单 ----
+            Text(
+                text = stringResource(R.string.account_di_status_intro),
+                style = MaterialTheme.typography.bodyMedium,
+                color = roadbookColors.textSecondary
+            )
+            Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.md))
+            KeyValueRow(
+                label = stringResource(R.string.account_di_status_config),
+                value = if (configured) {
+                    stringResource(R.string.account_di_status_configured)
+                } else {
+                    stringResource(R.string.account_di_status_missing)
+                }
+            )
+            Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.md))
+            OutlinedTextField(
+                value = identifier,
+                onValueChange = { identifier = it },
+                label = { Text(stringResource(R.string.account_di_login_identifier_label)) },
+                singleLine = true,
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.sm))
+            OutlinedTextField(
+                value = password,
+                onValueChange = { password = it },
+                label = { Text(stringResource(R.string.account_di_login_password_label)) },
+                singleLine = true,
+                enabled = !busy,
+                visualTransformation = if (passwordVisible) {
+                    VisualTransformation.None
+                } else {
+                    PasswordVisualTransformation()
+                },
+                trailingIcon = {
+                    TextButton(
+                        onClick = { passwordVisible = !passwordVisible },
+                        contentPadding = PaddingValues(horizontal = RoadbookTheme.Spacing.sm),
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = roadbookColors.textSecondary
+                        )
+                    ) {
+                        Text(
+                            text = stringResource(
+                                if (passwordVisible) R.string.account_di_login_hide else R.string.account_di_login_show
+                            ),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (errorText.isNotBlank()) {
+                Text(
+                    text = errorText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = roadbookColors.danger
+                )
             }
-        )
-        KeyValueRow(
-            label = stringResource(R.string.account_di_status_login),
-            value = stringResource(R.string.account_di_status_login_value)
-        )
-        Text(
-            text = stringResource(R.string.account_di_status_note),
-            style = MaterialTheme.typography.bodySmall,
-            color = roadbookColors.textMuted
-        )
-        Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.lg))
-        PrimaryButton(
-            label = stringResource(R.string.account_close),
-            onClick = onClose
-        )
+            Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.sm))
+            Text(
+                text = stringResource(R.string.account_di_status_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = roadbookColors.textMuted
+            )
+            Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.lg))
+            PrimaryButton(
+                label = stringResource(R.string.account_di_login_action),
+                onClick = {
+                    if (identifier.isBlank() || password.isBlank()) {
+                        errorText = textErrEmpty
+                        return@PrimaryButton
+                    }
+                    errorText = ""
+                    busy = true
+                    scope.launch {
+                        try {
+                            val s = sessionManager.login(identifier, password)
+                            password = ""  // 登录后立即清内存密码，不留残影
+                            onSessionChanged(s)
+                        } catch (e: DiLoginError) {
+                            errorText = when (e.kind) {
+                                DiLoginError.Kind.NETWORK -> textErrNetwork
+                                DiLoginError.Kind.CREDENTIAL -> textErrCredential
+                                DiLoginError.Kind.CAPTCHA -> textErrCaptcha
+                            }
+                        } catch (e: Exception) {
+                            errorText = textErrUnknown
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+                enabled = !busy,
+                loading = busy
+            )
+        } else {
+            // ---- 已登录：账号 + 服务时间 + 登出 ----
+            Text(
+                text = stringResource(R.string.account_di_status_intro),
+                style = MaterialTheme.typography.bodyMedium,
+                color = roadbookColors.textSecondary
+            )
+            Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.md))
+            KeyValueRow(
+                label = stringResource(R.string.account_di_status_login),
+                value = stringResource(R.string.account_di_status_logged_in)
+            )
+            KeyValueRow(
+                label = stringResource(R.string.account_di_logged_in_account_label),
+                value = session.identifier
+            )
+            if (session.serviceTime.isNotBlank()) {
+                KeyValueRow(
+                    label = stringResource(R.string.account_di_logged_in_session_label),
+                    value = formatDiServiceTime(session.serviceTime)
+                )
+            }
+            Text(
+                text = stringResource(R.string.account_di_status_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = roadbookColors.textMuted
+            )
+            Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.lg))
+            PrimaryButton(
+                label = stringResource(R.string.account_di_logout_action),
+                onClick = {
+                    sessionManager.logout()
+                    onSessionChanged(null)
+                }
+            )
+        }
+
+        Spacer(modifier = Modifier.size(RoadbookTheme.Spacing.md))
+        QuietButton(label = stringResource(R.string.account_close), onClick = onClose)
     }
 }
+
+/** 登录响应 serviceTime（毫秒时间戳字符串）→ 本地时区 yyyy-MM-dd HH:mm:ss；非法值原样返回。 */
+private fun formatDiServiceTime(raw: String): String = runCatching {
+    val millis = raw.toLong()
+    SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA).format(Date(millis))
+}.getOrDefault(raw)
 
 @Composable
 private fun RemoveKeyDialog(
