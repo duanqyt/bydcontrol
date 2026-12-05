@@ -178,6 +178,16 @@ object VehicleStatusRefresher {
         _ui.update { it.copy(statusError = text) }
     }
 
+    /**
+     * E5 推送新鲜跳过判定：BLE 订阅推送帧（0x36/0x32）在 [freshWindowMs] 内到过 → 跳过本轮
+     * 云端拉取（车端推送比云端新，且省接口调用/降风控风险）。
+     * 时间戳由 BleLiveController.handleStatePush 写入 VehicleStateCache.lastPushAt。
+     */
+    fun shouldSkipPoll(context: Context? = null, now: Long = System.currentTimeMillis()): Boolean {
+        val lastPush = VehicleStateCache.lastPushAt
+        return lastPush > 0L && now - lastPush < PUSH_FRESH_WINDOW_MS
+    }
+
     // ---- 常量 ----
 
     /** 与 WatchQrService.saveKey() 落盘键一致。 */
@@ -191,4 +201,7 @@ object VehicleStatusRefresher {
 
     /** 云端会话被顶下线的 code（WatchApiClient 抛出 code=9001）。 */
     const val CODE_SESSION_KICKED = "9001"
+
+    /** E5 推送新鲜窗口：10s 内有 BLE 推送帧（0x36/0x32）到达 → 本轮云端轮询跳过。 */
+    const val PUSH_FRESH_WINDOW_MS = 10_000L
 }

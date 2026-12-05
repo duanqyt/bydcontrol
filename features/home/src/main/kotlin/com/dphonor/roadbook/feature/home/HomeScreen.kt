@@ -103,6 +103,7 @@ import com.dphonor.roadbook.feature.ble.BleAutomation
 import com.dphonor.roadbook.feature.ble.BleLiveController
 import com.dphonor.roadbook.feature.ble.BleLiveUi
 import com.dphonor.roadbook.feature.home.refresher.CloudLockReviewer
+import com.dphonor.roadbook.feature.home.refresher.HomePollPolicy
 import com.dphonor.roadbook.feature.home.refresher.UnlockCloudFallback
 import com.dphonor.roadbook.feature.home.refresher.VehicleStatusRefresher
 import kotlinx.coroutines.Dispatchers
@@ -390,15 +391,27 @@ private fun HomeContent(
         localNotice = null
     }
 
-    // 进页/回前台立即拉一次，前台每 2s 轮询；退后台自动停，避免页面协程裸跑。
+    // 进页/回前台立即拉一次，然后按 E5 阶梯轮询：前 30s 每 2s（页面刚打开的实时感），
+    // 之后每 15s（稳定期；BLE 推送帧 <10s 内到过则跳过本轮云端拉取——推送数据比云端新，
+    // 还省接口调用）。退后台自动停（repeatOnLifecycle），后台兜底由 BydControlService 负责。
     // 轮询全部静默：失败不弹横幅、不转圈，车况有新值就原地更新；显式反馈只留给下拉刷新。
-    // 后台兜底由 BydControlService 负责（5 分钟一次），动作后 refreshNow() 会立即补拉。
+    // 动作后的 refreshNow() 仍会立即补拉，不受阶梯影响。
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             VehicleStatusRefresher.refresh(appContext, silent = true)
+            val resumedAt = System.currentTimeMillis()
             while (true) {
-                delay(2_000)
+                val sinceResumed = System.currentTimeMillis() - resumedAt
+                delay(HomePollPolicy.nextIntervalMs(sinceResumed))
+                // 推送新鲜跳过：0x36/0x32 推送帧 10s 内到过 → 不打云端（数据还比云端新）。
+                if (HomePollPolicy.shouldSkipPoll(
+                        lastPushAt = VehicleStateCache.lastPushAt,
+                        now = System.currentTimeMillis(),
+                    )
+                ) {
+                    continue
+                }
                 VehicleStatusRefresher.refresh(appContext, silent = true)
             }
         }
