@@ -1,10 +1,18 @@
 ﻿package com.dphonor.roadbook.feature.home
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -383,12 +391,28 @@ internal fun CockpitControlDeck(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                rowItems.forEach { control ->
-                    CockpitControlTile(
-                        control = control,
-                        onClick = { onAction(control.id) },
-                        modifier = Modifier.weight(1f),
-                    )
+                rowItems.forEachIndexed { colIndex, control ->
+                    // U7（P1-14）：快捷键入场 stagger——全局序 × 40ms 递增延迟，200ms 淡入+上移。
+                    // MutableTransitionState(false) + LaunchedEffect 启动，只在首帧入场一次。
+                    val staggerState = remember {
+                        androidx.compose.animation.core.MutableTransitionState(false)
+                    }
+                    androidx.compose.runtime.LaunchedEffect(Unit) {
+                        kotlinx.coroutines.delay((index * 3 + colIndex) * 40L)
+                        staggerState.targetState = true
+                    }
+                    AnimatedVisibility(
+                        visibleState = staggerState,
+                        enter = fadeIn(tween(200)) +
+                            slideInVertically(tween(200)) { it / 3 },
+                        exit = fadeOut(tween(150)),
+                    ) {
+                        CockpitControlTile(
+                            control = control,
+                            onClick = { onAction(control.id) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
                 repeat(3 - rowItems.size) {
                     Spacer(modifier = Modifier.weight(1f))
@@ -743,8 +767,16 @@ internal fun CockpitStatusCard(
                 }
             }
 
-            if (overview.riskText != null) {
-                Spacer(modifier = Modifier.height(10.dp))
+            // U7（P1-15）：风险行出现/消失加过渡——AnimatedVisibility 以 riskText 是否
+            // 非空驱动，退出动画期间 riskText 已变 null，content 内需要 nullable 兜底。
+            AnimatedVisibility(
+                visible = overview.riskText != null,
+                enter = fadeIn(tween(RoadbookTheme.Motion.fast)) +
+                    expandVertically(tween(RoadbookTheme.Motion.normal)),
+                exit = fadeOut(tween(RoadbookTheme.Motion.fast)) +
+                    shrinkVertically(tween(RoadbookTheme.Motion.fast)),
+            ) {
+                val riskText = overview.riskText ?: return@AnimatedVisibility
                 val riskLabel = when (overview.riskAction) {
                     SAFETY_ACTION_WINDOWS -> stringResource(R.string.home_risk_action_windows)
                     SAFETY_ACTION_TRUNK -> stringResource(R.string.home_risk_action_trunk)
@@ -762,7 +794,7 @@ internal fun CockpitStatusCard(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = overview.riskText,
+                            text = riskText,
                             style = RoadbookTypeScale.minor.copy(fontWeight = FontWeight.Medium),
                             color = colors.danger,
                             modifier = Modifier.weight(1f),
