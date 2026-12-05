@@ -53,9 +53,11 @@ import com.dphonor.roadbook.designsystem.components.actions.StatusTone
 import com.dphonor.roadbook.designsystem.components.feedback.EmptyState
 import com.dphonor.roadbook.designsystem.components.feedback.ResultRibbon
 import com.dphonor.roadbook.designsystem.components.feedback.ResultRibbonTone
+import com.dphonor.roadbook.designsystem.components.forms.SliderRow
 import com.dphonor.roadbook.designsystem.components.forms.SwitchRow
 import com.dphonor.roadbook.designsystem.theme.RoadbookTheme
 import com.dphonor.roadbook.designsystem.theme.RoadbookTypeScale
+import kotlin.math.roundToInt
 import com.dphonor.roadbook.feature.ble.BleLiveController
 import com.dphonor.roadbook.service.BydControlService
 
@@ -387,6 +389,12 @@ fun SettingsScreen(
                         title = stringResource(R.string.settings_section_advanced),
                         entries = filteredAdvanced
                     )
+                    // F8 高级调参（T042）：8 旋钮组——阈值实时生效，其余待引擎接入。
+                    if (query.isBlank()) {
+                        AdvancedTuningSection(
+                            onHint = { hint = it }
+                        )
+                    }
                     SettingsGroupSection(
                         title = stringResource(R.string.settings_section_about),
                         entries = filteredAbout
@@ -647,6 +655,204 @@ private fun SettingsReadOnlyRow(entry: SettingsEntry.ReadOnly) {
             color = colors.textMuted,
             textAlign = TextAlign.End
         )
+    }
+}
+
+/**
+ * F8 高级调参（ROADMAP T042）：8 旋钮组。
+ *
+ * 数据源：
+ *  - 进入/离开阈值：AutomationSettings（guard prefs，**已接引擎**，GuardEngine 每 tick 读取）；
+ *  - 口袋补偿/接近滞回/离开滞回/解锁冷却/锁车冷却/复核上限：AdvancedTuningPrefs
+ *    （独立 prefs，**仅存待接**——GuardEngine 对应参数仍是编译期常量）。
+ *
+ * 交互：全部滑杆 + 当前值显示；「恢复默认」一键回 GuardEngine 现行常量与官方阈值。
+ */
+@Composable
+private fun AdvancedTuningSection(
+    onHint: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val appContext = context.applicationContext
+    val colors = RoadbookTheme.colors
+    val automation = com.dphonor.roadbook.data.automation.AutomationSettings
+
+    // 阈值：guard prefs 唯一事实源；进入 -100..-40，离开须比进入低至少 4dB（滞回死区）。
+    var enterDb by rememberSaveable {
+        mutableStateOf(automation.enterThreshold(appContext))
+    }
+    var leaveDb by rememberSaveable {
+        mutableStateOf(automation.leaveThreshold(appContext))
+    }
+    // 高级 prefs（6 项）。
+    var pocketOn by rememberSaveable {
+        mutableStateOf(AdvancedTuningPrefs.pocketCompensation(appContext))
+    }
+    var approachHysteresisMs by rememberSaveable {
+        mutableStateOf(AdvancedTuningPrefs.approachHysteresisMs(appContext))
+    }
+    var leaveHysteresisMs by rememberSaveable {
+        mutableStateOf(AdvancedTuningPrefs.leaveHysteresisMs(appContext))
+    }
+    var unlockCooldownS by rememberSaveable {
+        mutableStateOf(AdvancedTuningPrefs.autoUnlockCooldownS(appContext))
+    }
+    var lockCooldownS by rememberSaveable {
+        mutableStateOf(AdvancedTuningPrefs.autoLockCooldownS(appContext))
+    }
+    var recheckMax by rememberSaveable {
+        mutableStateOf(AdvancedTuningPrefs.recheckMax(appContext))
+    }
+
+    val enterDbUnit = stringResource(R.string.settings_tuning_enter_db_unit)
+    val leaveDbUnit = stringResource(R.string.settings_tuning_leave_db_unit)
+    val approachUnit = stringResource(R.string.settings_tuning_approach_hysteresis_unit)
+    val leaveUnit = stringResource(R.string.settings_tuning_leave_hysteresis_unit)
+    val cooldownUnit = stringResource(R.string.settings_tuning_unlock_cooldown_unit)
+    val recheckUnit = stringResource(R.string.settings_tuning_recheck_max_unit)
+    val savedHint = stringResource(R.string.settings_tuning_saved)
+    val resetDoneHint = stringResource(R.string.settings_tuning_reset_done)
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SectionHeader(title = stringResource(R.string.settings_tuning_section))
+        Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.xs))
+        SettingsSurface {
+            Column {
+                Text(
+                    text = stringResource(R.string.settings_tuning_hint),
+                    style = RoadbookTypeScale.caption,
+                    color = colors.textMuted,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            horizontal = RoadbookTheme.Spacing.lg,
+                            vertical = RoadbookTheme.Spacing.sm
+                        )
+                )
+
+                // 1-2 进入/离开阈值（已接引擎）。
+                SliderRow(
+                    title = stringResource(R.string.settings_tuning_enter_db),
+                    value = enterDb.toFloat(),
+                    range = -100f..-40f,
+                    unit = enterDbUnit,
+                    onChange = { value ->
+                        val next = value.roundToInt()
+                        enterDb = next
+                        if (automation.setThresholds(appContext, next, leaveDb)) {
+                            onHint(savedHint)
+                        } else {
+                            // 校验失败回滚到合法值（enter >= leave + 4）。
+                            enterDb = automation.enterThreshold(appContext)
+                        }
+                    }
+                )
+                SliderRow(
+                    title = stringResource(R.string.settings_tuning_leave_db),
+                    value = leaveDb.toFloat(),
+                    range = -100f..-40f,
+                    unit = leaveDbUnit,
+                    onChange = { value ->
+                        val next = value.roundToInt()
+                        leaveDb = next
+                        if (automation.setThresholds(appContext, enterDb, next)) {
+                            onHint(savedHint)
+                        } else {
+                            leaveDb = automation.leaveThreshold(appContext)
+                        }
+                    }
+                )
+
+                // 3 口袋补偿开关（待接）。
+                SwitchRow(
+                    title = stringResource(R.string.settings_tuning_pocket),
+                    subtitle = stringResource(R.string.settings_tuning_pocket_subtitle),
+                    checked = pocketOn,
+                    onCheckedChange = { on ->
+                        pocketOn = on
+                        AdvancedTuningPrefs.setPocketCompensation(appContext, on)
+                        onHint(savedHint)
+                    }
+                )
+
+                // 4-8 滑杆组（待接）。
+                SliderRow(
+                    title = stringResource(R.string.settings_tuning_approach_hysteresis),
+                    value = approachHysteresisMs.toFloat(),
+                    range = AdvancedTuningPrefs.APPROACH_HYSTERESIS_MIN_MS.toFloat()
+                        ..AdvancedTuningPrefs.APPROACH_HYSTERESIS_MAX_MS.toFloat(),
+                    unit = approachUnit,
+                    onChange = { value ->
+                        approachHysteresisMs = value.roundToInt()
+                        AdvancedTuningPrefs.setApproachHysteresisMs(appContext, value.roundToInt())
+                    }
+                )
+                SliderRow(
+                    title = stringResource(R.string.settings_tuning_leave_hysteresis),
+                    value = leaveHysteresisMs.toFloat(),
+                    range = AdvancedTuningPrefs.LEAVE_HYSTERESIS_MIN_MS.toFloat()
+                        ..AdvancedTuningPrefs.LEAVE_HYSTERESIS_MAX_MS.toFloat(),
+                    unit = leaveUnit,
+                    onChange = { value ->
+                        leaveHysteresisMs = value.roundToInt()
+                        AdvancedTuningPrefs.setLeaveHysteresisMs(appContext, value.roundToInt())
+                    }
+                )
+                SliderRow(
+                    title = stringResource(R.string.settings_tuning_unlock_cooldown),
+                    value = unlockCooldownS.toFloat(),
+                    range = AdvancedTuningPrefs.COOLDOWN_MIN_S.toFloat()
+                        ..AdvancedTuningPrefs.COOLDOWN_MAX_S.toFloat(),
+                    unit = cooldownUnit,
+                    onChange = { value ->
+                        unlockCooldownS = value.roundToInt()
+                        AdvancedTuningPrefs.setAutoUnlockCooldownS(appContext, value.roundToInt())
+                    }
+                )
+                SliderRow(
+                    title = stringResource(R.string.settings_tuning_lock_cooldown),
+                    value = lockCooldownS.toFloat(),
+                    range = AdvancedTuningPrefs.COOLDOWN_MIN_S.toFloat()
+                        ..AdvancedTuningPrefs.COOLDOWN_MAX_S.toFloat(),
+                    unit = cooldownUnit,
+                    onChange = { value ->
+                        lockCooldownS = value.roundToInt()
+                        AdvancedTuningPrefs.setAutoLockCooldownS(appContext, value.roundToInt())
+                    }
+                )
+                SliderRow(
+                    title = stringResource(R.string.settings_tuning_recheck_max),
+                    value = recheckMax.toFloat(),
+                    range = AdvancedTuningPrefs.RECHECK_MIN.toFloat()..AdvancedTuningPrefs.RECHECK_MAX.toFloat(),
+                    unit = recheckUnit,
+                    onChange = { value ->
+                        recheckMax = value.roundToInt()
+                        AdvancedTuningPrefs.setRecheckMax(appContext, value.roundToInt())
+                    }
+                )
+
+                // 恢复默认：guard 阈值回官方 -70/-80，高级 prefs 清键回常量。
+                TextButton(
+                    onClick = {
+                        automation.setThresholds(appContext, automation.ENTER_THRESHOLD_DB, automation.LEAVE_THRESHOLD_DB)
+                        AdvancedTuningPrefs.resetAdvanced(appContext)
+                        enterDb = automation.enterThreshold(appContext)
+                        leaveDb = automation.leaveThreshold(appContext)
+                        pocketOn = AdvancedTuningPrefs.DEFAULT_POCKET_COMPENSATION
+                        approachHysteresisMs = AdvancedTuningPrefs.DEFAULT_APPROACH_HYSTERESIS_MS
+                        leaveHysteresisMs = AdvancedTuningPrefs.DEFAULT_LEAVE_HYSTERESIS_MS
+                        unlockCooldownS = AdvancedTuningPrefs.DEFAULT_UNLOCK_COOLDOWN_S
+                        lockCooldownS = AdvancedTuningPrefs.DEFAULT_LOCK_COOLDOWN_S
+                        recheckMax = AdvancedTuningPrefs.DEFAULT_RECHECK_MAX
+                        onHint(resetDoneHint)
+                    },
+                    modifier = Modifier.padding(RoadbookTheme.Spacing.md)
+                ) {
+                    Text(stringResource(R.string.settings_tuning_reset))
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(RoadbookTheme.Spacing.lg))
     }
 }
 

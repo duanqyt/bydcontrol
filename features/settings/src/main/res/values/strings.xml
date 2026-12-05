@@ -46,6 +46,29 @@
     <string name="settings_advanced_not_wired">未接入</string>
     <string name="settings_diagnostics_export">导出诊断包</string>
 
+    <!-- F8 高级调参（8 旋钮） -->
+    <string name="settings_tuning_section">高级调参</string>
+    <string name="settings_tuning_hint">阈值项经守护引擎实时生效；其余项当前仅保存参数，待引擎接入后生效</string>
+    <string name="settings_tuning_enter_db">进入阈值</string>
+    <string name="settings_tuning_enter_db_unit">dBm</string>
+    <string name="settings_tuning_leave_db">离开阈值</string>
+    <string name="settings_tuning_leave_db_unit">dBm</string>
+    <string name="settings_tuning_pocket">口袋补偿</string>
+    <string name="settings_tuning_pocket_subtitle">手机放兜里时解锁阈值下移 10dB，降低误判</string>
+    <string name="settings_tuning_approach_hysteresis">接近滞回</string>
+    <string name="settings_tuning_approach_hysteresis_unit">ms</string>
+    <string name="settings_tuning_leave_hysteresis">离开滞回</string>
+    <string name="settings_tuning_leave_hysteresis_unit">ms</string>
+    <string name="settings_tuning_unlock_cooldown">自动解锁冷却</string>
+    <string name="settings_tuning_unlock_cooldown_unit">s</string>
+    <string name="settings_tuning_lock_cooldown">自动锁车冷却</string>
+    <string name="settings_tuning_lock_cooldown_unit">s</string>
+    <string name="settings_tuning_recheck_max">复核次数上限</string>
+    <string name="settings_tuning_recheck_max_unit">次</string>
+    <string name="settings_tuning_reset">恢复默认</string>
+    <string name="settings_tuning_reset_done">已恢复默认参数</string>
+    <string name="settings_tuning_saved">参数已保存</string>
+
     <string name="settings_section_about">关于</string>
     <string name="settings_about_version_label">版本</string>
     <string name="settings_about_build_label">构建</string>
