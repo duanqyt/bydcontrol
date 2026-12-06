@@ -150,3 +150,50 @@ evRangeKm/insideTempC 等槽位已存在）。
 - `:service:test`、`:app:assembleDebug` 全绿（见 ROADMAP E5 注记）
 
 真机待验证：BLE 推送帧 5s 节拍下的端到端体感、0x32 期望命中率（锁字节两点标定完成率）、云端三连补拉的风控观察。
+
+## 八、code=29 语义与退避（2026-12-06，fix(refresh)）
+
+### 根因（真机日志摘录，vivo V2419A 2026-12-06 13:00:44-13:00:56）
+
+```
+WatchApiClient: [<- vehicleRealTimeResult] HTTP 200        ← 网络正常
+响应体 "onlineStatus":-1,"elecPercent":0                    ← 车辆离线，字段全 0
+WatchApiError: code=29 message=暂无车况数据                 ← TSP 无车况缓存（车辆休眠正常态）
+```
+
+旧链路：code=29 被 WatchVehicleFetcher.fetch 吞掉返回 null → CloudControlChannel 包装失败 →
+VehicleStatusRefresher 判失败 → 弹「车况刷新失败」。按新刷新策略节拍（充电 60s / 未连接 10min /
+前台 15s）反复拉，每次命中 code=29 都报错——**车越静止报错越频繁**。
+
+### 错误语义矩阵
+
+| code | 含义 | 语义 | 用户可见 | lastVehicleRefreshAt | 缓存 |
+|---|---|---|---|---|---|
+| 29 | 暂无车况数据（TSP 无缓存，车辆休眠） | **空结果（非失败）** | 无横幅；日志 I 级一行「车况无数据(29)，车辆可能休眠」 | 不推进（空结果不是新车况） | 不清（保留上次真实车况），空 patch 本身 no-op |
+| 9001 | 会话被顶下线 | 失败（引导重扫码） | 「登录状态已失效…请重新扫码授权」 | 不推进 | 不清 |
+| 其他（网络错误/2 等） | 网络/服务异常 | 失败（原错误路径） | 「车况刷新失败，请稍后重试」 | 不推进 | 不清 |
+| 0（成功） | 正常车况 | 成功 | 无 | 推进 | 写入 |
+
+### 退避规则
+
+- 触发：最近一次 code=29 之后，云端车况拉取间隔退避到 **30 分钟**（`CloudBackoff.BACKOFF_MS`，
+  内存态随服务进程生命周期）；
+- 恢复：`onlineStatus` 变 true（云端观测车在线）或 BLE 重连/推送帧到达（车端直连即车醒）→
+  立即解除，下一轮 tick 按正常节拍拉取；
+- 退避期间：首页显式刷新（下拉/操作后补拉）不受影响，只有服务后台轮询降频。
+
+### 实现落点
+
+| 模块 | 文件 | 内容 |
+|---|---|---|
+| protocol | watch/WatchVehicleFetcher.java | code=29 拦截 → 全未知占位 VehicleStatus（isNoDataResult 标记），其他 code 原样上抛；parse 三值映射 onlineStatus（-1→离线已知，0/1→在线已知，其他/缺字段 unknown） |
+| protocol | watch/VehicleStatus.java | onlineKnown 三态已知标志 |
+| features/home | refresher/VehicleStatusRefresher.kt | refreshWith(fetch,silent) 可测内核：空 patch = 成功但无更新（清横幅/不推时间/true） |
+| service | RefreshPolicy.kt | CloudBackoff 退避状态机（29 触发 30min，online/BLE 解除） |
+| service | BydControlService.kt | refreshCloudVehicle 识别占位触发退避；tick 接线退避档 + 解除监听 |
+
+单测：protocol 10（NoData 4 + OnlineMapping 6）、features/home 4（29 静默/9001/网络/非空原语义）、
+service 4（退避进入与边界/在线解除/BLE 解除/未触发 no-op）。
+
+说明：onlineStatus=0 映射「在线」采用任务口径（与 qinl online==1 语义等价一致）；1 也映射在线
+（2026-11-29 真机标定 fixture cloud_status_raw.json 回放测试断言背书）。
