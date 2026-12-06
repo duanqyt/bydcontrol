@@ -248,7 +248,16 @@ class BydControlService : Service() {
                 // E5 code=29 退避（2026-12-06）：29 后云端拉取间隔退避到 30min；
                 // online=true 或 BLE 重连/推送帧到达即解除（车醒了数据会恢复）。
                 val cloudIntervalMs = if (cloudBackoff.isBackedOff(now)) {
-                    RefreshPolicy.CONNECTED_FRESH_MS
+                    // feat(wake)：唤醒节流（fetch 内 300s 档）比退避积极；两者并存取更短者。
+                    minOf(
+                        RefreshPolicy.intervalMs(
+                            charging = vehicleState.charging.value == true,
+                            bleConnected = controller.ui.value.isReady,
+                            lastPushAt = VehicleStateCache.lastPushAt,
+                            now = now,
+                        ),
+                        RefreshPolicy.CONNECTED_FRESH_MS,
+                    )
                 } else {
                     RefreshPolicy.intervalMs(
                         charging = vehicleState.charging.value == true,
@@ -478,6 +487,7 @@ class BydControlService : Service() {
 
     /** 拉取云端车况并合并进单写者。 */
     private suspend fun refreshCloudVehicle(now: Long) {
+        // feat(wake)：后台兜底拉取 = 静默口径，唤醒节流走 300s 背景档（force=false 默认）。
         val v = withContext(Dispatchers.IO) { CloudStatusBridge.fetch(this@BydControlService) }
         if (v == null) return
         // E5 code=29 语义刷新（2026-12-06）：占位空结果（全 unknown/无 rawJson）= 车辆休眠

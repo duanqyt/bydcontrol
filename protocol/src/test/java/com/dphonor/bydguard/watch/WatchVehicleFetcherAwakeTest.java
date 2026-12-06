@@ -51,7 +51,6 @@ public class WatchVehicleFetcherAwakeTest {
     }
 
     // ---------------- fakes ----------------
-
     /** vehicleRealTimeResult 固定回 code=29（车休眠常态）。 */
     private static class Always29Client extends WatchApiClient {
         int rtReqCount = 0;
@@ -201,6 +200,31 @@ public class WatchVehicleFetcherAwakeTest {
         // 节流常量本身即 qinl 口径。
         assertEquals(30_000L, WatchVehicleFetcher.AWAKE_FORCE_GAP_MS);
         assertEquals(300_000L, WatchVehicleFetcher.AWAKE_MIN_GAP_MS);
+    }
+
+    @Test
+    public void noteForceRefresh_relaxesBackgroundWindow() {
+        // 调用方 force 声明（noteForceRefresh）后：静默档 fetch 在 30s 内视为 force 档。
+        // 无上次唤醒记录（last=0）→ 背景档本身会通过，故再预置 31s 前唤醒记录，
+        // 验证放宽逻辑（31s 前唤醒：背景 300s 未过期，若放宽未生效则不发唤醒）。
+        WatchVehicleFetcher.setAwakeAtForTest(fakeCtx, System.currentTimeMillis() - 31_000L);
+        WatchVehicleFetcher.noteForceRefresh(fakeCtx);
+
+        Always29Client client = new Always29Client();
+        WatchVehicleFetcher.fetchWithClient(fakeCtx, client, false);
+
+        assertEquals("force 声明 30s 内放宽背景档 → 允许唤醒", 1, client.awakeCount);
+    }
+
+    @Test
+    public void noteForceRefresh_expired_doesNotRelax() {
+        // force 声明超过 30s：背景档恢复 300s 严格判定（上次唤醒 31s 前 → 背景档未过期）。
+        WatchVehicleFetcher.setAwakeAtForTest(fakeCtx, System.currentTimeMillis() - 31_000L);
+
+        Always29Client client = new Always29Client();
+        WatchVehicleFetcher.fetchWithClient(fakeCtx, client, false);
+
+        assertEquals("无 force 声明时背景档 31s 仍节流", 0, client.awakeCount);
     }
 
     @Test

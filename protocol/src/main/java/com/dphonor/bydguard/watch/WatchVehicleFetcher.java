@@ -26,6 +26,8 @@ public final class WatchVehicleFetcher {
     private static final String SESSION_KEY = "ble_watch_session";
     /** 唤醒节流时间戳持久键（跨进程/重启保留，对齐 qinl lastAwakeAt 语义）。 */
     private static final String AWAKE_AT_KEY = "cloud_awake_last_at";
+    /** 调用方 force 口径声明键（noteForceRefresh 写入，30s 内放宽静默档节流）。 */
+    private static final String AWAKE_FORCE_AT_KEY = "cloud_awake_force_at";
     private static final String DEFAULT_VIN = "LC0C74C42S5082159";
     private static final String ENERGY_TYPE = "0";
     private static final int POLL_MAX = 6;
@@ -337,17 +339,11 @@ public final class WatchVehicleFetcher {
     /** 最近一轮 [pollRealtime] 是否命中 code=29（唤醒链路只在 29 时启动）。 */
     static volatile boolean round29Thrown = false;
 
-    /** @return true=节流通过（距上次唤醒超过 force/背景档间隔），false=仍在节流窗口内。 */
-    private static boolean awakeThrottlePassed(Context ctx, long now, boolean force) {
-        long last = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
-                .getLong(AWAKE_AT_KEY, 0L);
-        long gap = force ? AWAKE_FORCE_GAP_MS : AWAKE_MIN_GAP_MS;
-        return last <= 0L || now - last >= gap;
-    }
-
     private static void markAwakeAt(Context ctx, long now) {
-        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
-                .putLong(AWAKE_AT_KEY, now).apply();
+        SharedPreferences sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE);
+        sp.edit().putLong(AWAKE_AT_KEY, now).apply();
+        // force 声明已完成使命（唤醒已发生），清零避免旧 force 声明长期放宽静默档。
+        sp.edit().remove(AWAKE_FORCE_AT_KEY).apply();
     }
 
     /**
@@ -366,6 +362,32 @@ public final class WatchVehicleFetcher {
     /** 仅限单测：读取当前节流时间戳（0=从未唤醒）。 */
     static long getAwakeAtForTest(Context ctx) {
         return ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getLong(AWAKE_AT_KEY, 0L);
+    }
+
+    /**
+     * 调用方 force 口径（feat(wake)）：进程内显式 force 刷新（下拉/动作后补拉/首拉）
+     * 调用本方法，使下一次 fetch(ctx, force=false)（CloudControlChannel 固定默认档）
+     * 仍按 force=30s 窗口判定唤醒节流（qinl BydLocal.java:886-891）。
+     * 实现：force 窗口判定 = 距上次唤醒 ≥30s 或距最近一次 force 声明 <30s。
+     */
+    public static void noteForceRefresh(Context ctx) {
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+                .putLong(AWAKE_FORCE_AT_KEY, System.currentTimeMillis()).apply();
+    }
+
+    /** @return true=节流通过（force 档 / 背景档；或 30s 内有显式 force 声明放宽背景档）。 */
+    private static boolean awakeThrottlePassed(Context ctx, long now, boolean force) {
+        SharedPreferences sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE);
+        long last = sp.getLong(AWAKE_AT_KEY, 0L);
+        long gap = force ? AWAKE_FORCE_GAP_MS : AWAKE_MIN_GAP_MS;
+        if (!force && last > 0L && now - last < AWAKE_MIN_GAP_MS) {
+            // 静默档被调用方 force 声明放宽：30s 内有显式 force 刷新 → 按 force 档判定。
+            long lastForce = sp.getLong(AWAKE_FORCE_AT_KEY, 0L);
+            if (lastForce > 0L && now - lastForce < AWAKE_FORCE_GAP_MS) {
+                return true;
+            }
+        }
+        return last <= 0L || now - last >= gap;
     }
 
     // ---------------- 字段解析 ----------------

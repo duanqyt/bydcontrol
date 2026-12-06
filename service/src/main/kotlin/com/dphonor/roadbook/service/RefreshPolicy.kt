@@ -51,6 +51,26 @@ object RefreshPolicy {
     /** 推送是否新鲜（与首页轮询跳过同一窗口口径）。 */
     fun pushFresh(lastPushAt: Long, now: Long): Boolean =
         lastPushAt > 0L && now - lastPushAt < PUSH_FRESH_WINDOW_MS
+
+    /**
+     * 云端车况拉取间隔（feat(wake) 协同版）：
+     * 「唤醒节流」（protocol WatchVehicleFetcher，后台档 5min）与「code=29 退避」
+     * 并存时取更短者生效——唤醒节流比退避积极，唤醒成功车况就恢复；
+     * 只有唤醒也失败（车真没电/深睡）才让 30min 退避接管防呆。
+     *
+     * 实际节拍判定在 BydControlService：backoff.isBackedOff(now) 已覆盖 30min，
+     * 退避期内本函数返回退避档（30min）与场景档的更短者。
+     */
+    fun intervalMsWithBackoff(
+        charging: Boolean,
+        bleConnected: Boolean,
+        lastPushAt: Long,
+        now: Long,
+        backedOff: Boolean,
+    ): Long {
+        val base = intervalMs(charging, bleConnected, lastPushAt, now)
+        return if (backedOff) minOf(base, CloudBackoff.BACKOFF_MS) else base
+    }
 }
 
 /**
