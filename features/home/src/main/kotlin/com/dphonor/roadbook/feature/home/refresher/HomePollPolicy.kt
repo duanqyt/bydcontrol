@@ -50,17 +50,13 @@ object HomePollPolicy {
      * @param lastActionAt 最近一次控制动作时刻；0=从未动作（默认，纯阶梯行为）
      * @param now 当前时刻（毫秒）；默认 System.currentTimeMillis()
      * @return 下一轮 delay 毫秒数：冲刺期 500ms；否则前 30s 每 2s，之后每 15s
+     * @see nextIntervalMs 三参重载（含空壳退避感知）为本函数超集，默认参数等价。
      */
     fun nextIntervalMs(
         sinceResumedMs: Long,
         lastActionAt: Long = 0L,
         now: Long = System.currentTimeMillis(),
-    ): Long = when {
-        inSprintWindow(lastActionAt, now) -> CONFIRM_SPRINT_INTERVAL_MS
-        sinceResumedMs < 0L -> FAST_INTERVAL_MS
-        sinceResumedMs < FAST_PHASE_MS -> FAST_INTERVAL_MS
-        else -> SLOW_INTERVAL_MS
-    }
+    ): Long = nextIntervalMs(sinceResumedMs, lastActionAt, now, inEmptyBackoff = false)
 
     /**
      * 本轮是否应跳过云端拉取（推送新鲜跳过）：
@@ -72,4 +68,25 @@ object HomePollPolicy {
      */
     fun shouldSkipPoll(lastPushAt: Long, now: Long): Boolean =
         lastPushAt > 0L && now - lastPushAt < VehicleStatusRefresher.PUSH_FRESH_WINDOW_MS
+
+    /** 空壳退避放宽档（qinl EMPTY_BACKOFF_STEP_MS=60s）：稳定档命中空壳后放宽到 60s。 */
+    const val EMPTY_BACKOFF_MS = 60_000L
+
+    /**
+     * 空壳退避感知的间隔计算重载：轮询未就绪/空结果命中后，稳定档（15s）放宽到 60s，
+     * 避免前台在车醒但 TSP 缓存未补上的过渡态里反复打云。
+     * 冲刺窗口与快速档不受限（手动/主动口径，qinl「手动刷新/回前台不受限」）。
+     */
+    fun nextIntervalMs(
+        sinceResumedMs: Long,
+        lastActionAt: Long = 0L,
+        now: Long = System.currentTimeMillis(),
+        inEmptyBackoff: Boolean = false,
+    ): Long = when {
+        inSprintWindow(lastActionAt, now) -> CONFIRM_SPRINT_INTERVAL_MS
+        sinceResumedMs < 0L -> FAST_INTERVAL_MS
+        sinceResumedMs < FAST_PHASE_MS -> FAST_INTERVAL_MS
+        inEmptyBackoff -> EMPTY_BACKOFF_MS
+        else -> SLOW_INTERVAL_MS
+    }
 }

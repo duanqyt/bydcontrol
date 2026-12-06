@@ -218,6 +218,7 @@ fun HomeScreen(
         fetching = refreshUi.fetching,
         statusError = refreshUi.statusError,
         lastVehicleRefreshAt = refreshUi.lastVehicleRefreshAt,
+        emptyBackoff = refreshUi.emptyBackoff,
         onRefresh = {
             scope.launch {
                 // 下拉刷新是唯一显式反馈入口；5s 轮询与动作后的即时刷新全部静默。
@@ -244,6 +245,8 @@ private fun HomeContent(
     fetching: Boolean = false,
     statusError: String? = null,
     lastVehicleRefreshAt: Long = 0L,
+    /** 空壳退避感知（qinl 空壳语义）：上次拉取命中空壳 → 稳定档轮询放宽到 60s。 */
+    emptyBackoff: Boolean = false,
     onRefresh: () -> Unit = {},
 ) {
     var localNotice by remember { mutableStateOf<String?>(null) }
@@ -464,6 +467,9 @@ private fun HomeContent(
                         sinceResumedMs = sinceResumed,
                         lastActionAt = lastActionAt,
                         now = System.currentTimeMillis(),
+                        // qinl 空壳退避感知：上次拉取命中空壳（车醒但 TSP 缓存未就绪）
+                        // → 稳定档放宽到 60s，过渡态不反复打云；冲刺/快速档不受限。
+                        inEmptyBackoff = emptyBackoff,
                     )
                 )
                 // 推送新鲜跳过：0x36/0x32 推送帧 10s 内到过 → 不打云端（数据还比云端新）；

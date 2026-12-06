@@ -132,4 +132,62 @@ class HomePollPolicyTest {
         // 冲刺期内推送已过期（15s 前到过）：不跳过，500ms 轮询照常打云端
         assertFalse(HomePollPolicy.shouldSkipPoll(lastPushAt = now - 15_000L, now = now))
     }
+
+    // ---- 空壳退避感知（qinl 空壳语义，2026-12-06）----
+
+    @Test
+    fun emptyBackoff_stablePhase_widensTo60s() {
+        // 稳定档（>30s）+ 空壳退避期：15s 放宽到 60s，过渡态不反复打云
+        assertEquals(
+            60_000L,
+            HomePollPolicy.nextIntervalMs(sinceResumedMs = 60_000L, inEmptyBackoff = true),
+        )
+        assertEquals(
+            60_000L,
+            HomePollPolicy.nextIntervalMs(sinceResumedMs = 600_000L, inEmptyBackoff = true),
+        )
+    }
+
+    @Test
+    fun emptyBackoff_fastPhase_unaffected() {
+        // 前 30s 快档是「用户刚打开页面」的主动窗口：空壳退避不影响 2s 节奏
+        // （唤醒链路通常 3~4s 内出数据，快档保住实时感）
+        assertEquals(
+            2_000L,
+            HomePollPolicy.nextIntervalMs(sinceResumedMs = 5_000L, inEmptyBackoff = true),
+        )
+        assertEquals(
+            2_000L,
+            HomePollPolicy.nextIntervalMs(sinceResumedMs = 29_999L, inEmptyBackoff = true),
+        )
+    }
+
+    @Test
+    fun emptyBackoff_sprintWindow_unaffected() {
+        // 动作后冲刺窗口：控制反馈路径优先于空壳退避（500ms 照常）
+        val actionAt = 100_000L
+        assertEquals(
+            500L,
+            HomePollPolicy.nextIntervalMs(
+                sinceResumedMs = 60_000L,
+                lastActionAt = actionAt,
+                now = actionAt + 2_000L,
+                inEmptyBackoff = true,
+            ),
+        )
+    }
+
+    @Test
+    fun emptyBackoff_false_keepsLadder() {
+        // 未命中空壳：维持原阶梯（15s）
+        assertEquals(
+            15_000L,
+            HomePollPolicy.nextIntervalMs(sinceResumedMs = 60_000L, inEmptyBackoff = false),
+        )
+        // 旧三参签名等价 inEmptyBackoff=false（向后兼容护栏）
+        assertEquals(
+            15_000L,
+            HomePollPolicy.nextIntervalMs(sinceResumedMs = 60_000L),
+        )
+    }
 }

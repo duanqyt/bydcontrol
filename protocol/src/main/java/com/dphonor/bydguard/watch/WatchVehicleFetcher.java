@@ -132,8 +132,11 @@ public final class WatchVehicleFetcher {
                 data = awakeData;
             }
             if (data == null) {
-                Log.w("WatchVehicle", "6 轮轮询未就绪");
-                return null;
+                // 轮询未就绪 = 车端在醒、TSP 缓存还没补上（过渡态，qinl WebBridge 按空壳退避
+                // 处理：EMPTY_BACKOFF_STEP_MS=60s 起、×2 至 BACKOFF_MAX_MS=5min 封顶）。
+                // 与 code=29 同语义：返回空占位（静默，不抛错），由上层退避接管。
+                Log.i("WatchVehicle", "轮询未就绪，车辆醒但 TSP 缓存未就绪 → 空结果退避");
+                return noDataResult();
             }
             VehicleStatus vs = parse(data);
             vs.setRawJson(data.toString());
@@ -279,8 +282,11 @@ public final class WatchVehicleFetcher {
                 data = awakeData;
             }
             if (data == null) {
-                Log.w("WatchVehicle", "6 轮轮询未就绪");
-                return null;
+                // 轮询未就绪 = 车端在醒、TSP 缓存还没补上（过渡态，qinl WebBridge 按空壳退避
+                // 处理：EMPTY_BACKOFF_STEP_MS=60s 起、×2 至 BACKOFF_MAX_MS=5min 封顶）。
+                // 与 code=29 同语义：返回空占位（静默，不抛错），由上层退避接管。
+                Log.i("WatchVehicle", "轮询未就绪，车辆醒但 TSP 缓存未就绪 → 空结果退避");
+                return noDataResult();
             }
             VehicleStatus vs = parse(data);
             vs.setRawJson(data.toString());

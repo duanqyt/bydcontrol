@@ -48,6 +48,9 @@ object VehicleStatusRefresher {
         val statusError: String? = null,
         /** 最近一次成功拉取的时间戳；0=从未成功。锁车复核据此校验车况新鲜度。 */
         val lastVehicleRefreshAt: Long = 0L,
+        /** 空壳退避感知（qinl 空壳语义）：最近一次拉取命中空结果（车醒但 TSP 缓存未就绪）。
+         *  首页稳定档轮询据此放宽到 60s，避免过渡态反复打云；拿到真实车况自动清除。 */
+        val emptyBackoff: Boolean = false,
     )
 
     /** 行程记录器；启动接线时注入（AppShell 构造 TripRecorder 后传入）。未注入时跳过行程驱动。 */
@@ -183,7 +186,9 @@ object VehicleStatusRefresher {
         }
         val patch: VehiclePatch = result.getOrThrow()
         if (patch.fields.isEmpty()) {
-            _ui.update { it.copy(statusError = null) }
+            // 空壳（车醒但 TSP 缓存未就绪 / 轮询未就绪过渡态）→ 置空壳退避标记，
+            // 首页稳定档轮询据此放宽到 60s（HomePollPolicy.EMPTY_BACKOFF_MS）。
+            _ui.update { it.copy(statusError = null, emptyBackoff = true) }
             return true
         }
         return try {
@@ -196,8 +201,8 @@ object VehicleStatusRefresher {
             }
             val now = System.currentTimeMillis()
             _ui.update {
-                if (silent) it.copy(lastVehicleRefreshAt = now)
-                else it.copy(statusError = null, lastVehicleRefreshAt = now)
+                if (silent) it.copy(lastVehicleRefreshAt = now, emptyBackoff = false)
+                else it.copy(statusError = null, lastVehicleRefreshAt = now, emptyBackoff = false)
             }
             true
         } catch (e: Exception) {

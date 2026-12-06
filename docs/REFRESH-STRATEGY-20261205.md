@@ -297,3 +297,57 @@ fetch(ctx, force)
 force 与背景窗口差异/9001 不发唤醒/force 声明放宽/声明过期不放宽，全 fake）、
 features/home 3（force 不改 29 分类/非空原语义/签名护栏）、service 5（协同取更短者
 与退避边界）。全部走 fake，无真实网络请求；真机验证由用户执行。
+
+## 十、轮询未就绪归一 + qinl 空壳退避（fix(refresh) 2026-12-06 晚）
+
+### 真机第二轮根因（vivo V2419A 22:22-22:58 日志）
+
+唤醒机制工作正常（29→唤醒→3~4s 就绪），但暴露第二形态：
+
+- TBOX 在线（onlineStatus 从 -1→1 反复翻转），云端缓存**短暂为空**——
+  首轮 6 轮全是 ready=false（非 29）→ fetch 返回 null → CloudControlChannel
+  判失败 → 用户下拉刷新时弹「车况刷新失败」横幅。车越「半睡半醒」报错越频繁。
+
+### qinl 官方口径（WebBridge.java 反编译）
+
+| 项 | qinl | file:line |
+|---|---|---|
+| 空壳判定 | mileage≤0 且 battery≤0 且 !online | WebBridge.java:3541-3543 |
+| 空壳退避 | 60s 起步 ×2 至 5min 封顶 | :345（EMPTY_BACKOFF_STEP_MS/BACKOFF_MAX_MS）、:2543-2550 |
+| 空壳时 UI | 保留蓝牙车况/缓存，**不报错** | :2638「改用蓝牙车况顶上（不刷空壳）」 |
+| 手动刷新 | force 清退避，立即打云 | :2291-2298 |
+| 拿到真数据 | 退避清零 | :2521-2525 |
+
+### 本轮落地
+
+1. **WatchVehicleFetcher**：「6 轮轮询未就绪」从返回 null 改为 noDataResult() 占位
+   （与 code=29 同语义归一）——上层不再判失败。
+2. **CloudControlChannel.fetchSnapshot**：isNoDataResult 占位 → 空 patch 成功返回
+   （CloudState.Ready），不再 Degraded。
+3. **EmptyShellBackoff**（service/RefreshPolicy.kt）：60s 起步 ×2 至 5min 封顶；
+   onRealData/clear 清除；与 CloudBackoff（29→30min）并存，tick 取更短者生效。
+4. **VehicleStatusRefresher.Ui.emptyBackoff**：空 patch 置位、真实数据清除；
+   **HomePollPolicy.nextIntervalMs** 四参重载：稳定档 15s → 空壳期 60s；
+   冲刺窗口/快速档不受限（手动/主动口径）。
+5. **BydControlService**：空壳命中双退避（emptyShell + cloudBackoff）；
+   online=true / BLE 直连双解除。
+
+### 错误语义矩阵（终版）
+
+| 形态 | fetch 返回 | 刷新器 | UI | 退避 |
+|---|---|---|---|---|
+| code=29（深睡） | 空占位→空 patch | 成功无更新 | 无横幅 | 29 退避 30min + 空壳退避 |
+| 轮询未就绪（过渡态） | 空占位→空 patch | 成功无更新 | 无横幅 | 空壳退避 60s~5min |
+| 9001 会话被顶 | 抛错 | 失败 | 重扫码引导 | 无 |
+| 网络/其他 | 抛错 | 失败 | 「刷新失败」横幅 | 无 |
+
+### 效果
+
+真机 22:58-23:05 观察：3 次唤醒后仍无数据（过渡态），全部静默无横幅；
+60s 后下一轮拉取即拿到真实车况（22:53:56 OK）。「频繁报错」根除。
+
+### 单测
+
+EmptyShellBackoffTest 6（首空 60s/×2/5min 封顶/过期/真数据清/force 清）+
+HomePollPolicyTest 4（稳定档放宽/快档不受限/冲刺不受限/原阶梯护栏）。
+全绿：service+home+protocol 422 用例 0 失败。

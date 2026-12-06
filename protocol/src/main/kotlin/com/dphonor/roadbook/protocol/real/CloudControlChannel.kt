@@ -341,8 +341,16 @@ class CloudControlChannel(
             return@withContext Result.failure(e)
         }
         if (status == null) {
+            // WatchVehicleFetcher 返回 null = 会话缺失/通道未就绪等真错误 → 保持失败语义。
             _state.value = CloudState.Degraded(AppError.CloudOffline)
             return@withContext Result.failure(IllegalStateException("云端车况未就绪或会话失效"))
+        }
+        // qinl 空壳语义（WebBridge.isEmptyShell）：车醒但 TSP 缓存未就绪 / 轮询未就绪
+        // 都由 fetcher 归一为 noDataResult 占位（updatedAt=0 且无 rawJson）→ 转空 patch
+        // 成功返回，由 VehicleStatusRefresher/RefreshPolicy 按空壳退避，绝不报「刷新失败」。
+        if (com.dphonor.bydguard.watch.WatchVehicleFetcher.isNoDataResult(status)) {
+            _state.value = CloudState.Ready
+            return@withContext Result.success(VehiclePatch(emptyMap()))
         }
         Result.success(CloudStatusBridge.toPatch(status))
     }

@@ -142,6 +142,9 @@ class BydControlService : Service() {
     /** E5 code=29 退避状态机（内存态随服务进程生命周期，见 CloudBackoff）。 */
     private val cloudBackoff = CloudBackoff()
 
+    /** qinl 空壳退避状态机（轮询未就绪/空壳，60s ×2 至 5min，见 EmptyShellBackoff）。 */
+    private val emptyShellBackoff = EmptyShellBackoff()
+
     /** ROADMAP F4：备车调度器（数据层决策 + Worker 轮询，服务侧只保留 lastActionAt 供诊断）。 */
     private val prepScheduler = PrepScheduler
 
@@ -245,9 +248,12 @@ class BydControlService : Service() {
                 val now = System.currentTimeMillis()
                 // 车况：E5 分场景节流拉取云端车况并合并（单写者，字段级新鲜度）。
                 // 充电 60s / BLE 连接且推送新鲜 30min / 其余 10min（RefreshPolicy 纯类，单测覆盖）。
-                // E5 code=29 退避（2026-12-06）：29 后云端拉取间隔退避到 30min；
+                // E5 code=29 退避 + qinl 空壳退避（2026-12-06）：29 后 30min；空壳（轮询
+                // 未就绪过渡态）60s ×2 至 5min。两者与场景档并存，取更短者生效——
                 // online=true 或 BLE 重连/推送帧到达即解除（车醒了数据会恢复）。
-                val cloudIntervalMs = if (cloudBackoff.isBackedOff(now)) {
+                val cloudIntervalMs = if (cloudBackoff.isBackedOff(now) ||
+                    emptyShellBackoff.isBackedOff(now)
+                ) {
                     // feat(wake)：唤醒节流（fetch 内 300s 档）比退避积极；两者并存取更短者。
                     minOf(
                         RefreshPolicy.intervalMs(
@@ -257,6 +263,12 @@ class BydControlService : Service() {
                             now = now,
                         ),
                         RefreshPolicy.CONNECTED_FRESH_MS,
+                        // 空壳退避档（60s~5min）通常比 30min/10min 乐观。
+                        if (emptyShellBackoff.isBackedOff(now)) {
+                            emptyShellBackoff.backoffMs
+                        } else {
+                            Long.MAX_VALUE
+                        },
                     )
                 } else {
                     RefreshPolicy.intervalMs(
@@ -276,9 +288,17 @@ class BydControlService : Service() {
                     if (cloudBackoff.onCloudOnline(now)) {
                         Log.i("BydControlService", "车辆已在线，解除 code=29 退避")
                     }
+                    if (emptyShellBackoff.isBackedOff(now)) {
+                        emptyShellBackoff.clear()
+                        Log.i("BydControlService", "车辆已在线，解除空壳退避")
+                    }
                 } else if (controller.ui.value.isReady) {
                     if (cloudBackoff.onBleAwake(now)) {
                         Log.i("BydControlService", "BLE 已直连，解除 code=29 退避")
+                    }
+                    if (emptyShellBackoff.isBackedOff(now)) {
+                        emptyShellBackoff.clear()
+                        Log.i("BydControlService", "BLE 已直连，解除空壳退避")
                     }
                 }
                 val ui = controller.ui.value
@@ -493,10 +513,15 @@ class BydControlService : Service() {
         // E5 code=29 语义刷新（2026-12-06）：占位空结果（全 unknown/无 rawJson）= 车辆休眠
         // 正常态，不是失败——触发 30min 退避，不写缓存（applyPatch 空补丁本身 no-op）。
         if (com.dphonor.bydguard.watch.WatchVehicleFetcher.isNoDataResult(v)) {
+            // qinl 空壳语义：占位（29 休眠 / 轮询未就绪过渡态）统一走空壳退避
+            // （60s ×2 至 5min），并触发 code=29 的 30min 退避——两者 Service tick
+            // 取更短者生效（唤醒节流 5min 比 30min 乐观，先试唤醒）。
+            emptyShellBackoff.onEmpty(now)
             cloudBackoff.onNoData(now)
-            Log.i("BydControlService", "云端无车况数据(29)，退避 30 分钟")
+            Log.i("BydControlService", "云端无车况数据(空壳)，空壳退避 ${emptyShellBackoff.backoffMs / 1000}s / 29 退避 30min")
             return
         }
+        emptyShellBackoff.onRealData()
         VehicleStateCache.applyPatch(CloudStatusBridge.toPatch(v, now))
     }
 

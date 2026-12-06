@@ -74,6 +74,62 @@ object RefreshPolicy {
 }
 
 /**
+ * 空壳退避状态机（qinl WebBridge 空壳语义移植，纯逻辑可测，内存态）。
+ *
+ * qinl 口径（WebBridge.java:343-345、2541-2550、2508-2516）：
+ *  - 云端回「空壳」（车醒但 TSP 缓存未就绪 / 轮询未就绪归一后的空结果）→
+ *    退避从 [STEP_MS]（60s）起步，每次命中 ×2，至 [MAX_MS]（5min）封顶；
+ *  - 手动刷新/回前台（force）清除退避，立即打一次云；
+ *  - 云端回真实车况 → 退避清零。
+ * 与 CloudBackoff（code=29 固定 30min）并存：轮询未就绪是「过渡态」比 29（深睡）
+ * 更乐观，退避也更短；Service 侧取两者更短者生效。
+ */
+class EmptyShellBackoff {
+    companion object {
+        /** 空壳退避起步间隔（qinl EMPTY_BACKOFF_STEP_MS=60000L）。 */
+        const val STEP_MS = 60_000L
+
+        /** 空壳退避上限（qinl BACKOFF_MAX_MS=300000L）。 */
+        const val MAX_MS = 5L * 60_000L
+    }
+
+    /** 当前退避时长（0=未在退避期）。 */
+    @Volatile
+    var backoffMs: Long = 0L
+        private set
+
+    /** 退避截止时刻（0=未在退避期）。 */
+    @Volatile
+    var backoffUntil: Long = 0L
+        private set
+
+    /** 是否处于退避期。 */
+    fun isBackedOff(now: Long): Boolean =
+        backoffUntil > 0L && now < backoffUntil
+
+    /**
+     * 空结果命中：按 qinl 步进 ×2（60s → 120s → 240s → 300s 封顶）。
+     */
+    fun onEmpty(atMs: Long) {
+        backoffMs = if (backoffMs <= 0L) {
+            STEP_MS
+        } else {
+            minOf(backoffMs * 2, MAX_MS)
+        }
+        backoffUntil = atMs + backoffMs
+    }
+
+    /** force（手动刷新/回前台）：清除退避，立即打云。 */
+    fun clear() {
+        backoffMs = 0L
+        backoffUntil = 0L
+    }
+
+    /** 拿到真实车况：退避清零。 */
+    fun onRealData() = clear()
+}
+
+/**
  * 云端车况 code=29 退避状态机（E5 语义刷新 2026-12-06，纯逻辑可测，内存态随服务进程生命周期）。
  *
  * 语义：最近一次 code=29（TSP 无车况缓存，车辆休眠正常态）之后，云端车况拉取间隔
