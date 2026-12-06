@@ -132,15 +132,51 @@ object VehicleStatusRefresher {
             }
 
             val channel = cloudChannel(context) ?: CloudControlChannel(prefs, vin, appContext = appCtx)
-            val result = channel.fetchSnapshot()
-            if (result.isFailure) {
-                // 失败只记 statusError，不清缓存；code=9001 会话被顶单独映射文案。
-                if (!silent) {
-                    _ui.update { it.copy(statusError = statusErrorText(result.exceptionOrNull())) }
-                }
-                return false
+            // E5 code=29 语义收敛（2026-12-06）：拉取+分类收敛到 refreshWith（与单测共用），
+            // 这里只注入真实 fetch 闭包。
+            return refreshWith({ channel.fetchSnapshot() }, silent)
+        } catch (e: Exception) {
+            // 本地异常（会话解密等）保持旧语义：记错误横幅返回失败。
+            if (!silent) _ui.update { it.copy(statusError = statusErrorText(e)) }
+            return false
+        } finally {
+            if (!silent) _ui.update { it.copy(fetching = false) }
+        }
+    }
+
+    /**
+     * 拉取一次并按 E5 语义分类（内部实现，单测注入 fetch 闭包免 Context 直测；
+     * 生产路径由 [refresh] 持 refreshMutex 调用，本函数自身不加锁）。
+     *
+     * code=29 空结果（TSP 无车况缓存，车辆休眠正常态）→ 按「成功但无更新」处理：
+     *  - statusError 清空（清掉旧横幅，绝不因休眠报「车况刷新失败」）；
+     *  - lastVehicleRefreshAt 不刷新（空结果不代表拿到了新车况，锁车复核新鲜度不虚标）；
+     *  - 返回 true（本轮不是失败）；
+     *  - 缓存不写（空 patch 本身即 no-op，观察时间不推进）。
+     * 非 29 失败（9001/网络错误等）仍走原错误路径。
+     */
+    internal suspend fun refreshWith(
+        fetch: suspend () -> Result<VehiclePatch>,
+        silent: Boolean,
+    ): Boolean {
+        val result = try {
+            fetch()
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+        if (result.isFailure) {
+            // 失败只记 statusError，不清缓存；code=9001 会话被顶单独映射文案。
+            if (!silent) {
+                _ui.update { it.copy(statusError = statusErrorText(result.exceptionOrNull())) }
             }
-            val patch: VehiclePatch = result.getOrThrow()
+            return false
+        }
+        val patch: VehiclePatch = result.getOrThrow()
+        if (patch.fields.isEmpty()) {
+            _ui.update { it.copy(statusError = null) }
+            return true
+        }
+        return try {
             // 成功后写状态缓存并驱动行程状态机。
             VehicleStateCache.applyPatch(patch)
             val recorder = tripRecorder
@@ -153,12 +189,10 @@ object VehicleStatusRefresher {
                 if (silent) it.copy(lastVehicleRefreshAt = now)
                 else it.copy(statusError = null, lastVehicleRefreshAt = now)
             }
-            return true
+            true
         } catch (e: Exception) {
             if (!silent) _ui.update { it.copy(statusError = statusErrorText(e)) }
-            return false
-        } finally {
-            if (!silent) _ui.update { it.copy(fetching = false) }
+            false
         }
     }
 
@@ -176,6 +210,11 @@ object VehicleStatusRefresher {
     /** 标记当前缓存车况已失效（如锁车复核判定过期时），不清缓存值只置错误提示。 */
     fun markStatusError(text: String) {
         _ui.update { it.copy(statusError = text) }
+    }
+
+    /** 仅限单测：预置 lastVehicleRefreshAt（测试时间确定性，生产勿用）。 */
+    internal fun setLastVehicleRefreshAtForTest(atMs: Long) {
+        _ui.update { it.copy(lastVehicleRefreshAt = atMs) }
     }
 
     /**
