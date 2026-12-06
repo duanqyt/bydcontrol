@@ -24,12 +24,21 @@ import java.util.LinkedHashSet;
 public final class WatchVehicleFetcher {
     private static final String PREF = "guard";
     private static final String SESSION_KEY = "ble_watch_session";
+    /** 唤醒节流时间戳持久键（跨进程/重启保留，对齐 qinl lastAwakeAt 语义）。 */
+    private static final String AWAKE_AT_KEY = "cloud_awake_last_at";
     private static final String DEFAULT_VIN = "LC0C74C42S5082159";
     private static final String ENERGY_TYPE = "0";
     private static final int POLL_MAX = 6;
     private static final long POLL_MS = 1200L;
+    /** 唤醒后 TBOX 需要 settle 时间，再轮询的间隔与 qinl RT_GAP_MS 一致（1200ms）。 */
+    private static final int AWAKE_POLL_MAX = 4;
+    private static final long AWAKE_SETTLE_MS = 2500L;
     /** 小于该值的时间戳按“秒”解释（10^10 秒 ≈ 2286 年；当前秒级约 1.76e9，毫秒级约 1.76e12）。 */
     private static final long SECONDS_TO_MILLIS_THRESHOLD = 10_000_000_000L;
+    /** 唤醒节流：前台 force 档（qinl AWAKE_FORCE_GAP_MS，BydLocal.java:60）。 */
+    static final long AWAKE_FORCE_GAP_MS = 30_000L;
+    /** 唤醒节流：后台静默档（qinl AWAKE_MIN_GAP_MS，BydLocal.java:61）。 */
+    static final long AWAKE_MIN_GAP_MS = 300_000L;
 
     private WatchVehicleFetcher() {
     }
@@ -48,7 +57,106 @@ public final class WatchVehicleFetcher {
      * WatchApiClient.business() 层保留原始错误码透出，其他调用方（如
      * CloudControlChannel 的控车轮询）不受影响。
      */
-    public static VehicleStatus fetch(Context ctx) {        try {
+    public static VehicleStatus fetch(Context ctx) {
+        return fetch(ctx, false);
+    }
+
+    /**
+     * 注入测试替身客户端的车况拉取（仅测试用）：与 [fetch] 逻辑完全一致，
+     * 只把「由 session 恢复出的真实 WatchApiClient」换为注入实例，轮询/唤醒/
+     * 节流路径全部可断言。会话缺失/未就绪仍提前返回（不构造 client）。
+     */
+    static VehicleStatus fetchWithClient(Context ctx, WatchApiClient injected, boolean force) {
+        try {
+            // 仅测试入口：跳过 WatchChan 通道守卫。JVM 单测没有 native 加密库
+            // （CryptoTool 加载失败 → ready=false），而 fake client 不走加解密；
+            // 生产 [fetch] 的 WatchChan 守卫保持原样。
+            String sessionRaw = com.dphonor.bydguard.watch.SecretPrefs.getStringDecrypted(
+                    ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE), ctx, SESSION_KEY);
+            if (sessionRaw == null || sessionRaw.trim().length() == 0) {
+                Log.w("WatchVehicle", "无 ble_watch_session");
+                return null;
+            }
+            JSONObject s = new JSONObject(sessionRaw);
+            if (str(s, "sign_token").length() == 0 || str(s, "encry_token").length() == 0) {
+                Log.w("WatchVehicle", "session 缺 token: sign=" + (str(s, "sign_token").length() > 0) + " enc=" + (str(s, "encry_token").length() > 0));
+                return null;
+            }
+
+            WatchApiClient client = injected;
+            String vin = str(s, "objective");
+            if (vin.length() == 0) {
+                vin = DEFAULT_VIN;
+            }
+            String version = str(s, "app_version");
+            if (version.length() == 0) {
+                version = WatchApiClient.WATCH_APP_VERSION;
+            }
+            String tbox = str(s, "tbox_version");
+            String support = str(s, "support");
+
+            JSONObject trigger = client.vehicleRealTimeRequest(vin, ENERGY_TYPE, version, tbox);
+            String serial = trigger == null ? "" : trigger.optString("requestSerial", "");
+            if (serial.length() == 0) {
+                Log.w("WatchVehicle", "无 requestSerial，trigger=" + (trigger == null ? "null" : trigger.toString()));
+                return null;
+            }
+
+            JSONObject data = pollRealtime(
+                    client, vin, ENERGY_TYPE, tbox, serial, version, support, POLL_MAX, POLL_MS);
+            boolean noData29 = (data == null) && round29Thrown;
+            if (noData29) {
+                long now = System.currentTimeMillis();
+                if (!awakeThrottlePassed(ctx, now, force)) {
+                    return noDataResult();
+                }
+                markAwakeAt(ctx, now);
+                Log.i("WatchVehicle", "车况无数据→唤醒车机(force=" + force + ")");
+                try {
+                    client.remoteAwake(vin);
+                } catch (Throwable awakeErr) {
+                    Log.w("WatchVehicle", "唤醒请求失败(忽略): " + awakeErr.getMessage());
+                    return noDataResult();
+                }
+                sleep(AWAKE_SETTLE_MS);
+                JSONObject awakeData = pollRealtime(
+                        client, vin, ENERGY_TYPE, tbox, serial, version, support,
+                        AWAKE_POLL_MAX, POLL_MS);
+                if (awakeData == null) {
+                    Log.i("WatchVehicle", "唤醒后仍无车况数据(29/未就绪)");
+                    return noDataResult();
+                }
+                Log.i("WatchVehicle", "唤醒后车况就绪");
+                data = awakeData;
+            }
+            if (data == null) {
+                Log.w("WatchVehicle", "6 轮轮询未就绪");
+                return null;
+            }
+            VehicleStatus vs = parse(data);
+            vs.setRawJson(data.toString());
+            Log.i("WatchVehicle", "车况解析完成: " + vs);
+            return vs;
+        } catch (WatchApiError apiErr) {
+            // 仅测试入口：业务码（如 9001）按生产语义原样上抛，供错误路径断言。
+            throw apiErr;
+        } catch (Throwable t) {
+            Log.e("WatchVehicle", "fetch 异常", t);
+            return null;
+        }
+    }
+
+    /**
+     * 带唤醒链路的车况拉取（对齐 qinl BydLocal 825-1240 官方「实时车况」机制）：
+     * 首轮轮询 code=29（车 TBOX 休眠）→ 唤醒节流检查 → remoteAwakeRequest →
+     * settle 2.5s → 再轮询最多 4 次，就绪即解析返回真实车况。
+     *
+     * @param force true=前台用户主动拉取（下拉刷新/动作后补拉/首页进前台首拉），
+     *              用 30s 唤醒节流；false=静默/后台兜底，用 300s 节流
+     *              （qinl BydLocal.java:886-891：force=30_000 / 其他=300_000）。
+     */
+    public static VehicleStatus fetch(Context ctx, boolean force) {
+        try {
             WatchChan.init(ctx);
             if (!WatchChan.isReady()) {
                 Log.w("WatchVehicle", "WatchChan 未就绪");
@@ -135,34 +243,38 @@ public final class WatchVehicleFetcher {
                 return null;
             }
 
-            JSONObject data = null;
-            boolean noData29 = false;
-            for (int i = 0; i < POLL_MAX; i++) {
-                if (i > 0) {
-                    sleep(POLL_MS);
-                }
-                JSONObject r = null;
-                try {
-                    r = client.vehicleRealTimeResult(vin, ENERGY_TYPE, tbox, serial, version, support);
-                } catch (WatchApiError e) {
-                    // code=29：TSP 无车况缓存 = 车辆休眠的正常状态，不是刷新失败。
-                    // 降级为 I 级一行日志（不打异常堆栈），占位空结果结束轮询；
-                    // 其他业务码原样上抛（保持原有错误语义）。
-                    if (isNoDataError(e)) {
-                        Log.i("WatchVehicle", "车况无数据(29)，车辆可能休眠");
-                        noData29 = true;
-                        break;
-                    }
-                    throw e;
-                }
-                Log.i("WatchVehicle", "result[" + i + "] ready=" + isReadyRaw(r) + " resp=" + (r == null ? "null" : r.toString().substring(0, Math.min(300, r.toString().length()))));
-                if (isReadyRaw(r)) {
-                    data = r;
-                    break;
-                }
-            }
+            JSONObject data = pollRealtime(
+                    client, vin, ENERGY_TYPE, tbox, serial, version, support, POLL_MAX, POLL_MS);
+            boolean noData29 = (data == null) && round29Thrown;
             if (noData29) {
-                return noDataResult();
+                // code=29 唤醒链路（qinl BydLocal.java:883-965 官方行为）：车休眠时不发
+                // 唤醒就永远拿不到车况——先查节流（force=30s/后台=5min，qinl 30s/300s），
+                // 通过 → remoteAwakeRequest（官方标准状态查询配套接口，非控车指令）→
+                // settle 2.5s → 再轮询 4 次；仍无数据/节流未过/唤醒失败 → 空结果（静默语义）。
+                long now = System.currentTimeMillis();
+                if (!awakeThrottlePassed(ctx, now, force)) {
+                    return noDataResult();
+                }
+                markAwakeAt(ctx, now);
+                Log.i("WatchVehicle", "车况无数据→唤醒车机(force=" + force + ")");
+                try {
+                    client.remoteAwake(vin);
+                } catch (Throwable awakeErr) {
+                    // 唤醒失败（网络/业务错）不影响静默语义：吞掉返回空结果，
+                    // 节流时间戳已写（本轮窗口内不再重复打扰）。
+                    Log.w("WatchVehicle", "唤醒请求失败(忽略): " + awakeErr.getMessage());
+                    return noDataResult();
+                }
+                sleep(AWAKE_SETTLE_MS);
+                JSONObject awakeData = pollRealtime(
+                        client, vin, ENERGY_TYPE, tbox, serial, version, support,
+                        AWAKE_POLL_MAX, POLL_MS);
+                if (awakeData == null) {
+                    Log.i("WatchVehicle", "唤醒后仍无车况数据(29/未就绪)");
+                    return noDataResult();
+                }
+                Log.i("WatchVehicle", "唤醒后车况就绪");
+                data = awakeData;
             }
             if (data == null) {
                 Log.w("WatchVehicle", "6 轮轮询未就绪");
@@ -187,6 +299,73 @@ public final class WatchVehicleFetcher {
             Log.e("WatchVehicle", "fetch 异常", t);
             return null;
         }
+    }
+
+    /**
+     * 参数化轮询内核（首轮 6 次 / 唤醒后 4 次复用同一循环，qinl RT_POLL=6 与
+     * BydLocal 二次 fetchRealtime pollTimes=4 的移植口径）。
+     * 返回就绪数据；轮询中命中 code=29 → 结束返回 null（并置 [round29Thrown]）；
+     * 其他业务码原样上抛（保持错误语义）。未就绪（不足轮次超时）也返回 null。
+     */
+    private static JSONObject pollRealtime(WatchApiClient client, String vin, String energyType,
+                                           String tbox, String serial, String version, String support,
+                                           int pollMax, long pollMs) {
+        round29Thrown = false;
+        for (int i = 0; i < pollMax; i++) {
+            if (i > 0) {
+                sleep(pollMs);
+            }
+            JSONObject r = null;
+            try {
+                r = client.vehicleRealTimeResult(vin, energyType, tbox, serial, version, support);
+            } catch (WatchApiError e) {
+                if (isNoDataError(e)) {
+                    Log.i("WatchVehicle", "车况无数据(29)，车辆可能休眠");
+                    round29Thrown = true;
+                    return null;
+                }
+                throw e;
+            }
+            Log.i("WatchVehicle", "result[" + i + "] ready=" + isReadyRaw(r) + " resp=" + (r == null ? "null" : r.toString().substring(0, Math.min(300, r.toString().length()))));
+            if (isReadyRaw(r)) {
+                return r;
+            }
+        }
+        return null;
+    }
+
+    /** 最近一轮 [pollRealtime] 是否命中 code=29（唤醒链路只在 29 时启动）。 */
+    static volatile boolean round29Thrown = false;
+
+    /** @return true=节流通过（距上次唤醒超过 force/背景档间隔），false=仍在节流窗口内。 */
+    private static boolean awakeThrottlePassed(Context ctx, long now, boolean force) {
+        long last = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+                .getLong(AWAKE_AT_KEY, 0L);
+        long gap = force ? AWAKE_FORCE_GAP_MS : AWAKE_MIN_GAP_MS;
+        return last <= 0L || now - last >= gap;
+    }
+
+    private static void markAwakeAt(Context ctx, long now) {
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+                .putLong(AWAKE_AT_KEY, now).apply();
+    }
+
+    /**
+     * 仅限单测：预置/清除唤醒节流时间戳（0=清除）。
+     * 节流存储键 [AWAKE_AT_KEY] 与生产路径完全一致（存 prefs 跨进程重启保留）。
+     */
+    static void setAwakeAtForTest(Context ctx, long atMs) {
+        SharedPreferences sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE);
+        if (atMs <= 0L) {
+            sp.edit().remove(AWAKE_AT_KEY).commit();
+        } else {
+            sp.edit().putLong(AWAKE_AT_KEY, atMs).commit();
+        }
+    }
+
+    /** 仅限单测：读取当前节流时间戳（0=从未唤醒）。 */
+    static long getAwakeAtForTest(Context ctx) {
+        return ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getLong(AWAKE_AT_KEY, 0L);
     }
 
     // ---------------- 字段解析 ----------------
