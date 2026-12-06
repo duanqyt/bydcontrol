@@ -52,3 +52,57 @@ object RefreshPolicy {
     fun pushFresh(lastPushAt: Long, now: Long): Boolean =
         lastPushAt > 0L && now - lastPushAt < PUSH_FRESH_WINDOW_MS
 }
+
+/**
+ * 云端车况 code=29 退避状态机（E5 语义刷新 2026-12-06，纯逻辑可测，内存态随服务进程生命周期）。
+ *
+ * 语义：最近一次 code=29（TSP 无车况缓存，车辆休眠正常态）之后，云端车况拉取间隔
+ * 退避到 [BACKOFF_MS]（30 分钟）——车越静止 29 越频繁，旧策略会在休眠车上空转打接口。
+ * 恢复条件（车醒了数据会恢复）：
+ *  - onlineStatus 变 true（云端观测到车辆在线）；
+ *  - BLE 重连 / 推送帧到达（车端直连即车醒）。
+ */
+class CloudBackoff {
+    companion object {
+        /** code=29 后云端车况拉取退避间隔。 */
+        const val BACKOFF_MS = 30L * 60_000L
+    }
+
+    /** 最近一次 code=29 时刻（0=未在退避期）。 */
+    @Volatile
+    var noDataAt: Long = 0L
+        private set
+
+    /** 是否处于 30 分钟退避期。 */
+    fun isBackedOff(now: Long): Boolean =
+        noDataAt > 0L && now - noDataAt < BACKOFF_MS
+
+    /** code=29 空结果：记时刻进入退避。 */
+    fun onNoData(atMs: Long) {
+        if (atMs > noDataAt) noDataAt = atMs
+    }
+
+    /**
+     * 云端观测 onlineStatus=true：车醒了，解除退避。
+     * @return true = 状态实际发生变化（用于日志去重）。
+     */
+    fun onCloudOnline(now: Long): Boolean {
+        if (noDataAt != 0L) {
+            noDataAt = 0L
+            return true
+        }
+        return false
+    }
+
+    /**
+     * BLE 重连/推送帧到达（车端直连即车醒）：解除退避。
+     * @return true = 状态实际发生变化（用于日志去重）。
+     */
+    fun onBleAwake(now: Long): Boolean {
+        if (noDataAt != 0L) {
+            noDataAt = 0L
+            return true
+        }
+        return false
+    }
+}
