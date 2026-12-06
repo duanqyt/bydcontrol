@@ -139,6 +139,9 @@ class BydControlService : Service() {
     /** ROADMAP F11：充电阈值提醒最近发送时刻（当日去重）。 */
     private var chargeNotifyLastAt = 0L
 
+    /** E5 code=29 退避状态机（内存态随服务进程生命周期，见 CloudBackoff）。 */
+    private val cloudBackoff = CloudBackoff()
+
     /** ROADMAP F4：备车调度器（数据层决策 + Worker 轮询，服务侧只保留 lastActionAt 供诊断）。 */
     private val prepScheduler = PrepScheduler
 
@@ -242,15 +245,32 @@ class BydControlService : Service() {
                 val now = System.currentTimeMillis()
                 // 车况：E5 分场景节流拉取云端车况并合并（单写者，字段级新鲜度）。
                 // 充电 60s / BLE 连接且推送新鲜 30min / 其余 10min（RefreshPolicy 纯类，单测覆盖）。
-                val cloudIntervalMs = RefreshPolicy.intervalMs(
-                    charging = vehicleState.charging.value == true,
-                    bleConnected = controller.ui.value.isReady,
-                    lastPushAt = VehicleStateCache.lastPushAt,
-                    now = now,
-                )
+                // E5 code=29 退避（2026-12-06）：29 后云端拉取间隔退避到 30min；
+                // online=true 或 BLE 重连/推送帧到达即解除（车醒了数据会恢复）。
+                val cloudIntervalMs = if (cloudBackoff.isBackedOff(now)) {
+                    RefreshPolicy.CONNECTED_FRESH_MS
+                } else {
+                    RefreshPolicy.intervalMs(
+                        charging = vehicleState.charging.value == true,
+                        bleConnected = controller.ui.value.isReady,
+                        lastPushAt = VehicleStateCache.lastPushAt,
+                        now = now,
+                    )
+                }
                 if (now - lastCloudRefresh > cloudIntervalMs) {
                     lastCloudRefresh = now
                     refreshCloudVehicle(now)
+                }
+                // 退避解除监听：online=true（云端观测到车在线）或 BLE Ready（车端直连）。
+                // 车醒了数据会恢复，下一轮 tick 即按正常节拍拉取。
+                if (vehicleState.online.value == true) {
+                    if (cloudBackoff.onCloudOnline(now)) {
+                        Log.i("BydControlService", "车辆已在线，解除 code=29 退避")
+                    }
+                } else if (controller.ui.value.isReady) {
+                    if (cloudBackoff.onBleAwake(now)) {
+                        Log.i("BydControlService", "BLE 已直连，解除 code=29 退避")
+                    }
                 }
                 val ui = controller.ui.value
                 val connected = ui.connection
@@ -459,9 +479,15 @@ class BydControlService : Service() {
     /** 拉取云端车况并合并进单写者。 */
     private suspend fun refreshCloudVehicle(now: Long) {
         val v = withContext(Dispatchers.IO) { CloudStatusBridge.fetch(this@BydControlService) }
-        if (v != null) {
-            VehicleStateCache.applyPatch(CloudStatusBridge.toPatch(v, now))
+        if (v == null) return
+        // E5 code=29 语义刷新（2026-12-06）：占位空结果（全 unknown/无 rawJson）= 车辆休眠
+        // 正常态，不是失败——触发 30min 退避，不写缓存（applyPatch 空补丁本身 no-op）。
+        if (com.dphonor.bydguard.watch.WatchVehicleFetcher.isNoDataResult(v)) {
+            cloudBackoff.onNoData(now)
+            Log.i("BydControlService", "云端无车况数据(29)，退避 30 分钟")
+            return
         }
+        VehicleStateCache.applyPatch(CloudStatusBridge.toPatch(v, now))
     }
 
     /**
