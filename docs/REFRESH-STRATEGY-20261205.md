@@ -197,3 +197,103 @@ service 4（退避进入与边界/在线解除/BLE 解除/未触发 no-op）。
 
 说明：onlineStatus=0 映射「在线」采用任务口径（与 qinl online==1 语义等价一致）；1 也映射在线
 （2026-11-29 真机标定 fixture cloud_status_raw.json 回放测试断言背书）。
+
+## 九、唤醒机制（对齐官方，feat(wake) 2026-12-06）
+
+### qinl 逆向证据（thirdparty-20261128 jadx-out）
+
+| 证据 | file:line | 内容 |
+|---|---|---|
+| 唤醒节流常量 | com/qinl/car/pub/byd/BydLocal.java:60-61 | `AWAKE_FORCE_GAP_MS = 30000`（前台 force）、`AWAKE_MIN_GAP_MS = 300000`（背景） |
+| 节流判定 | BydLocal.java:883-893 | 车况未就绪（休眠）→ `currentTimeMillis - lastAwakeAt >= (force ? 30000 : 300000)` 才唤醒，先写 lastAwakeAt 再发 |
+| 唤醒 + 二次轮询 | BydLocal.java:908-965 | `bydCar2.awake(...)` 失败置 null 不中断 → 日志「车况：首轮无数据 → 唤醒车机（已发/失败）后再取一次」→ 二次 `fetchRealtime(pollTimes=4)` |
+| watch 通道参数 | com/qinl/car/pub/cloud/WatchCloud.java:52-64 | `AWAKE_SETTLE_MS = 2500`、`RT_GAP_MS = 1200`、`RT_POLL = 6`（watch 车况轮询口径） |
+| watch 唤醒入口 | WatchCloud.java:604 | brief() 轮询前调 `WatchApiClient.remoteAwake(vin)` |
+
+### 参数表（实现落点）
+
+| 参数 | qinl | 本项目 | 落点 |
+|---|---|---|---|
+| 唤醒节流（前台 force） | 30s（BydLocal.java:60） | `AWAKE_FORCE_GAP_MS = 30_000L` | protocol watch/WatchVehicleFetcher.java |
+| 唤醒节流（背景） | 300s（BydLocal.java:61） | `AWAKE_MIN_GAP_MS = 300_000L` | 同上 |
+| 节流持久化 | 进程内存 lastAwakeAt | prefs 键 `cloud_awake_last_at`（跨进程/重启保留） | 同上 |
+| settle 等待 | 2.5s（WatchCloud.java:54） | `AWAKE_SETTLE_MS = 2500L` | 同上 |
+| 唤醒后轮询 | 4 次（BydLocal.java:965 pollTimes=4） | `AWAKE_POLL_MAX = 4`，间隔复用 1200ms | 同上 |
+| 首轮轮询 | 6 次（WatchCloud.java:62 RT_POLL） | `POLL_MAX = 6`（原实现保留） | 同上 |
+| force 口径跨层 | 调用方 force 形参 | `noteForceRefresh()` 写 `cloud_awake_force_at`（30s 内放宽静默档） | 同上 + features/home refresher |
+
+### 流程（code=29 命中后的唤醒链路）
+
+```
+fetch(ctx, force)
+  └─ 首轮轮询 vehicleRealTimeResult ×6（1200ms 间隔）
+       ├─ 就绪 → 解析返回真实车况
+       └─ code=29（TSP 无缓存 = TBOX 休眠）
+            ├─ 节流未过（force: <30s / 背景: <300s；或背景档被 noteForceRefresh 放宽失败）
+            │    └─ 返回空占位（静默语义，不发唤醒）
+            ├─ 节流通过
+            │    ├─ 写 cloud_awake_last_at + 清零 force 声明
+            │    ├─ Log.i「车况无数据→唤醒车机(force=xx)」
+            │    ├─ remoteAwake(vin)  ← 失败吞掉异常 → 空占位（静默）
+            │    ├─ sleep 2.5s（AWAKE_SETTLE_MS）
+            │    └─ 再轮询 ×4（1200ms 间隔）
+            │         ├─ 就绪 → Log.i「唤醒后车况就绪」→ 解析返回真实车况
+            │         └─ 仍 29/未就绪 → Log.i「唤醒后仍无车况数据」→ 空占位
+```
+
+### force 口径（qinl BydLocal.java:886-891 对齐）
+
+| 调用场景 | force | 节流档 |
+|---|---|---|
+| 下拉刷新（HomeScreen.onRefresh） | true | 30s |
+| 控制动作后 refreshNow 首拉 | true | 30s |
+| 首页进前台首拉（RESUMED 首轮） | true | 30s |
+| 动作后补拉三连（500ms/1.5s/3s） | false | 300s |
+| 前台 5s/15s 轮询、确认冲刺 500ms | false | 300s |
+| BydControlService 后台兜底 | false（CloudStatusBridge.fetch 默认） | 300s |
+
+跨层传递：`VehicleStatusRefresher.refresh(ctx, silent, force=true)` →
+`WatchVehicleFetcher.noteForceRefresh(ctx)` 写 force 声明键 → 30s 内下一次
+`fetch(ctx, force=false)`（CloudControlChannel 固定默认档）按 30s 档判定节流；
+唤醒实际发生后（markAwakeAt）声明清零，防止旧声明长期放宽静默档。
+
+### 与 code=29 退避（§八）的协同
+
+两者并存，**取更短者生效**：
+
+- 唤醒节流是「积极档」：车休眠 → 30s/5min 内允许发一次官方唤醒接口，唤醒成功
+  车况即恢复（这是官方 App 拿到休眠车车况的标准路径）；
+- 30min 退避是「防呆档」：唤醒也失败（remoteAwake 报错或唤醒后仍 29）= 车真没电/
+  深睡，继续高频打接口无意义且徒增风控暴露，30min 后再试；
+- 落点：`RefreshPolicy.intervalMsWithBackoff`（退避期场景档与退避档取更短者）+
+  `BydControlService` tick 接线；场景档（充电 60s / BLE 新鲜 30min / 其余 10min）
+  在退避期内仍可短于 30min 生效。
+
+### 与官方行为对齐说明
+
+- qinl 在车况未就绪（等价 code=29）时先判节流再发 remoteAwake，本项目同序；
+  差异仅在节流持久化（qinl 进程内存 → 本项目 prefs，重启不丢节流窗口，更保守）；
+- settle 2.5s 与 1200ms 轮询间隔、唤醒后 4 次轮询次数与 qinl/官方 watch 通道一致；
+- remoteAwake 失败不影响静默语义（qinl Result 失败置 null 后继续二次拉取，本项目
+  吞掉异常返回空占位，同层等价）。
+
+### 风控评估
+
+- `remoteAwakeRequest` 是官方 App「实时车况」页的标准配套接口（watch 云通道），
+  **非控车指令**：只唤醒 TBOX，不驱动任何车端执行器；
+- 节流上限：前台每 30s 至多 1 次、后台每 5min 至多 1 次，且有跨进程持久化，
+  重启不会重置窗口（比 qinl 进程内存版更保守）；
+- 唤醒失败立即停（本轮空结果 + 30min 退避兜底），不会连环重试。
+
+### 实现落点与单测
+
+| 模块 | 文件 | 内容 |
+|---|---|---|
+| protocol | watch/WatchVehicleFetcher.java | fetch(ctx, force) 唤醒链路；noteForceRefresh/节流判定/轮询内核参数化；fetchWithClient 测试注入口（JVM 无 native 通道时跳过 WatchChan 守卫，生产路径不变） |
+| features/home | refresher/VehicleStatusRefresher.kt | refresh(ctx, silent, force=false) 三参签名；HomeScreen 下拉/refreshNow/首拉传 force=true |
+| service | BydControlService.kt / RefreshPolicy.kt | 后台兜底 force=false；退避期取更短者接线 |
+
+单测：protocol Awake 8（29→唤醒→就绪/节流期内不重发/过期重发/唤醒失败静默/
+force 与背景窗口差异/9001 不发唤醒/force 声明放宽/声明过期不放宽，全 fake）、
+features/home 3（force 不改 29 分类/非空原语义/签名护栏）、service 5（协同取更短者
+与退避边界）。全部走 fake，无真实网络请求；真机验证由用户执行。
