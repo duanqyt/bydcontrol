@@ -37,9 +37,18 @@ public final class WatchVehicleFetcher {
     /**
      * 拉取云端车况。无会话/无网络/云端未就绪/超时等任何失败均返回 null，
      * 调用方自行保留占位数据并提示。
+     *
+     * E5 语义刷新（2026-12-06，真机 vivo V2419A 13:00:44-13:00:56 日志确认）：
+     * 业务码 29 = TSP 无车况缓存（车辆休眠时的正常状态，网络与 HTTP 200 正常）。
+     * 车辆越静止这个码越常出现，旧实现把它当异常吞掉返回 null → 上层报
+     * 「车况刷新失败」，车越静止报错越频繁。现在 code=29 在 fetch 层降级为
+     * 「空结果」：返回全未知占位 VehicleStatus（[isNoDataResult] 可识别），
+     * 经 CloudStatusBridge.toPatch 自然产出无字段更新的空 VehiclePatch，
+     * 观察时间不推进、缓存不清空、调用方按「成功但无更新」处理。
+     * WatchApiClient.business() 层保留原始错误码透出，其他调用方（如
+     * CloudControlChannel 的控车轮询）不受影响。
      */
-    public static VehicleStatus fetch(Context ctx) {
-        try {
+    public static VehicleStatus fetch(Context ctx) {        try {
             WatchChan.init(ctx);
             if (!WatchChan.isReady()) {
                 Log.w("WatchVehicle", "WatchChan 未就绪");
@@ -127,16 +136,33 @@ public final class WatchVehicleFetcher {
             }
 
             JSONObject data = null;
+            boolean noData29 = false;
             for (int i = 0; i < POLL_MAX; i++) {
                 if (i > 0) {
                     sleep(POLL_MS);
                 }
-                JSONObject r = client.vehicleRealTimeResult(vin, ENERGY_TYPE, tbox, serial, version, support);
+                JSONObject r = null;
+                try {
+                    r = client.vehicleRealTimeResult(vin, ENERGY_TYPE, tbox, serial, version, support);
+                } catch (WatchApiError e) {
+                    // code=29：TSP 无车况缓存 = 车辆休眠的正常状态，不是刷新失败。
+                    // 降级为 I 级一行日志（不打异常堆栈），占位空结果结束轮询；
+                    // 其他业务码原样上抛（保持原有错误语义）。
+                    if (isNoDataError(e)) {
+                        Log.i("WatchVehicle", "车况无数据(29)，车辆可能休眠");
+                        noData29 = true;
+                        break;
+                    }
+                    throw e;
+                }
                 Log.i("WatchVehicle", "result[" + i + "] ready=" + isReadyRaw(r) + " resp=" + (r == null ? "null" : r.toString().substring(0, Math.min(300, r.toString().length()))));
                 if (isReadyRaw(r)) {
                     data = r;
                     break;
                 }
+            }
+            if (noData29) {
+                return noDataResult();
             }
             if (data == null) {
                 Log.w("WatchVehicle", "6 轮轮询未就绪");
@@ -164,6 +190,47 @@ public final class WatchVehicleFetcher {
     }
 
     // ---------------- 字段解析 ----------------
+
+    /** code=29 哨兵值：TSP 无车况缓存（车辆休眠正常态）。 */
+    public static final int NO_DATA_CODE = 29;
+
+    /** WatchApiError 是否为 code=29（message 形如 "code=29 message=暂无车况数据"）。
+     *  实现：取 "code=" 后连续数字段解析为整数比对；"code=29abc" 截断出 29 也会命中——
+     *  现网错误 message 不会出现这种形态，宽容处理比误判丢语义更安全。 */
+    static boolean isNoDataError(WatchApiError e) {
+        if (e == null) return false;
+        String m = e.getMessage();
+        if (m == null) return false;
+        int idx = m.indexOf("code=");
+        if (idx < 0) return false;
+        int start = idx + 5;
+        int end = start;
+        while (end < m.length() && Character.isDigit(m.charAt(end))) {
+            end++;
+        }
+        if (end == start) return false;
+        try {
+            return Integer.parseInt(m.substring(start, end)) == NO_DATA_CODE;
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
+    }
+    /**
+     * code=29 占位空结果：全字段未知（VehicleStatus 默认值即全 unknown），
+     * 不写 updatedAt/serverSampleAt（观察时间不推进）。[isNoDataResult] 用
+     * updatedAt==0 且无 rawJson 标记，上层（退避接线）据此识别「本轮无数据」。
+     */
+    static VehicleStatus noDataResult() {
+        VehicleStatus v = new VehicleStatus();
+        v.setUpdatedAt(0L);
+        v.setServerSampleAt(0L);
+        return v;
+    }
+
+    /** VehicleStatus 是否为 [noDataResult] 产出的占位（本轮拉取无数据，非错误）。 */
+    public static boolean isNoDataResult(VehicleStatus v) {
+        return v != null && v.getUpdatedAt() == 0L && v.getRawJson() == null;
+    }
 
     /**
      * 把 P_RT_RES 解密后的 vehicleStatus JSON 解析成 [VehicleStatus]。
