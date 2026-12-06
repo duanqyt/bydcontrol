@@ -221,7 +221,8 @@ fun HomeScreen(
         onRefresh = {
             scope.launch {
                 // 下拉刷新是唯一显式反馈入口；5s 轮询与动作后的即时刷新全部静默。
-                VehicleStatusRefresher.refresh(appContext)
+                // feat(wake)：下拉刷新是用户主动拉取 → force 口径（30s 唤醒节流档）。
+                VehicleStatusRefresher.refresh(appContext, force = true)
             }
         },
     )
@@ -291,11 +292,12 @@ private fun HomeContent(
      * - BLE 模式：保持现状（立即 + 2s 补一次）——BLE 有 5s 推送帧 + updates 流直刷 UI，
      *   更快且省云端调用。
      * 静默口径：不弹错误横幅、不驱动下拉动画，车况有新值就原地更新。
+     * feat(wake)：动作后补拉是用户主动触发的 force 口径（30s 唤醒节流档）。
      */
     fun refreshNow() {
         val cloudMode = selectedChannelState.value == CHANNEL_CLOUD
         scope.launch {
-            VehicleStatusRefresher.refresh(appContext, silent = true)
+            VehicleStatusRefresher.refresh(appContext, silent = true, force = true)
             if (cloudMode) {
                 delay(CLOUD_REPULL_1_MS)
                 VehicleStatusRefresher.refresh(appContext, silent = true)
@@ -452,7 +454,8 @@ private fun HomeContent(
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            VehicleStatusRefresher.refresh(appContext, silent = true)
+            // feat(wake)：进前台首拉是用户主动进入页面 → force 口径（30s 唤醒节流档）。
+            VehicleStatusRefresher.refresh(appContext, silent = true, force = true)
             val resumedAt = System.currentTimeMillis()
             while (true) {
                 val sinceResumed = System.currentTimeMillis() - resumedAt

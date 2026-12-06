@@ -114,35 +114,45 @@ object VehicleStatusRefresher {
      *    授权缺失也只静默返回（首页用下拉刷新/操作后的显式刷新兜底）。
      *  - silent=false（下拉刷新）：维持旧的显式反馈，包括错误横幅与刷新动画。
      *
+     * @param force 唤醒口径（qinl BydLocal 886-891）：true=前台用户主动拉取
+     *  （下拉刷新/动作后补拉/进前台首拉），30s 唤醒节流；false=静默轮询/后台，
+     *  300s 唤醒节流。默认 false（静默轮询），下拉刷新/refreshNow 显式传 true。
      * @return true=本轮成功落盘；false=失败或未授权。
      */
-    suspend fun refresh(context: Context, silent: Boolean = false): Boolean = refreshMutex.withLock {
-        if (!silent) _ui.update { it.copy(fetching = true) }
-        try {
-            val appCtx = context.applicationContext
-            val prefs: SharedPreferences = appCtx.getSharedPreferences(GUARD_PREFS, Context.MODE_PRIVATE)
-            val vin = prefs.getString(VIN_KEY, "").orEmpty()
-            // ROADMAP S1：session 读取走 SecretPrefs（旧明文自动迁移，密文解密）。
-            val session = com.dphonor.bydguard.watch.SecretPrefs.getStringDecrypted(prefs, appCtx, SESSION_KEY)
+    suspend fun refresh(context: Context, silent: Boolean = false, force: Boolean = false): Boolean =
+        refreshMutex.withLock {
+            if (!silent) _ui.update { it.copy(fetching = true) }
+            try {
+                val appCtx = context.applicationContext
+                val prefs: SharedPreferences = appCtx.getSharedPreferences(GUARD_PREFS, Context.MODE_PRIVATE)
+                val vin = prefs.getString(VIN_KEY, "").orEmpty()
+                // ROADMAP S1：session 读取走 SecretPrefs（旧明文自动迁移，密文解密）。
+                val session = com.dphonor.bydguard.watch.SecretPrefs.getStringDecrypted(prefs, appCtx, SESSION_KEY)
 
-            // 未授权：显式刷新走「去授权」引导；静默刷新不打扰前台。
-            if (session.isBlank() || vin.isBlank()) {
-                if (!silent) _ui.update { it.copy(statusError = ERR_NOT_AUTHORIZED) }
+                // 未授权：显式刷新走「去授权」引导；静默刷新不打扰前台。
+                if (session.isBlank() || vin.isBlank()) {
+                    if (!silent) _ui.update { it.copy(statusError = ERR_NOT_AUTHORIZED) }
+                    return false
+                }
+
+                val channel = cloudChannel(context) ?: CloudControlChannel(prefs, vin, appContext = appCtx)
+                // E5 code=29 语义收敛（2026-12-06）：拉取+分类收敛到 refreshWith（与单测共用），
+                // 这里只注入真实 fetch 闭包。
+                // feat(wake)：唤醒节流档位由 fetch(ctx, force) 的 force 参数决定（30s/300s）；
+                // 本进程内 force=true 时记录一次唤醒节流放宽（读-判-写同键，见文档 §九），
+                // 确保 fetch 拿到的节流窗口与调用方期望一致。
+                if (force) {
+                    com.dphonor.bydguard.watch.WatchVehicleFetcher.noteForceRefresh(appCtx)
+                }
+                return refreshWith({ channel.fetchSnapshot() }, silent)
+            } catch (e: Exception) {
+                // 本地异常（会话解密等）保持旧语义：记错误横幅返回失败。
+                if (!silent) _ui.update { it.copy(statusError = statusErrorText(e)) }
                 return false
+            } finally {
+                if (!silent) _ui.update { it.copy(fetching = false) }
             }
-
-            val channel = cloudChannel(context) ?: CloudControlChannel(prefs, vin, appContext = appCtx)
-            // E5 code=29 语义收敛（2026-12-06）：拉取+分类收敛到 refreshWith（与单测共用），
-            // 这里只注入真实 fetch 闭包。
-            return refreshWith({ channel.fetchSnapshot() }, silent)
-        } catch (e: Exception) {
-            // 本地异常（会话解密等）保持旧语义：记错误横幅返回失败。
-            if (!silent) _ui.update { it.copy(statusError = statusErrorText(e)) }
-            return false
-        } finally {
-            if (!silent) _ui.update { it.copy(fetching = false) }
         }
-    }
 
     /**
      * 拉取一次并按 E5 语义分类（内部实现，单测注入 fetch 闭包免 Context 直测；
@@ -226,7 +236,6 @@ object VehicleStatusRefresher {
         val lastPush = VehicleStateCache.lastPushAt
         return lastPush > 0L && now - lastPush < PUSH_FRESH_WINDOW_MS
     }
-
     // ---- 常量 ----
 
     /** 与 WatchQrService.saveKey() 落盘键一致。 */
