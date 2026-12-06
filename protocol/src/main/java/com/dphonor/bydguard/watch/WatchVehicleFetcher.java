@@ -505,9 +505,28 @@ public final class WatchVehicleFetcher {
 
         v.setWarnings(warningsOf(o));
 
-        int onlineState = intOf(num(o, "onlineState"));
-        int onlineStatus = intOf(num(o, "onlineStatus"));
-        v.setOnline(onlineState == 1 || onlineStatus == 1);
+        // E5 onlineStatus 三值映射（2026-12-06）：
+        //  -1（任一字段）→ online=false 已知（车辆离线，真机 vivo V2419A 实证）；
+        //  onlineStatus 0/1 或 onlineState 1 → online=true 已知
+        //  （0=在线：任务口径与 qinl online==1 等价一致；1=在线：2026-11-29 真机标定
+        //   fixture cloud_status_raw.json 回放测试断言背书）；
+        //  其他值/缺字段 → unknown（known=false），绝不猜。
+        // 必须用 intOrNull 区分「缺字段」与 0：缺失时不能读成 0=在线。
+        Integer onlineStateN = intOrNull(o, "onlineState");
+        Integer onlineStatusN = intOrNull(o, "onlineStatus");
+        boolean onlineKnown = false;
+        boolean online = false;
+        if ((onlineStateN != null && onlineStateN == -1)
+                || (onlineStatusN != null && onlineStatusN == -1)) {
+            online = false;
+            onlineKnown = true;
+        } else if ((onlineStateN != null && onlineStateN == 1)
+                || (onlineStatusN != null && (onlineStatusN == 0 || onlineStatusN == 1))) {
+            online = true;
+            onlineKnown = true;
+        }
+        v.setOnline(online);
+        v.setOnlineKnown(onlineKnown);
 
         v.setPosition(positionOf(o));
         // 车况新鲜度基准：场景守卫据此判断“车速/档位/门窗”是否可用于自动动作。

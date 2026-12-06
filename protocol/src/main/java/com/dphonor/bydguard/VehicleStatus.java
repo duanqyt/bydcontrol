@@ -28,6 +28,13 @@ public class VehicleStatus {
     private String powerGear;      // 档位 P/R/N/D
     private String warnings;       // 车辆告警文字
     private boolean online;        // 云在线
+    // E5 语义刷新（2026-12-06）：onlineStatus 三态已知标志。
+    // 真机证据：vivo V2419A 2026-12-06 离线时 onlineStatus=-1；
+    // 2026-11-29 真机标定 fixture（cloud_status_raw.json，回放测试 ONLINE=true 断言）
+    // 证明 onlineStatus=1 也是在线车辆的真实值。
+    // 因此 -1 → online=false（已知离线），0/1 → online=true（已知在线），
+    // 其他值/缺字段 → unknown（onlineKnown=false），绝不猜。
+    private boolean onlineKnown;
     private String position;       // 位置文字
     private boolean trunkOpen;     // 后备箱是否开启（云端 trunkLid==1 为开）
     private int fuelPercent;       // 油量百分比（云端 oilPercent）
@@ -545,6 +552,15 @@ public class VehicleStatus {
         this.online = online;
     }
 
+    /** onlineStatus/onlineState 是否解析到了已知值（-1 离线；0、1 在线）；缺字段/其他值 = false。 */
+    public boolean isOnlineKnown() {
+        return onlineKnown;
+    }
+
+    public void setOnlineKnown(boolean onlineKnown) {
+        this.onlineKnown = onlineKnown;
+    }
+
     public String getPosition() {
         return position;
     }
@@ -575,7 +591,7 @@ public class VehicleStatus {
                 ", chargeLeftMin=" + chargeLeftMin +
                 ", powerGear='" + powerGear + '\'' +
                 ", warnings='" + warnings + '\'' +
-                ", online=" + online +
+                ", online=" + online + (onlineKnown ? "" : "(unknown)") +
                 ", position='" + position + '\'' +
                 ", speedKmh=" + speedKmh + (speedKnown ? "" : "(unknown)") +
                 ", gear='" + gear + '\'' + (gearKnown ? "" : "(unknown)") +
